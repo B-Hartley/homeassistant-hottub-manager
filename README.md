@@ -1,59 +1,50 @@
 # Hot Tub Manager for Home Assistant
 
-A proposed Home Assistant integration that makes a Spa Client hot tub ready for booked sessions, learns how it heats and cools, and chooses when to buy the heat.
+A proposed Home Assistant custom integration for booking hot-tub sessions and managing thermostat demand through **Spa Client**.
 
-**Status: design specification, 3 December 2026.** This repository does not yet contain an installable integration or a released dashboard card. The design was informed by a read-only audit of the existing installation and primary integration sources. No live controls were changed.
+**Status: design specification, 3 December 2026.** This repository describes intended behavior and implementation gates. It does not contain an installable integration, released dashboard card or results from testing a particular installation.
 
-## What it will do
+## Purpose
 
-- Show the next seven days with two editable sessions per day: start, finish, enabled tick and a separate target temperature.
-- Keep a repeating usual week, with exceptions for individual dates and one-off **Use now** bookings.
-- Begin heating early enough to meet each session's target; learn actual heating and cooling against outside temperature and cover state.
-- Compare overnight storage temperatures, including 38°C, 39°C and 40°C, against the cost of later top-ups. Aim to finish cheap heating near 05:30.
-- Use the 23:30–05:30 cheap window only when the following usage day has a booking. Explicit current-use sessions remain available.
-- React to eligible Octopus Power Up / free-power events and preheat around Power Down / Saving Sessions.
-- Treat a genuine manual thermostat target **below 35.5°C** as ending the session, retaining the existing threshold. **28°C is operational Off in high range**; 10°C is the inherited low-range standby when supported.
-- Set 40°C for a bounded two-minute pre-session heater-trigger pulse, then restore that session's own temperature.
-- Preserve existing scripts, voice/Telegram routes, light acknowledgements, exit lighting, status and maintenance controls through a deliberate migration.
+The manager makes the tub ready for booked sessions, learns its heating and cooling behavior, and compares the cost of overnight stored heat with later top-ups. Spa Client retains responsibility for communicating with the equipment. The manager operates through Home Assistant's public entity/action interfaces.
 
-Spa Client remains the only connection to the tub. The manager uses Home Assistant's `climate.set_temperature` action and verified source telemetry. It does not replace the spa's pumps, filtration, protections or native controls.
+The proposed dashboard provides:
 
-## Default repeating week
+- Two editable slots for each day, with start, finish, use checkbox and an independent target temperature.
+- A repeating usual week, dated exceptions and a **Use now** action.
+- Actual water temperature, predicted readiness, next heating time and an explanation of the current decision.
+- Cheap-period planning ending at **05:30**, with the start obtained from local tariff configuration.
+- Octopus Power Up/Power Down support and a bounded **40°C, 120-second** session-start thermostat pulse.
+- Persistent manual session cancellation, pause/away/maintenance modes and optional notification, lighting-feedback and maintenance hooks.
 
-Every target starts at the current normal setting of **38.5°C** and can be edited independently, including disabled slots.
+Normal session temperature and the existing manual-finish threshold are imported or entered during local setup. They are not public repository defaults. Each slot receives its own copy of the selected initial temperature and remains independently editable.
 
-| Day | First session | Use | Target | Second session | Use | Target |
-|---|---|---|---|---|---|---|
-| Monday | 06:00–06:30 | Yes | 38.5°C | 19:00–19:30 | Yes | 38.5°C |
-| Tuesday | 06:00–06:30 | Yes | 38.5°C | 19:00–19:30 | No | 38.5°C |
-| Wednesday | 06:00–06:30 | Yes | 38.5°C | 19:00–19:30 | Yes | 38.5°C |
-| Thursday | 06:00–06:30 | Yes | 38.5°C | 19:00–19:30 | No | 38.5°C |
-| Friday | 06:00–06:30 | No | 38.5°C | 19:00–19:30 | Yes | 38.5°C |
-| Saturday | 10:00–10:30 | Yes | 38.5°C | 19:00–19:30 | No | 38.5°C |
-| Sunday | 06:00–06:30 | No | 38.5°C | 19:00–19:30 | Yes | 38.5°C |
+## Requested usual week
 
-There are **14 visible slots and 9 enabled sessions**. With this default there is some use every day; unticking both sessions on a day removes its routine overnight preheat eligibility.
+| Day | First slot | Use | Target | Second slot | Use | Target |
+| --- | --- | --- | --- | --- | --- | --- |
+| Monday | 06:00–06:30 | Yes | Local default | 19:00–19:30 | Yes | Local default |
+| Tuesday | 06:00–06:30 | Yes | Local default | 19:00–19:30 | No | Local default |
+| Wednesday | 06:00–06:30 | Yes | Local default | 19:00–19:30 | Yes | Local default |
+| Thursday | 06:00–06:30 | Yes | Local default | 19:00–19:30 | No | Local default |
+| Friday | 06:00–06:30 | No | Local default | 19:00–19:30 | Yes | Local default |
+| Saturday | 10:00–10:30 | Yes | Local default | 19:00–19:30 | No | Local default |
+| Sunday | 06:00–06:30 | No | Local default | 19:00–19:30 | Yes | Local default |
 
-## Design documents
+This template has **14 visible slots and 9 enabled sessions**. Unticking a slot preserves its time and temperature. If a date has no enabled booking, its preceding overnight window is not used for routine preheating.
 
-| Document | Purpose |
-|---|---|
-| [Product design](docs/product-design.md) | Planner, user actions, temperature choices, electricity policy and suggested features |
-| [Control and learning](docs/control-and-learning.md) | Thermal model, cost comparison, priorities, manual overrides and restart recovery |
-| [Integration contract](docs/integration-contract.md) | Backend architecture, entities, actions, persistence and implementation sequence |
-| [Migration and acceptance](docs/migration-and-acceptance.md) | Audited current behavior, compatibility work, rollout and acceptance scenarios |
-| [Sources](docs/sources.md) | Primary references, pinned upstream revisions and compatibility limitations |
-| [Historical analysis](docs/historical-analysis.md) | Initial heating/cooling calibration and the 38/39/40°C evening comparison |
-| [Verification](docs/verification.md) | Completed design/calculation checks and remaining implementation gates |
-| [Default plan example](examples/default-plan.yaml) | Machine-readable design example with all 14 slots |
-| [Offline comparison](examples/compare_evening_targets.py) | Reproduce the representative evening calculation without connecting to Home Assistant |
+## Documents
 
-## Key decisions
+| Document | Contents |
+| --- | --- |
+| [Product and control design](docs/design.md) | Planner behavior, electricity policy, manual actions and operational priorities |
+| [Implementation contract](docs/implementation.md) | Modules, data validation, APIs, persistence, lifecycle and acceptance gates |
+| [Calibration method](docs/calibration-method.md) | Thermal model, learning quality, cost comparisons and validation limits |
 
-1. **The booking time means ready to use.** It is not the time heating begins.
-2. **Choose the cheapest feasible plan, including standing heat loss.** Heating to 40°C overnight may be best, but it is a candidate to evaluate rather than an unconditional nightly target.
-3. **Keep each occurrence separate.** Ending Monday morning does not cancel Monday evening or the repeating Monday slot.
-4. **Keep one thermostat writer.** Old automations, wrappers and outage handling must be migrated so they do not fight the manager.
-5. **Make uncertainty visible.** Predicted ready, measured ready, actual heating and a successful command are different facts.
+## Scope and local configuration
 
-The implementation should start in observation mode, complete the acceptance cases, and then progress to a controlled cutover. The documents distinguish verified existing behavior from proposed behavior and from checks that still require real hardware.
+The requested High-range operational Off setting is **28°C**, validated against the selected device. This reduces thermostat demand; it does not switch off mains power or promise zero native heater consumption. Other range settings are configured locally. The manager never changes temperature range automatically.
+
+Instance entity mappings, tariff/account information, historical observations, learned coefficients, notification destinations and migration inventories remain local and are not versioned in this public repository. Public examples describe interfaces and algorithms rather than a household's runtime configuration.
+
+The first implementation should begin in observation mode with zero device writes. Control is enabled only after the selected device capabilities, existing writers and recovery behavior have been checked.
