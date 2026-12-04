@@ -39,7 +39,10 @@
           "garage_motion": "Outside garage motion",
           "conservatory_door": "Conservatory door",
           "garage_door": "Garage door",
-          "circulation": "Circulation pump"
+          "circulation": "Circulation pump",
+          "cheap_rate": "Overnight price (currency per kWh)",
+          "standard_rate": "Standard price (same currency per kWh)",
+          "heater_power": "Heating power (kW; zero disables tariff forecast)"
         }
       }
     },

@@ -1,0 +1,54 @@
+"""Build aligned planning intervals and summarize an advisory plan."""
+from datetime import timedelta, timezone
+from math import isfinite
+from zoneinfo import ZoneInfo
+from .tariff_windows import tariff_at
+from .tariff_plan import Interval,optimize
+
+def forecast(model, water, ambient, now, sessions, zone, cheap, standard,
+             events=(), profile_losses=None, standby=28):
+    """Plan until the last session within 24 hours, using fixed ambient.
+    Session starts and ends, event edges and local tariff edges split intervals.
+    No comfort heating overnight without an eligible booking.
+    """
+    if now.tzinfo is None or now.utcoffset() is None:
+        raise ValueError("Aware clock required")
+    if not all(isfinite(v) for v in (water,ambient,cheap,standard)):
+        raise ValueError("Invalid forecast inputs")
+    now=now.astimezone(timezone.utc)
+    tz=ZoneInfo(zone)
+    sessions=tuple(s for s in sessions if s.end>now and s.start<now+timedelta(hours=24))
+    if not sessions:
+        return {"status":"no_booking","target":standby,"cost":0,"heat_start":None}
+    if any(s.start<=now<s.end for s in sessions):
+        return {"status":"active_session","target":next(s.target for s in sessions if s.start<=now<s.end),"cost":None,"heat_start":None}
+    end=max(s.start for s in sessions)
+    boundaries={now,end}
+    cursor=now.replace(second=0,microsecond=0)
+    cursor+=timedelta(minutes=15-cursor.minute%15)
+    while cursor<end:
+        boundaries.add(cursor)
+        cursor+=timedelta(minutes=15)
+    for s in sessions:
+        boundaries.update(t for t in (s.start,s.end) if now<t<end)
+    for e in events:
+        boundaries.update(t.astimezone(timezone.utc) for t in (e.start,e.end) if now<t<end)
+    points=sorted(boundaries)
+    bookings={s.start.astimezone(tz).date() for s in sessions}
+    checkpoints={s.start:s.target for s in sessions}
+    intervals=[]
+    for a,b in zip(points,points[1:]):
+        middle=a+(b-a)/2
+        active=next((s for s in sessions if s.start<=middle<s.end),None)
+        tariff=tariff_at(middle.astimezone(tz),cheap,standard,bookings,events,active is not None)
+        loss=(profile_losses or {}).get(active.id) if active else None
+        intervals.append(Interval((b-a).total_seconds()/3600,ambient,tariff.price,
+                         tariff.allowed and tariff.preheat_eligible,checkpoints.get(b),loss))
+    plan=optimize(model,water,intervals,standby=standby)
+    if plan is None:
+        return {"status":"infeasible","target":None,"cost":None,"heat_start":None}
+    first=next((i for i,h in enumerate(plan.heating_hours) if h>0),None)
+    start=points[first+1]-timedelta(hours=plan.heating_hours[first]) if first is not None else None
+    # Model duty cannot be translated safely into a physical thermostat target.
+    # Only expose a suggestion when the first interval calls for immediate heating.
+    return {"status":"advisory","target":None,"cost":round(plan.cost,4),"heat_start":start}

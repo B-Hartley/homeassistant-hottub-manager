@@ -22,6 +22,11 @@ async def async_setup_entry(hass, entry, async_add_entities):
         ("gain","Learned gross heating rate",None),
         ("cooling_count","Qualified cooling episodes",None),
         ("heating_count","Qualified heating episodes",None),
+        ("tariff_status","Tariff forecast status",None),
+        ("forecast_cost","Estimated heating cost",None),
+        ("forecast_heat_start","Tariff forecast heat start","timestamp"),
+        ("policy_target","Advisory policy target","temperature"),
+        ("policy_reason","Advisory policy reason",None),
         ("mode","Mode",None))])
 
 class ObservationSensor(CoordinatorEntity,SensorEntity):

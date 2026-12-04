@@ -67,10 +67,13 @@ class ScheduleOptions(config_entries.OptionsFlow):
             except (ValueError,TypeError,KeyError,OverflowError,RecursionError):
                 errors["base"]="invalid_schedule"
             else:
-                return self.async_create_entry(title="",data={**entry.options,"schedule":settings,"schedule_revision":revision+1,"activity_bindings":{key:user_input[key] for key in (*BINARY_FIELDS,"lid") if user_input.get(key)}})
+                return self.async_create_entry(title="",data={**entry.options,"schedule":settings,"schedule_revision":revision+1,"cheap_rate":user_input["cheap_rate"],"standard_rate":user_input["standard_rate"],"heater_power":user_input["heater_power"],"activity_bindings":{key:user_input[key] for key in (*BINARY_FIELDS,"lid") if user_input.get(key)}})
         return self.async_show_form(step_id="init",data_schema=vol.Schema({
             **{vol.Optional(key, **({"default":entry.options["activity_bindings"][key]} if key in entry.options.get("activity_bindings",{}) else {})):selector.EntitySelector(selector.EntitySelectorConfig(domain=["binary_sensor","switch","light"])) for key in BINARY_FIELDS},
             vol.Optional("lid", **({"default":entry.options["activity_bindings"]["lid"]} if "lid" in entry.options.get("activity_bindings",{}) else {})):selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor")),
+            vol.Required("cheap_rate",default=entry.options.get("cheap_rate",0)):vol.All(vol.Coerce(float),vol.Range(min=0,max=10)),
+            vol.Required("standard_rate",default=entry.options.get("standard_rate",0)):vol.All(vol.Coerce(float),vol.Range(min=0,max=10)),
+            vol.Required("heater_power",default=entry.options.get("heater_power",0)):vol.All(vol.Coerce(float),vol.Range(min=0,max=20)),
             vol.Required("schedule",default=json.dumps(current,indent=2)):selector.TextSelector(selector.TextSelectorConfig(multiline=True)),
             vol.Required("revision",default=revision):vol.All(vol.Coerce(int),vol.Range(min=0)),
         }),errors=errors)
