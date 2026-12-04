@@ -212,7 +212,8 @@ class HotTubManagerCard extends HTMLElement {
       this.node("small","Last 30 days: "+(t.usage_count??"—")+" observed sessions · "+(t.usage_total_minutes??"—")+" minutes",diagnostics);
       this.node("small","Spa communication: "+(t.spa_status||"Unknown")+" · packet age "+fmt(t.spa_packet_age,"s"),diagnostics);
       this.node("small","Physical setpoint: "+fmt(t.spa_physical_target," °C")+" · HA agreement: "+(t.spa_target_agreement||"Unknown"),diagnostics);
-      this.node("small","Calibration: "+(t.cooling_count??"—")+" cooling / "+(t.heating_count??"—")+" heating episodes",diagnostics,"muted");
+      this.node("small","Calibration: "+(t.cooling_count??"—")+" qualified cooling / "+(t.heating_count??"—")+" qualified heating · "+(t.stored_calibration_count??"—")+" stored · "+(t.calibration_profile||"unknown"),diagnostics,"muted");
+      this.node("small","Forecast protection: "+(t.forecast_blocking_reason||"Unknown"),diagnostics);
     }
     this.node("p",p.paused?"Schedule paused":"Schedule enabled",card);
     const controls=this.node("div",null,card,"actions");

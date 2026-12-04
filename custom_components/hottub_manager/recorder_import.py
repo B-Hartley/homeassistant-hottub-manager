@@ -4,6 +4,7 @@ from homeassistant.components.recorder import get_instance,history
 from homeassistant.util import dt as dt_util
 from .recorder_normalize import normalize
 from .history_import import replay
+from .learning import estimate
 
 async def import_history(hass,observer,days,replace_existing=False):
     entry=observer.entry
@@ -28,13 +29,16 @@ async def import_history(hass,observer,days,replace_existing=False):
                 entity_ids=list(bindings.values()),include_start_time_state=True,
                 significant_changes_only=False,minimal_response=False,no_attributes=False)
             changes=normalize(histories,bindings)
-            # Conservative limits: unchanged state is not proof of freshness.
+            # Recorder stores changes, not a heartbeat. Allow stable cover/pump
+            # classification for a bounded day; explicit unknown still breaks replay.
+            # Temperature and heater samples retain their stricter freshness limits.
             return replay(changes,start.timestamp(),end.timestamp(),
-                {"water":900,"heating":900,"ambient":1800,"profile":1800})
+                {"water":900,"heating":900,"ambient":1800,"profile":86400})
         episodes=await get_instance(hass).async_add_executor_job(query)
         if not episodes:
             return {"imported":0,"status":"no_qualified_episodes"}
         await observer.calibration.save_locked(episodes,True)
         observer.collector.reset()
     await observer.async_request_refresh()
-    return {"imported":min(400,len(episodes)),"status":"imported"}
+    return {"imported":min(400,len(episodes)),"status":"imported",
+            **estimate(episodes[-400:])}
