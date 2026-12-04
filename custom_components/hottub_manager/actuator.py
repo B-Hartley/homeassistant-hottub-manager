@@ -1,0 +1,82 @@
+"""Commissioning-gated, serialized temperature adapter.
+
+Not registered with HA or connected to the observer. A transport must supply
+fresh device readback, not optimistic service state. Never retry blindly.
+"""
+import asyncio
+from dataclasses import dataclass
+from math import isfinite
+from uuid import uuid4
+
+@dataclass(frozen=True)
+class Reading:
+    target: float
+    minimum: float
+    maximum: float
+    step: float
+    available: bool
+    fresh: bool
+    celsius: bool
+
+@dataclass(frozen=True)
+class Result:
+    status: str
+    operation: str|None=None
+
+def valid(r,target):
+    return (r.available and r.fresh and r.celsius
+            and all(type(v) in (int,float) and isfinite(v) for v in
+                    (r.target,r.minimum,r.maximum,r.step,target))
+            and 0<r.step<=2 and r.minimum<=r.target<=r.maximum
+            and r.minimum<=target<=min(r.maximum,40)
+            and abs((target-r.minimum)/r.step-round((target-r.minimum)/r.step))<1e-6)
+
+class Actuator:
+    def __init__(self,transport,journal,authorize,timeout=15):
+        self.transport=transport
+        self.journal=journal
+        self.authorize=authorize
+        self.timeout=timeout
+        self.lock=asyncio.Lock()
+        self.faulted=False
+
+    async def apply(self,decision):
+        async with self.lock:
+            if not decision.may_write or decision.target is None:
+                return Result("observation_or_inhibited")
+            if self.faulted:
+                return Result("fault_latched")
+            if await self.journal.pending():
+                self.faulted=True
+                return Result("unresolved_operation")
+            if not await self.authorize(decision):
+                return Result("authorization_changed")
+            target=decision.target
+            try:
+                before=await asyncio.wait_for(self.transport.read(),self.timeout)
+            except Exception:
+                return Result("read_failed")
+            if not valid(before,target):
+                return Result("invalid_or_unavailable")
+            if abs(before.target-target)<1e-6:
+                return Result("already_set")
+            op=uuid4().hex
+            # Durable intent must exist before a possible physical write.
+            await self.journal.begin(op,target)
+            try:
+                if not await self.authorize(decision):
+                    await self.journal.complete(op,"not_sent")
+                    return Result("authorization_changed",op)
+                await asyncio.wait_for(self.transport.set_temperature(target),self.timeout)
+                after=await asyncio.wait_for(self.transport.wait_readback(op,target),self.timeout)
+                if not valid(after,target) or abs(after.target-target)>1e-6:
+                    self.faulted=True
+                    return Result("unacknowledged",op)
+                await self.journal.complete(op,"acknowledged")
+                return Result("acknowledged",op)
+            except asyncio.CancelledError:
+                self.faulted=True
+                raise
+            except Exception:
+                self.faulted=True
+                return Result("write_uncertain",op)
