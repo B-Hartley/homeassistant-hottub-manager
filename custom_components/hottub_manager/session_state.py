@@ -18,12 +18,15 @@ class Booking:
     start: float
     end: float
     target: float
+    original_end: float|None=None
 
     def __post_init__(self):
         if not isinstance(self.id,str) or not self.id or len(self.id)>128:
             raise ValueError("Invalid identity")
         if not all(number(x) for x in (self.start,self.end,self.target)) or not 300<=self.end-self.start<=MAX_SESSION or not 28<=self.target<=40:
             raise ValueError("Invalid booking")
+        if self.original_end is not None and (not number(self.original_end) or not self.start+300<=self.original_end<=self.end):
+            raise ValueError("Invalid original end")
 
 @dataclass(frozen=True)
 class State:
@@ -111,8 +114,33 @@ def apply(state, command, now, recurring=(), *, expected_revision, **args):
         minutes=args.get("minutes",15)
         if not number(minutes) or not 1<=minutes<=60:
             raise ValueError("Invalid extension")
-        b=replace(active,end=active.end+minutes*60)
+        b=replace(active,end=active.end+minutes*60,original_end=active.original_end if active.original_end is not None else active.end)
         changes["bookings"]=tuple(x for x in state.bookings if x.id!=b.id)+(b,)
+    elif command=="auto_extend":
+        # Internal command only; public service does not expose it.
+        # Require current corroborated evidence and extend BEFORE expiry.
+        if (active is None or state.paused or args.get("enabled") is not True
+                or args.get("occupied") is not True or args.get("fresh") is not True
+                or args.get("blocked") is not False or args.get("id")!=active.id):
+            raise ValueError("No eligible automatic extension")
+        if active.end-now>90:
+            raise ValueError("Too early to extend")
+        original=active.original_end if active.original_end is not None else active.end
+        cap=min(original+1800,active.start+MAX_SESSION)
+        if upcoming is not None:
+            cap=min(cap,upcoming.start)
+        end=min(active.end+300,cap)
+        if end<=active.end:
+            raise ValueError("Extension cap reached")
+        b=replace(active,end=end,original_end=original)
+        changes["bookings"]=tuple(x for x in state.bookings if x.id!=b.id)+(b,)
+    elif command=="auto_finish":
+        if (active is None or state.paused or args.get("enabled") is not True
+                or args.get("confirmed_finish") is not True or args.get("fresh") is not True
+                or args.get("blocked") is not False or args.get("id")!=active.id):
+            raise ValueError("No eligible automatic finish")
+        changes["cancelled"]=tuple(dict.fromkeys((*state.cancelled,active.id)))
+        changes.update(pulse_id=None,pulse_until=None,boost_id=None,boost_until=None)
     elif command=="boost":
         if active is None or state.paused or state.boost_id is not None:
             raise ValueError("No eligible session or boost already active")
