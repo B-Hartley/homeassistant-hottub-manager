@@ -14,6 +14,7 @@ import asyncio
 from .schedule_edit import edit,validate_live
 from .advisory import forecast
 from .grid_inputs import read_grid
+from .octopus_rates import read_octopus
 from .event_inputs import read_events,active_down
 from .policy import Context, decide
 from .session_store import SessionStore
@@ -176,16 +177,21 @@ class Observer(DataUpdateCoordinator):
         feed_unknown=feed.status not in ('fresh','not_configured')
         grid_blocked=grid.blocked or event_down or feed_unknown
         cheap,standard=grid.cheap,grid.standard
+        native_rates,rate_source=read_octopus(self.hass.states,options,now)
+        if rate_source=="native_unavailable":
+            advice["status"]="native_rates_unavailable"
         power=numeric(options.get("heater_power"))
         if grid_blocked:
             advice["status"]="grid_blocked_or_unknown"
         if (not grid_blocked and water is not None and ambient is not None and model["loss"] is not None
-                and model["gain"] is not None and cheap is not None and standard is not None
+                and model["gain"] is not None and rate_source!="native_unavailable"
+                and (native_rates or (cheap is not None and standard is not None))
                 and power is not None and power>0 and 28<=water<=40):
             thermal=ThermalModel(model["loss"],model["gain"],power)
             try:
                 advice=await self.hass.async_add_executor_job(
-                    forecast,thermal,water,ambient,now,upcoming,self.hass.config.time_zone,cheap,standard,feed.events)
+                    forecast,thermal,water,ambient,now,upcoming,self.hass.config.time_zone,cheap if cheap is not None else 0,
+                    standard if standard is not None else 0,feed.events,None,28,native_rates)
             except ValueError:
                 advice={"status":"invalid_planning_inputs","target":None,"cost":None,"heat_start":None}
         active=next((s for s in upcoming if s.start<=now<s.end),None)
@@ -207,7 +213,7 @@ class Observer(DataUpdateCoordinator):
             self.previously_occupied=True
         elif activity == Activity.POSSIBLY_FINISHED:
             self.previously_occupied=False
-        return {**physical,"event_feed_status":feed.status,"confirmed_event_count":len(feed.events),"usage_count":usage_summary["count"],"usage_total_minutes":usage_summary["minutes"],"usage_advice":usage.status,"observed_minutes":usage.duration_minutes,"lid_warning":"check_lid" if usage.lid_warning else "none","extension_until":usage.extension_until,"observed_at":now,"session_revision":session_state.revision,"session_status":"paused" if session_state.paused else "active" if active else "scheduled" if session else "idle","cheap_rate":cheap,"standard_rate":standard,"power_down":grid.power_down,"outage":grid.outage,"tariff_status":advice["status"],"forecast_cost":advice["cost"],"forecast_heat_start":advice["heat_start"],"policy_target":decision.target,"policy_reason":decision.reason,"loss":model["loss"],"gain":model["gain"],"cooling_count":model["cooling_count"],"heating_count":model["heating_count"],"activity":activity.value,"usage_profile":observed_profile(signals).value,
+        return {**physical,"event_feed_status":feed.status,"confirmed_event_count":len(feed.events),"usage_count":usage_summary["count"],"usage_total_minutes":usage_summary["minutes"],"usage_advice":usage.status,"observed_minutes":usage.duration_minutes,"lid_warning":"check_lid" if usage.lid_warning else "none","extension_until":usage.extension_until,"observed_at":now,"session_revision":session_state.revision,"session_status":"paused" if session_state.paused else "active" if active else "scheduled" if session else "idle","cheap_rate":cheap,"standard_rate":standard,"power_down":grid.power_down,"outage":grid.outage,"rate_source":rate_source,"tariff_status":advice["status"],"forecast_cost":advice["cost"],"forecast_heat_start":advice["heat_start"],"policy_target":decision.target,"policy_reason":decision.reason,"loss":model["loss"],"gain":model["gain"],"cooling_count":model["cooling_count"],"heating_count":model["heating_count"],"activity":activity.value,"usage_profile":observed_profile(signals).value,
                 "lid":signals.lid,"water":water,"requested":requested,"outside":ambient,
                 "heating":source.state=="heat" if available else None,
                 "next_session":session.start if session else None,

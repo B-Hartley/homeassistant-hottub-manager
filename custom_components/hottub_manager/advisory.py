@@ -4,9 +4,10 @@ from math import isfinite
 from zoneinfo import ZoneInfo
 from .tariff_windows import tariff_at
 from .tariff_plan import Interval,optimize
+from .octopus_rates import price_at
 
 def forecast(model, water, ambient, now, sessions, zone, cheap, standard,
-             events=(), profile_losses=None, standby=28):
+             events=(), profile_losses=None, standby=28, native_rates=()):
     """Plan until the last session within 24 hours, using fixed ambient.
     Session starts and ends, event edges and local tariff edges split intervals.
     No comfort heating overnight without an eligible booking.
@@ -33,6 +34,8 @@ def forecast(model, water, ambient, now, sessions, zone, cheap, standard,
         boundaries.update(t for t in (s.start,s.end) if now<t<end)
     for e in events:
         boundaries.update(t.astimezone(timezone.utc) for t in (e.start,e.end) if now<t<end)
+    for r in native_rates:
+        boundaries.update(t for t in (r.start,r.end) if now<t<end)
     points=sorted(boundaries)
     bookings={s.start.astimezone(tz).date() for s in sessions}
     checkpoints={s.start:s.target for s in sessions}
@@ -40,7 +43,11 @@ def forecast(model, water, ambient, now, sessions, zone, cheap, standard,
     for a,b in zip(points,points[1:]):
         middle=a+(b-a)/2
         active=next((s for s in sessions if s.start<=middle<s.end),None)
-        tariff=tariff_at(middle.astimezone(tz),cheap,standard,bookings,events,active is not None)
+        native=price_at(native_rates,middle) if native_rates else None
+        if native_rates and native is None:
+            return {"status":"native_rates_incomplete","target":None,"cost":None,"heat_start":None}
+        tariff=tariff_at(middle.astimezone(tz),native if native is not None else cheap,
+                         native if native is not None else standard,bookings,events,active is not None)
         loss=(profile_losses or {}).get(active.id) if active else None
         intervals.append(Interval((b-a).total_seconds()/3600,ambient,tariff.price,
                          tariff.allowed and tariff.preheat_eligible,checkpoints.get(b),loss))

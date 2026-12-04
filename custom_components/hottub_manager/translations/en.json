@@ -51,7 +51,10 @@
           "auto_extend": "Automatically extend advisory bookings (requires verified fresh occupancy sources)",
           "auto_finish": "Automatically finish advisory bookings (requires verified fresh occupancy sources)",
           "jets_second": "Jet pump 2 active (optional)",
-          "outage_inverted": "Invert outage sensor (ON means grid connected)"
+          "outage_inverted": "Invert outage sensor (ON means grid connected)",
+          "octopus_current_rate": "Octopus electricity import current rate (optional)",
+          "octopus_today_rates": "Octopus import current day rates event",
+          "octopus_tomorrow_rates": "Octopus import next day rates event"
         }
       }
     },
