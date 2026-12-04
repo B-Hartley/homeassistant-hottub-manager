@@ -1,0 +1,51 @@
+"""Read-only shadow setpoint suggestions. Never imports a device transport."""
+from dataclasses import dataclass
+from datetime import datetime
+from math import isfinite,ceil
+from .policy import Context,decide
+
+@dataclass(frozen=True)
+class Shadow:
+    target: float|None
+    reason: str
+    comparison: str
+
+def shadow(now, *, physical, grid, feed, event_down, paused, active_target,
+           advice, water, session_target, occupied=False, pulse=False, boost=False,
+           native_down_configured=False):
+    """Only use validated physical readback and explicit grid clearance.
+    A duty-cycle plan is not a thermostat program: shadow preheat is a
+    bounded hypothesis, recomputed each refresh, not a command.
+    """
+    current=physical.get("spa_physical_target")
+    if physical.get("spa_status")!="fresh_high_range" or physical.get("spa_target_agreement")!="match" or type(current) not in (int,float) or not isfinite(current):
+        return Shadow(None,"physical_readback_unverified","withheld")
+    if grid.outage=="unknown" or grid.power_down=="unknown" or feed.status not in ("fresh","not_configured"):
+        return Shadow(None,"grid_evidence_unknown","withheld")
+    constrained=grid.outage=="active" or grid.power_down=="active" or event_down
+    if not constrained and (grid.outage!="clear" or not (grid.power_down=="clear" or (grid.power_down=="not_configured" and native_down_configured and feed.status=="fresh"))):
+        return Shadow(None,"grid_clearance_unverified","withheld")
+    planned=None
+    if not constrained and not paused and active_target is None:
+        if advice.get("status") not in ("advisory","no_booking"):
+            return Shadow(None,"economic_plan_unavailable","withheld")
+        if advice.get("status")=="advisory":
+            start=advice.get("heat_start")
+            if start is not None and (not isinstance(start,datetime) or start.tzinfo is None or start.utcoffset() is None):
+                return Shadow(None,"invalid_plan_time","withheld")
+            if start is not None and start<=now:
+                if type(water) not in (int,float) or not isfinite(water) or not 28<=water<=40 or type(session_target) not in (int,float) or not isfinite(session_target) or not 28<=session_target<=40:
+                    return Shadow(None,"invalid_preheat_input","withheld")
+                # Hypothetical half-degree setpoint, capped at 40 C.
+                # A thermal duty forecast cannot guarantee device duty.
+                planned=min(40,max(session_target,ceil((water+.5)*2)/2))
+    decision=decide(Context(available=True,observe_only=True,commissioned=False,
+        outage=grid.outage=="active",power_down=grid.power_down=="active" or event_down,
+        paused=paused,active_target=active_target,planned_target=planned,
+        occupied=occupied,pulse=pulse,boost=boost))
+    target=decision.target
+    if target is None:
+        return Shadow(None,decision.reason,"withheld")
+    if abs(target*2-round(target*2))>1e-6:
+        return Shadow(None,"unsupported_setpoint_increment","withheld")
+    return Shadow(target,decision.reason,"match" if abs(target-current)<1e-6 else "would_change")
