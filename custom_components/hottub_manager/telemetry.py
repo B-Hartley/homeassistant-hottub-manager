@@ -19,4 +19,14 @@ def telemetry(data,successful,currency="GBP"):
     for k in LABELS:
         v=data.get(k)
         result[k]=v[:200] if successful and isinstance(v,str) else None
+    result["forecast_timeline"]=[]
+    if successful:
+        rows=data.get("forecast_timeline",[])
+        if isinstance(rows,list) and len(rows)<=576:
+            for row in rows:
+                if not isinstance(row,dict): break
+                if not all(isinstance(row.get(k),str) for k in ("start","end")): break
+                if not all(type(row.get(k)) in (int,float) and isfinite(row[k]) for k in ("temperature","price","heating_minutes")): break
+                result["forecast_timeline"].append({k:row.get(k) for k in ("start","end","temperature","price","heating_minutes","allowed","required_end")})
+            if len(result["forecast_timeline"])!=len(rows): result["forecast_timeline"]=[]
     return result

@@ -6,7 +6,6 @@ class HotTubManagerCard extends HTMLElement {
     this.plan=null; this.busy=false; this.error=""; this.lastFetch=0;
   }
   setConfig(config) {
-    if (!config.entry_id) throw new Error("entry_id is required");
     this.config={...config}; this.generation=(this.generation||0)+1;
     this.plan=null; this.busy=false; this.editing=false; this.lastFetch=0; this.render();
     if(this.isConnected && this._hass) this.refresh();
@@ -20,7 +19,7 @@ class HotTubManagerCard extends HTMLElement {
   getCardSize(){return 8;}
   async request(service,data) {
     const response=await this._hass.callWS({type:"call_service",domain:"hottub_manager",service,
-      service_data:{entry_id:this.config.entry_id,...data},return_response:true});
+      service_data:{...((this.config.entry_id||this.plan?.entry_id)?{entry_id:this.config.entry_id||this.plan.entry_id}:{}),...data},return_response:true});
     if(!response || !response.response) throw new Error("No service response");
     return response.response;
   }
@@ -116,6 +115,40 @@ class HotTubManagerCard extends HTMLElement {
     dialog.addEventListener("cancel",e=>{e.preventDefault();close();});
     dialog.showModal();
   }
+  drawForecast(card,t,stamp,rate){
+    const rows=t.forecast_timeline||[];
+    if(!rows.length)return;
+    const start=Date.parse(rows[0].start),end=Date.parse(rows[rows.length-1].end);
+    if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start||!Number.isFinite(t.water))return;
+    if(rows.some(r=>!Number.isFinite(Date.parse(r.start))||!Number.isFinite(Date.parse(r.end))||!Number.isFinite(r.temperature)))return;
+    this.node("h3","Predicted temperature and heating",card);
+    this.node("small","Modelled plan until the final booking start within 24 hours; not actual heating.",card,"muted");
+    const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+    svg.setAttribute("viewBox","0 0 360 180");svg.setAttribute("width","100%");svg.setAttribute("role","img");
+    svg.setAttribute("aria-label","Predicted temperature, heating intervals and electricity prices");
+    card.append(svg);
+    const add=(tag,attrs,label)=>{const n=document.createElementNS(svg.namespaceURI,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));if(label)n.textContent=label;svg.append(n);return n;};
+    const x=v=>38+312*(v-start)/(end-start);
+    const low=Math.floor(Math.min(t.water,...rows.map(r=>r.temperature),38)-.5);
+    const high=Math.max(40,Math.ceil(t.water));
+    const y=v=>120-100*(v-low)/(high-low);
+    for(let i=0;i<=4;i++){const v=low+(high-low)*i/4;add("line",{x1:38,y1:y(v),x2:350,y2:y(v),stroke:"var(--divider-color)"});add("text",{x:2,y:y(v)+4,fill:"var(--secondary-text-color)","font-size":10},v.toFixed(1)+"°");}
+    const maxPrice=Math.max(.0001,...rows.map(r=>r.price));
+    let line=x(start)+","+y(t.water);
+    for(const r of rows){
+      const a=Date.parse(r.start),b=Date.parse(r.end);
+      const heat=Math.min(b-a,Math.max(0,r.heating_minutes*60000));
+      if(heat>0)add("rect",{x:x(b-heat),y:20,width:Math.max(.5,x(b)-x(b-heat)),height:100,fill:"#ef9a35",opacity:.22});
+      const bar=add("rect",{x:x(a),y:151-23*r.price/maxPrice,width:Math.max(.4,x(b)-x(a)),height:23*r.price/maxPrice,fill:"var(--secondary-text-color)",opacity:.6});
+      const tooltip=document.createElementNS(svg.namespaceURI,"title");tooltip.textContent=stamp(r.start)+" · "+rate(r.price)+" · "+r.heating_minutes+" min heat";bar.append(tooltip);
+      line+=" "+x(b)+","+y(r.temperature);
+      if(Number.isFinite(r.required_end))add("circle",{cx:x(b),cy:y(r.required_end),r:3,fill:"var(--success-color,#43a047)"});
+    }
+    add("polyline",{points:line,fill:"none",stroke:"var(--primary-color,#03a9f4)","stroke-width":2.5,"stroke-linejoin":"round"});
+    add("text",{x:38,y:166,fill:"var(--secondary-text-color)","font-size":10},stamp(rows[0].start));
+    add("text",{x:350,y:166,fill:"var(--secondary-text-color)","font-size":10,"text-anchor":"end"},stamp(rows[rows.length-1].end));
+    this.node("small","Blue: temperature · Orange: planned heating · Grey: tariff · Green: booking target",card,"muted");
+  }
   render(){
     if(!this.config)return;
     const r=this.shadowRoot; r.replaceChildren();
@@ -150,6 +183,7 @@ class HotTubManagerCard extends HTMLElement {
     metric("Predicted ready",stamp(t.estimated_ready));
     metric("Economical heat start",stamp(t.forecast_heat_start));
     metric("Forecast heating cost",money(t.forecast_cost));
+    metric("Tariff source",t.rate_source==="native"?"Octopus":t.rate_source==="not_configured"?"Configured rates":t.rate_source||"Configured rates");
     metric("Overnight rate",rate(t.cheap_rate));
     metric("Standard rate",rate(t.standard_rate));
     metric("Activity",t.activity||"Unknown");
@@ -157,6 +191,7 @@ class HotTubManagerCard extends HTMLElement {
     if(!fresh)this.node("p","Telemetry unavailable or older than two minutes.",card,"muted");
     else {
       this.node("small","Updated "+stamp(t.observed_at),card,"muted");
+      this.drawForecast(card,t,stamp,rate);
       this.node("p","Planning: "+(t.tariff_status||"Unknown")+" · "+(t.reason||"No forecast"),card);
       this.node("small","Power Down: "+(t.power_down||"Unknown")+" · Outage: "+(t.outage||"Unknown"),card);
       this.node("small","Advisory target: "+fmt(t.policy_target," °C")+" · "+(t.policy_reason||"Unknown"),card);

@@ -62,7 +62,13 @@ def register(hass):
         user=await hass.auth.async_get_user(call.context.user_id) if call.context.user_id else None
         if user is None or not user.is_admin:
             raise Unauthorized()
-        entry=hass.config_entries.async_get_entry(call.data["entry_id"])
+        if call.data.get("entry_id"):
+            entry=hass.config_entries.async_get_entry(call.data["entry_id"])
+        else:
+            loaded=[e for e in hass.config_entries.async_entries(DOMAIN) if e.state==ConfigEntryState.LOADED]
+            if len(loaded)!=1:
+                raise HomeAssistantError("Specify entry_id when there is not exactly one loaded Hot Tub Manager")
+            entry=loaded[0]
         if entry is None or entry.domain!=DOMAIN or entry.state!=ConfigEntryState.LOADED:
             raise HomeAssistantError("Hot Tub Manager entry is not loaded")
         from homeassistant.util import dt as dt_util
@@ -81,7 +87,7 @@ def register(hass):
         result["mode"]="observe_only"
         return result
     hass.services.async_register(DOMAIN,"planner_snapshot",planner_snapshot,
-        schema=vol.Schema({vol.Required("entry_id"):cv.string}),
+        schema=vol.Schema({vol.Optional("entry_id"):cv.string}),
         supports_response=SupportsResponse.ONLY)
 
     async def handle(call):
