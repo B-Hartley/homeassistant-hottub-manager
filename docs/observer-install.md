@@ -26,3 +26,6 @@ Update the integration and card together. No new configuration required. Re-run 
 
 ## Preview 0.1.0-dev.6
 Includes dev.5 calibration improvements, shadow setpoint diagnostics and exact-temperature optimizer trajectories. Install integration and card together; no new configuration. If upgrading directly from dev.4, repeat the historical import as described above. Shadow suggestions are never sent to the spa and may be withheld when required evidence is missing. Existing automations remain responsible for physical control. The optimizer is approximate and the shadow setpoint conversion is experimental.
+
+## Preview 0.1.0-dev.7
+Includes all dev.6 features and version reporting. The Hot Tub Manager version sensor reports the running Python release. The card displays its own executing JavaScript release and compares it with the expected version returned by the integration. Each browser may cache a different card version; the backend cannot infer the executing JavaScript version without browser telemetry. No browser reporting or new permissions are introduced. Packaging checks all three release markers match. Update both files and use a new resource query string.

@@ -1,4 +1,5 @@
 /* Hot Tub Manager advisory Lovelace card. No physical thermostat calls. */
+const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.7";
 class HotTubManagerCard extends HTMLElement {
   constructor() {
     super();
@@ -190,6 +191,9 @@ class HotTubManagerCard extends HTMLElement {
 
     metric("Economical heat start",stamp(t.forecast_heat_start));
     metric("Forecast heating cost",money(t.forecast_cost));
+    const versions=this.node("div",null,card);
+    this.node("small","Integration: "+(t.integration_version||"Unknown")+" · Dashboard JS: "+HOTTUB_MANAGER_CARD_VERSION,versions,"muted");
+    this.node("small",!t.expected_card_version?"Integration version not reported":t.expected_card_version===HOTTUB_MANAGER_CARD_VERSION?"Versions match":"Dashboard version mismatch — expected "+t.expected_card_version,versions);
     const diagnostics=this.disclosure(card,"diagnostics","Tariffs, activity and diagnostics");
     summary=this.node("div",null,diagnostics,"telemetry");
     metric("Outside",fmt(t.outside," °C"));

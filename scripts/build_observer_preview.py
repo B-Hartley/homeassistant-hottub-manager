@@ -9,6 +9,9 @@ def build(root=ROOT):
     component=root/"custom_components"/"hottub_manager"
     manifest=json.loads((component/"manifest.json").read_text())
     assert manifest["domain"]=="hottub_manager"
+    version=manifest["version"]
+    assert f'VERSION = "{version}"' in (component/"version.py").read_text(), "Python version mismatch"
+    assert f'const HOTTUB_MANAGER_CARD_VERSION = "{version}";' in (root/"www"/"hottub-manager-card.js").read_text(), "Card version mismatch"
     paths=[p for p in component.rglob("*") if p.is_file() and p.suffix in (".py",".json",".yaml") and "__pycache__" not in p.parts]
     paths.extend([root/"www"/"hottub-manager-card.js",root/"docs"/"observer-install.md"])
     out=root/"dist"/"hottub-manager-observer-preview.zip"

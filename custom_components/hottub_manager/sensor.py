@@ -7,6 +7,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
     coordinator=entry.runtime_data
     async_add_entities([ObservationSensor(coordinator,entry.entry_id,key,label,kind)
                         for key,label,kind in (
+        ("integration_version","Hot Tub Manager version",None),
         ("water","Water temperature","temperature"),
         ("requested","Requested temperature","temperature"),
         ("outside","Outside temperature","temperature"),
