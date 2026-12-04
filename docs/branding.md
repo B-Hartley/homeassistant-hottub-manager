@@ -1,0 +1,2 @@
+# Branding
+Local Home Assistant brand icons live in custom_components/hottub_manager/brand/. The square teal spa symbol uses warm steam and a light tub, with transparent rounded corners. Standard and high-DPI PNGs are 256 and 512 pixels. Home Assistant 2026.3+ serves local integration branding automatically; a separate logo is not required for a square mark. Some HACS versions may still show a placeholder. Preview archives explicitly include these two assets.
