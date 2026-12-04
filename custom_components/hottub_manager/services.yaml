@@ -44,3 +44,7 @@ planner_snapshot:
       required: true
       selector:
         text:
+
+schedule_edit:
+  name: Edit planner slot
+  description: Revision-checked recurring or dated slot edit (administrator only).

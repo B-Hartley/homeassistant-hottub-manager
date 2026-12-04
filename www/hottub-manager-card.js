@@ -8,12 +8,12 @@ class HotTubManagerCard extends HTMLElement {
   setConfig(config) {
     if (!config.entry_id) throw new Error("entry_id is required");
     this.config={...config}; this.generation=(this.generation||0)+1;
-    this.plan=null; this.lastFetch=0; this.render();
+    this.plan=null; this.busy=false; this.lastFetch=0; this.render();
     if(this.isConnected && this._hass) this.refresh();
   }
   set hass(value) {
     this._hass=value;
-    if(this.isConnected && this.config && !this.busy && Date.now()-this.lastFetch>30000) this.refresh();
+    if(this.isConnected && this.config && !this.busy && !this.editing && Date.now()-this.lastFetch>30000) this.refresh();
   }
   connectedCallback() { if(this._hass && this.config) this.refresh(); }
   disconnectedCallback() { this.generation=(this.generation||0)+1; this.busy=false; }
@@ -62,6 +62,59 @@ class HotTubManagerCard extends HTMLElement {
   button(label,parent,fn,disabled=false) {
     const b=this.node("button",label,parent);
     b.disabled=this.busy||disabled; b.addEventListener("click",fn);return b;
+  }
+  async saveSlot(scope,day,index,patch,revision){
+    if(this.busy)return;
+    this.busy=true;
+    const generation=this.generation;
+    try {
+      await this.request("schedule_edit",{scope,day,index,patch,revision});
+      this.error="";
+    } catch(e){this.error=String(e.message||e);}
+    finally {
+      if(generation===this.generation){
+        this.editing=false;this.busy=false;
+        const previous=this.error;await this.refresh();
+        if(previous){this.error=previous;this.render();}
+      }
+    }
+  }
+  editSlot(slot,day,scope){
+    if(this.busy||this.editing)return;
+    this.editing=true;
+    const revision=this.plan.schedule_revision;
+    const dialog=this.node("dialog",null,this.shadowRoot);
+    this.node("h3",scope==="week"?"Edit usual week":"Edit this date",dialog);
+    const field=(label,type,value)=>{
+      const l=this.node("label",label,dialog,"field");
+      const i=this.node("input",null,l);i.type=type;
+      if(type==="checkbox")i.checked=value;else i.value=value;
+      return i;
+    };
+    const enabled=field("Enabled","checkbox",slot.enabled);
+    const start=field("Start","time",slot.start);
+    const end=field("End","time",slot.end);
+    const overnight=field("Ends next day","checkbox",slot.end_day_offset===1);
+    const target=field("Temperature °C","number",slot.target);
+    target.min=28;target.max=40;target.step=.5;target.required=true;
+    const l=this.node("label","Usage profile",dialog,"field");
+    const profile=this.node("select",null,l);
+    for(const [v,name] of [["auto","Automatic"],["half_open_no_jets","Half open, no jets"],["open_no_jets","Fully open"],["open_with_jets","Fully open with jets"]]){
+      const o=this.node("option",name,profile);o.value=v;
+    }
+    profile.value=slot.profile;
+    const error=this.node("p","",dialog,"error");
+    const actions=this.node("div",null,dialog,"actions");
+    const close=()=>{dialog.close();dialog.remove();this.editing=false;};
+    this.button("Save",actions,()=>{
+      if(!start.value||!end.value||!target.checkValidity()){error.textContent="Check time and temperature";return;}
+      const patch={enabled:enabled.checked,start:start.value,end:end.value,target:Number(target.value),end_day_offset:overnight.checked?1:0,profile:profile.value};
+      close();this.saveSlot(scope,day,slot.index,patch,revision);
+    });
+    if(scope==="date"&&slot.overridden)this.button("Restore usual slot",actions,()=>{close();this.saveSlot(scope,day,slot.index,null,revision);});
+    this.button("Cancel",actions,close);
+    dialog.addEventListener("cancel",e=>{e.preventDefault();close();});
+    dialog.showModal();
   }
   render(){
     if(!this.config)return;
@@ -114,13 +167,21 @@ class HotTubManagerCard extends HTMLElement {
         this.node("div",slot.cancelled?"Cancelled":!slot.enabled?"Off":slot.start+" – "+slot.end,cell);
         if(slot.enabled&&!slot.cancelled)this.node("small",slot.target+" °C"+(slot.overridden?" · Date override":""),cell,"muted");
         if(slot.effective_end)this.node("small","Ends "+slot.effective_end.slice(11,16),cell,"muted");
+        this.button("Edit date",cell,()=>this.editSlot(slot,day.date,"date"));
       }
       for(const extra of day.extra){
         const row=this.node("tr",null,body);this.node("td","Extra",row);
         const cell=this.node("td",extra.start.slice(11,16)+" – "+extra.end.slice(11,16)+" · "+extra.target+" °C",row);cell.colSpan=2;
       }
     }
-    this.node("small","Recurring schedule editing is currently available in integration Configure.",card,"muted");
+    const details=this.node("details",null,card);
+    this.node("summary","Edit usual repeating week",details);
+    const names=["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
+    for(const slot of p.week){
+      const row=this.node("div",null,details,"field");
+      this.node("span",names[slot.day]+" "+(slot.index?"PM":"AM")+" · "+(slot.enabled?slot.start+" · "+slot.target+" °C":"Off"),row);
+      this.button("Edit",row,()=>this.editSlot(slot,slot.day,"week"));
+    }
   }
 }
 if(!customElements.get("hottub-manager-card"))customElements.define("hottub-manager-card",HotTubManagerCard);

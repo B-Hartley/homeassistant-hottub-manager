@@ -7,6 +7,8 @@ from math import isfinite
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 import logging
+import asyncio
+from .schedule_edit import edit,validate_live
 from .advisory import forecast
 from .grid_inputs import read_grid
 from .policy import Context, decide
@@ -31,6 +33,7 @@ class Observer(DataUpdateCoordinator):
         super().__init__(hass, _LOGGER, name="Hot Tub Manager", config_entry=entry,
                          update_interval=timedelta(seconds=30))
         self.entry=entry
+        self.mutation_lock=asyncio.Lock()
         self.previously_occupied=False
         self.collector=Collector()
         self.session_store=SessionStore(hass,entry.entry_id)
@@ -49,12 +52,31 @@ class Observer(DataUpdateCoordinator):
         args=(self.hass.config.time_zone,config['finish_threshold'],40)
         return expand(self.settings,first,14,*args)+expand(self.settings,first+timedelta(days=14),3,*args)
 
+    async def schedule_edit(self,scope,day,index,patch,revision):
+        async with self.mutation_lock:
+            options=dict(self.entry.options)
+            if revision!=options.get("schedule_revision",0):
+                raise ValueError("Stale schedule revision")
+            now=dt_util.now()
+            minimum=self.entry.data["finish_threshold"]
+            zone=self.hass.config.time_zone
+            updated=edit(self.settings,scope,day,index,patch,minimum,40,zone)
+            validate_live(updated,self.session_store.state,now,zone,minimum,40)
+            # No await between revision check and options update.
+            self.hass.config_entries.async_update_entry(self.entry,options={**options,"schedule":updated,"schedule_revision":revision+1})
+            self.settings=updated
+        await self.async_request_refresh()
+
     async def session_command(self,command,revision,**args):
+        async with self.mutation_lock:
+            await self._session_command_locked(command,revision,**args)
+        await self.async_request_refresh()
+
+    async def _session_command_locked(self,command,revision,**args):
         now=dt_util.now()
         if 'target' in args and not self.entry.data['finish_threshold']<=args['target']<=40:
             raise ValueError('Target outside configured session range')
         await self.session_store.command(command,now.timestamp(),bookings(self.recurring(now)),revision,**args)
-        await self.async_request_refresh()
 
     async def _async_update_data(self):
         config=self.entry.data

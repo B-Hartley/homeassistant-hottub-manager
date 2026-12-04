@@ -18,6 +18,28 @@ SCHEMA=vol.Schema({
 })
 
 def register(hass):
+    async def schedule_edit(call):
+        user=await hass.auth.async_get_user(call.context.user_id) if call.context.user_id else None
+        if user is None or not user.is_admin:
+            raise Unauthorized()
+        data=dict(call.data)
+        entry=hass.config_entries.async_get_entry(data.pop("entry_id"))
+        if entry is None or entry.domain!=DOMAIN or entry.state!=ConfigEntryState.LOADED:
+            raise HomeAssistantError("Hot Tub Manager entry is not loaded")
+        try:
+            await entry.runtime_data.schedule_edit(**data)
+        except (ValueError,TypeError,KeyError) as err:
+            raise HomeAssistantError(str(err)) from err
+        return {"revision":entry.options["schedule_revision"]}
+    hass.services.async_register(DOMAIN,"schedule_edit",schedule_edit,
+        schema=vol.Schema({vol.Required("entry_id"):cv.string,
+            vol.Required("scope"):vol.In(["week","date"]),
+            vol.Required("day"):vol.Any(int,str),
+            vol.Required("index"):vol.In([0,1]),
+            vol.Required("revision"):vol.All(int,vol.Range(min=0)),
+            vol.Required("patch"):vol.Any(dict,None)}),
+        supports_response=SupportsResponse.ONLY)
+
     async def planner_snapshot(call):
         user=await hass.auth.async_get_user(call.context.user_id) if call.context.user_id else None
         if user is None or not user.is_admin:

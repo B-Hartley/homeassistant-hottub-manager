@@ -26,11 +26,9 @@
   "options": {
     "step": {
       "init": {
-        "title": "Edit schedule (development preview)",
-        "description": "JSON schedule editor. Date exceptions apply only to the selected date. Leave revision unchanged. This preview does not control the thermostat.",
+        "title": "Configure monitoring and tariffs",
+        "description": "Edit schedules in the planner card. This preview does not control the thermostat.",
         "data": {
-          "schedule": "Schedule JSON",
-          "revision": "Schedule revision",
           "lid": "Lid classification",
           "people": "People detection",
           "jets": "Jet pump active",
