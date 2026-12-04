@@ -4,6 +4,7 @@ from homeassistant.components.recorder import get_instance,history
 from homeassistant.util import dt as dt_util
 from .recorder_normalize import normalize
 from .history_import import replay
+from .historical_segments import segments
 from .learning import estimate,diagnostics
 from .hysteresis_learning import learn,from_recorder
 
@@ -35,7 +36,18 @@ async def import_history(hass,observer,days,replace_existing=False):
             # Temperature and heater samples retain their stricter freshness limits.
             episodes=replay(changes,start.timestamp(),end.timestamp(),
                 {"water":900,"heating":900,"ambient":1800,"profile":86400})
-            return episodes,learn(from_recorder(histories.get(bindings["climate"],())))
+            # Select one method, never combine overlapping observations.
+            sparse,rejections=segments(changes,start.timestamp(),end.timestamp())
+            base=estimate(episodes[-400:])
+            candidate=estimate(sparse[-400:])
+            score=lambda m:(m["loss"] is not None and m["gain"] is not None,
+                            m["loss"] is not None,m["cooling_count"],m["heating_count"])
+            method="bounded_segments" if score(candidate)>score(base) else "strict_replay"
+            chosen=sparse if method=="bounded_segments" else episodes
+            details={"history_method":method,"strict_episode_count":len(episodes),
+                     "bounded_episode_count":len(sparse),"bounded_rejections":rejections,
+                     "bounded_model":candidate,"strict_model":base}
+            return chosen,{**learn(from_recorder(histories.get(bindings["climate"],()))),**details}
         episodes,thresholds=await get_instance(hass).async_add_executor_job(query)
         if not episodes:
             return {"imported":0,"status":"no_qualified_episodes",**diagnostics([]),**thresholds}
