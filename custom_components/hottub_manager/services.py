@@ -27,12 +27,13 @@ def register(hass):
             raise HomeAssistantError("Hot Tub Manager entry is not loaded")
         from .recorder_import import import_history
         try:
-            return await import_history(hass,entry.runtime_data,call.data["days"])
+            return await import_history(hass,entry.runtime_data,call.data["days"],call.data["replace_existing"])
         except (ValueError,RuntimeError) as err:
             raise HomeAssistantError(str(err)) from err
     hass.services.async_register(DOMAIN,"history_import",history_import,
         schema=vol.Schema({vol.Required("entry_id"):cv.string,
-            vol.Optional("days",default=3):vol.All(int,vol.Range(min=1,max=14))}),
+            vol.Optional("days",default=3):vol.All(int,vol.Range(min=1,max=14)),
+            vol.Optional("replace_existing",default=False):bool}),
         supports_response=SupportsResponse.ONLY)
 
     async def schedule_edit(call):

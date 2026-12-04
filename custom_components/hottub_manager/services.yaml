@@ -53,6 +53,12 @@ history_import:
   name: Import thermal history
   description: Import qualified Recorder episodes once before live learning accumulates.
   fields:
+    replace_existing:
+      name: Replace existing calibration
+      description: Replace learned episodes only after a successful nonempty historical replay.
+      default: false
+      selector:
+        boolean:
     entry_id:
       required: true
       selector:

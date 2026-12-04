@@ -5,7 +5,7 @@ from homeassistant.util import dt as dt_util
 from .recorder_normalize import normalize
 from .history_import import replay
 
-async def import_history(hass,observer,days):
+async def import_history(hass,observer,days,replace_existing=False):
     entry=observer.entry
     if not entry.data.get("learn_from_mode"):
         raise ValueError("Confirm actual heater mode semantics before importing")
@@ -17,7 +17,7 @@ async def import_history(hass,observer,days):
     # Import only once, before live calibration has accumulated, avoiding
     # duplicate or overlapping training intervals with existing samples.
     async with observer.calibration.lock:
-        if observer.calibration.episodes or observer.calibration.imported:
+        if not replace_existing and (observer.calibration.episodes or observer.calibration.imported):
             raise ValueError("Calibration already contains observations or an import")
         end=dt_util.utcnow()
         start=end-timedelta(days=days)
@@ -33,6 +33,6 @@ async def import_history(hass,observer,days):
         if not episodes:
             return {"imported":0,"status":"no_qualified_episodes"}
         await observer.calibration.save_locked(episodes,True)
-        observer.collector.samples=[]
+        observer.collector.reset()
     await observer.async_request_refresh()
     return {"imported":min(400,len(episodes)),"status":"imported"}
