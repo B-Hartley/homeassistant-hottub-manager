@@ -5,7 +5,7 @@ from math import isfinite
 RATE_KEYS=("cheap_rate","standard_rate")
 GRID_KEYS=("power_down","outage")
 BINDINGS={"cheap_rate_entity":"sensor","standard_rate_entity":"sensor",
-          "power_down_entity":"binary_sensor","outage_entity":"binary_sensor"}
+          "power_down_entity":"binary_sensor","outage_entity":"binary_sensor","event_feed_entity":"sensor"}
 
 def rate(value):
     try:

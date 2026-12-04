@@ -46,7 +46,8 @@
           "power_down_entity": "Confirmed active Power Down binary sensor",
           "outage_entity": "Active outage binary sensor",
           "currency": "Tariff currency",
-          "fixed_rates_confirmed": "Use explicitly configured fixed rates when no sensor is mapped"
+          "fixed_rates_confirmed": "Use explicitly configured fixed rates when no sensor is mapped",
+          "event_feed_entity": "Normalized confirmed electricity event feed (optional)"
         }
       }
     },
