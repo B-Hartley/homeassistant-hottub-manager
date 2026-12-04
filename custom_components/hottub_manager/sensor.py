@@ -1,0 +1,37 @@
+"""Read-only temperature and planning sensors."""
+from homeassistant.components.sensor import SensorEntity, SensorDeviceClass, SensorStateClass
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.const import UnitOfTemperature
+
+async def async_setup_entry(hass, entry, async_add_entities):
+    coordinator=entry.runtime_data
+    async_add_entities([ObservationSensor(coordinator,entry.entry_id,key,label,kind)
+                        for key,label,kind in (
+        ("water","Water temperature","temperature"),
+        ("requested","Requested temperature","temperature"),
+        ("outside","Outside temperature","temperature"),
+        ("next_target","Next session target","temperature"),
+        ("next_session","Next session","timestamp"),
+        ("estimated_heat_start","Estimated heat start","timestamp"),
+        ("estimated_ready","Estimated ready time","timestamp"),
+        ("reason","Planning reason",None),
+        ("mode","Mode",None))])
+
+class ObservationSensor(CoordinatorEntity,SensorEntity):
+    _attr_has_entity_name=True
+    def __init__(self,coordinator,entry_id,key,label,kind):
+        super().__init__(coordinator)
+        self.key=key
+        self._attr_name=label
+        self._attr_unique_id=f"{entry_id}_{key}"
+        if kind=="temperature":
+            self._attr_device_class=SensorDeviceClass.TEMPERATURE
+            self._attr_native_unit_of_measurement=UnitOfTemperature.CELSIUS
+            if key in ("water","outside"):
+                self._attr_state_class=SensorStateClass.MEASUREMENT
+        elif kind=="timestamp":
+            self._attr_device_class=SensorDeviceClass.TIMESTAMP
+
+    @property
+    def native_value(self):
+        return self.coordinator.data.get(self.key)
