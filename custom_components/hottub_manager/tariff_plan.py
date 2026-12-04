@@ -1,7 +1,8 @@
 """Bounded discrete advisory planner for multiple scheduled checkpoints.
 
 Each interval has a known ambient temperature, price and permission to heat.
-Water temperature is conservatively rounded down between intervals.
+Temperature buckets bound the search, but each retained trajectory preserves
+its unrounded physical temperature and is checked against actual constraints.
 No device commands or event enrollment are performed.
 """
 from dataclasses import dataclass
@@ -24,7 +25,8 @@ class Plan:
     temperatures: tuple
 
 def optimize(model, water, intervals, *, standby=28, cap=40, step=.1):
-    """Minimum modeled cost among off/full-on/quarter-duty actions.
+    """Approximate minimum modeled cost among off/full-on/quarter-duty actions.
+    Bucket pruning may discard useful alternatives; returned paths remain feasible.
     Heating is assumed to occur at the end of each interval.
     Returns None if constraints cannot be met, never relaxes them silently.
     """
@@ -41,7 +43,7 @@ def optimize(model, water, intervals, *, standby=28, cap=40, step=.1):
         thermal=model if i.loss is None else ThermalModel(i.loss,model.gain,model.power)
         next_states={}
         for b,p in states.items():
-            temp=b*step
+            temp=p.temperatures[-1] if p.temperatures else water
             for duty in ((0,.25,.5,.75,1) if i.allowed else (0,)):
                 duration=i.hours*duty
                 coast=thermal.temperature(temp,i.ambient,i.hours-duration)
@@ -49,12 +51,12 @@ def optimize(model, water, intervals, *, standby=28, cap=40, step=.1):
                 if min(temp,coast,end)<standby-1e-8 or max(temp,coast,end)>cap+1e-8:
                     continue
                 key=bucket(end)
-                if i.required_end is not None and key*step<i.required_end-1e-8:
+                if i.required_end is not None and end<i.required_end-1e-8:
                     continue
                 cost=p.cost+duration*model.power*i.price
                 old=next_states.get(key)
-                if old is None or cost<old.cost-1e-10:
-                    next_states[key]=Plan(cost,p.heating_hours+(duration,),p.temperatures+(key*step,))
+                if old is None or cost<old.cost-1e-10 or (abs(cost-old.cost)<=1e-10 and end>old.temperatures[-1]):
+                    next_states[key]=Plan(cost,p.heating_hours+(duration,),p.temperatures+(end,))
         states=next_states
         if not states: return None
     return min(states.values(),key=lambda p:p.cost)

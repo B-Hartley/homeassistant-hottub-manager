@@ -65,3 +65,22 @@ class TariffTests(unittest.TestCase):
         self.assertGreaterEqual(p.temperatures[2],38)
     def test_invalid_price(self):
         with self.assertRaises(ValueError): optimize(self.m,37,[Interval(1,10,-1)])
+
+    def test_no_accumulated_rounding_loss(self):
+        model=ThermalModel(.008,2.4,3)
+        p=optimize(model,38.03,[Interval(.25,10,.3,False)]*48)
+        self.assertIsNotNone(p)
+        self.assertAlmostEqual(p.temperatures[-1],model.temperature(38.03,10,12),places=9)
+        self.assertEqual(p.cost,0)
+    def test_trajectory_matches_exact_thermal_model(self):
+        intervals=[Interval(.25,10,.05)]*24+[Interval(.25,10,.4)]*15+[Interval(.25,10,.4,required_end=38)]
+        p=optimize(self.m,35.53,intervals)
+        self.assertIsNotNone(p)
+        temp=35.53
+        for interval,h,end in zip(intervals,p.heating_hours,p.temperatures):
+            coast=self.m.temperature(temp,interval.ambient,interval.hours-h)
+            temp=self.m.temperature(coast,interval.ambient,h,1)
+            self.assertAlmostEqual(end,temp,places=9)
+            self.assertGreaterEqual(min(coast,temp),28-1e-8)
+            self.assertLessEqual(max(coast,temp),40+1e-8)
+        self.assertGreaterEqual(temp,38-1e-8)
