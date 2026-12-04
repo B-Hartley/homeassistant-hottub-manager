@@ -9,8 +9,10 @@ class ThermostatTests(unittest.TestCase):
         b=Hysteresis()
         self.assertFalse(b.demand(37.75,38,False))
         self.assertTrue(b.demand(37.75,38,True))
-        self.assertTrue(b.demand(37.5,38,False))
-        self.assertFalse(b.demand(38,38,True))
+        self.assertFalse(b.demand(37.5,38,False))
+        self.assertTrue(b.demand(37,38,False))
+        self.assertTrue(b.demand(38,38,True))
+        self.assertFalse(b.demand(38.5,38,True))
     def test_no_heat_matches_model(self):
         t,on,minutes=simulate(self.m,38,10,28,False,15)
         self.assertAlmostEqual(t,self.m.temperature(38,10,.25))

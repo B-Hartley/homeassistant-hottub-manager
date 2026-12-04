@@ -1,8 +1,11 @@
 # Experimental thermostat model
-A separate pure simulator predicts heater demand with an assumed 0.5 C start
-differential and zero stop differential, preserving previous heater state
+A separate pure simulator predicts heater demand with an provisional 1.0 C start
+differential and -0.5 C stop differential, preserving previous heater state
 inside the deadband. These are hypothetical parameters, not measurements of
-a specific spa. A one-minute numerical simulation evaluates half-degree
+a specific spa. The default reflects a reported displayed-temperature behavior,
+not verified continuous switching thresholds. Negative stop offset means heating
+continues above the setpoint. The independent 40 C modeled water cap remains;
+candidates that overshoot it are rejected. A one-minute numerical simulation evaluates half-degree
 setpoints from 28 to 40 C and ranks candidates by modeled duty error,
 then endpoint temperature error. No minimum on/off dwell, sensor lag,
 circulation or native protection behavior is assumed. The model is not

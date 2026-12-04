@@ -4,11 +4,11 @@ from math import isfinite,ceil
 
 @dataclass(frozen=True)
 class Hysteresis:
-    start_delta: float=.5
-    stop_delta: float=0
+    start_delta: float=1.0
+    stop_delta: float=-.5
     increment: float=.5
     def __post_init__(self):
-        if not all(isfinite(x) for x in (self.start_delta,self.stop_delta,self.increment)) or not 0<=self.stop_delta<self.start_delta<=2 or self.increment!=.5:
+        if not all(isfinite(x) for x in (self.start_delta,self.stop_delta,self.increment)) or not -1<=self.stop_delta<self.start_delta<=2 or self.start_delta<=0 or self.increment!=.5:
             raise ValueError("Invalid hypothetical hysteresis")
     def demand(self,water,target,heating):
         if not all(isfinite(x) for x in (water,target)) or type(heating) is not bool or not 28<=target<=40 or abs(target*2-round(target*2))>1e-8:
