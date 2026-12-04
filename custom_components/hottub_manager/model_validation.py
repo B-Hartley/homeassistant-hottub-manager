@@ -1,11 +1,11 @@
 """Prospective, non-overlapping thermal prediction checks.
 
 Freeze the model before observing the outcome. No retroactive fit to the
-same interval; no device writes. Runtime-only evidence resets on reload.
+same interval; no device writes. Completed windows can be persisted; partial windows reset on reload.
 """
 from collections import deque
 from dataclasses import dataclass
-from math import isfinite,sqrt
+from math import isfinite
 from .thermal import ThermalModel
 
 @dataclass(frozen=True)
@@ -43,7 +43,8 @@ class Validator:
                 if reading.timestamp-self.start.timestamp>=1800:
                     self.errors[reading.heating].append(reading.water-self.predicted)
                     self.clear_window()
-                return
+                    return True
+                return False
         try:
             model=ThermalModel(loss,gain,1)
         except (TypeError,ValueError):
@@ -52,6 +53,18 @@ class Validator:
         self.predicted=reading.water
         self.model=model
 
+    def export(self):
+        return {"cooling":list(self.errors[False]),"heating":list(self.errors[True])}
+
+    def restore(self,data):
+        self.clear_window()
+        if not isinstance(data,dict):
+            return
+        for heating,label in ((False,"cooling"),(True,"heating")):
+            rows=data.get(label,[])
+            if isinstance(rows,list):
+                self.errors[heating]=deque((v for v in rows[-100:] if type(v) in (int,float) and isfinite(v) and abs(v)<=40),maxlen=100)
+
     def summary(self):
         result={}
         for heating,label in ((False,"cooling"),(True,"heating")):
@@ -59,4 +72,7 @@ class Validator:
             result["validation_"+label+"_count"]=len(errors)
             result["validation_"+label+"_mae"]=sum(abs(e) for e in errors)/len(errors) if errors else None
             result["validation_"+label+"_bias"]=sum(errors)/len(errors) if errors else None
+        result['validation_status']='insufficient_evidence'
+        if result['validation_heating_count']>=10 and result['validation_cooling_count']>=20:
+            result['validation_status']='within_provisional_limits' if all(result['validation_'+m+'_mae']<.5 and abs(result['validation_'+m+'_bias'])<.25 for m in ('heating','cooling')) else 'review_model_error'
         return result

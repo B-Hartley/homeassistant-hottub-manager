@@ -219,7 +219,9 @@ class HotTubManagerCard extends HTMLElement {
       this.node("small","Spa communication: "+(t.spa_status||"Unknown")+" · packet age "+fmt(t.spa_packet_age,"s"),diagnostics);
       this.node("small","Physical setpoint: "+fmt(t.spa_physical_target," °C")+" · HA agreement: "+(t.spa_target_agreement||"Unknown"),diagnostics);
       this.node("small","Calibration: "+(t.cooling_count??"—")+" qualified cooling / "+(t.heating_count??"—")+" qualified heating · "+(t.stored_calibration_count??"—")+" stored · "+(t.calibration_profile||"unknown"),diagnostics,"muted");
+      this.node("small","Thermal validation: "+(t.validation_status||"Unknown"),diagnostics);
       this.node("small","Live model validation (30 min): cooling "+(t.validation_cooling_count??0)+" / heating "+(t.validation_heating_count??0)+" · mean absolute error "+fmt(t.validation_cooling_mae,"°C")+" / "+fmt(t.validation_heating_mae,"°C"),diagnostics,"muted");
+      this.node("small","Prediction bias (actual − predicted): cooling "+fmt(t.validation_cooling_bias,"°C")+" / heating "+fmt(t.validation_heating_bias,"°C"),diagnostics,"muted");
       this.node("small","Thermostat learning: "+(t.hysteresis_status||"Unknown")+" · "+(t.hysteresis_start_count??"—")+" starts / "+(t.hysteresis_stop_count??"—")+" stops",diagnostics);
       this.node("small","Observed target minus water: start "+fmt(t.hysteresis_start_offset," °C")+" · stop "+fmt(t.hysteresis_stop_offset," °C"),diagnostics,"muted");
       this.node("small","Forecast protection: "+(t.forecast_blocking_reason||"Unknown"),diagnostics);

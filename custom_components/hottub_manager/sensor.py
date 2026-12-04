@@ -7,6 +7,13 @@ async def async_setup_entry(hass, entry, async_add_entities):
     coordinator=entry.runtime_data
     async_add_entities([ObservationSensor(coordinator,entry.entry_id,key,label,kind)
                         for key,label,kind in (
+        ("validation_status","Thermal validation status",None),
+        ("validation_cooling_count","Thermal cooling validation windows",None),
+        ("validation_heating_count","Thermal heating validation windows",None),
+        ("validation_cooling_mae","Thermal cooling mean absolute error",None),
+        ("validation_heating_mae","Thermal heating mean absolute error",None),
+        ("validation_cooling_bias","Thermal cooling prediction bias",None),
+        ("validation_heating_bias","Thermal heating prediction bias",None),
         ("hysteresis_status","Thermostat learning status",None),
         ("hysteresis_start_count","Qualified thermostat starts",None),
         ("hysteresis_stop_count","Qualified thermostat stops",None),

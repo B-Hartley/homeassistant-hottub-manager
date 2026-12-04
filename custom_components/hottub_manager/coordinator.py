@@ -3,7 +3,8 @@ from datetime import timedelta, timezone
 from .episode_collection import Collector, Sample
 from .calibration_store import Calibration
 from .thermal import ThermalModel
-from .model_validation import Validator,Reading
+from .model_validation import Reading
+from .validation_store import ValidationStore
 from math import isfinite
 from time import monotonic
 from .ha_spa_frames import create_frame_provider
@@ -54,7 +55,7 @@ class Observer(DataUpdateCoordinator):
         self.automatic_evidence=AutomaticEvidence()
         self.usage_store=UsageStore(hass,entry.entry_id)
         self.collector=Collector()
-        self.validator=Validator()
+        self.validator=ValidationStore(hass,entry.entry_id)
         self.session_store=SessionStore(hass,entry.entry_id)
         self.calibration=Calibration(hass,entry.entry_id)
         self.hysteresis=HysteresisStore(hass,entry.entry_id)
@@ -63,6 +64,7 @@ class Observer(DataUpdateCoordinator):
 
     async def _async_setup(self):
         await self.calibration.load()
+        await self.validator.load()
         await self.hysteresis.load()
         await self.session_store.load()
         await self.usage_store.load()
@@ -167,7 +169,7 @@ class Observer(DataUpdateCoordinator):
         episode=self.collector.push(sample)
         if self.collector.quarantine_until is not None and now.timestamp()<self.collector.quarantine_until:
             validation_reading=None
-        self.validator.observe(validation_reading,prior_model["loss"],prior_model["gain"])
+        await self.validator.observe(validation_reading,prior_model["loss"],prior_model["gain"])
         if episode is not None:
             await self.calibration.add(episode)
         model=self.calibration.model()
