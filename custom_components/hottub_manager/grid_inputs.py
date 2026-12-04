@@ -6,7 +6,8 @@ RATE_KEYS=("cheap_rate","standard_rate")
 GRID_KEYS=("power_down","outage")
 BINDINGS={"cheap_rate_entity":"sensor","standard_rate_entity":"sensor",
           "power_down_entity":"binary_sensor","outage_entity":"binary_sensor","event_feed_entity":"sensor",
-          "octopus_current_rate":"sensor","octopus_today_rates":"event","octopus_tomorrow_rates":"event"}
+          "octopus_current_rate":"sensor","octopus_today_rates":"event","octopus_tomorrow_rates":"event",
+          "octopus_power_down_events":"event","octopus_power_up_events":"event"}
 
 def rate(value):
     try:

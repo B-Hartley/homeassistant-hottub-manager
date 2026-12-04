@@ -55,7 +55,9 @@
           "octopus_current_rate": "Octopus electricity import current rate (optional)",
           "octopus_today_rates": "Octopus import current day rates event",
           "octopus_tomorrow_rates": "Octopus import next day rates event",
-          "octopus_repeating": "Repeat normal Octopus day/night tariff tomorrow (current-day event only)"
+          "octopus_repeating": "Repeat normal Octopus day/night tariff tomorrow (current-day event only)",
+          "octopus_power_down_events": "Octoplus Power Down events (joined only)",
+          "octopus_power_up_events": "Octoplus Power Up events (joined only, price not assumed)"
         }
       }
     },
