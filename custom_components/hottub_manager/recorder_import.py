@@ -14,6 +14,8 @@ async def import_history(hass,observer,days,replace_existing=False):
               "lid":activity.get("lid"),"jets":activity.get("jets")}
     if not all(bindings.values()):
         raise ValueError("Map thermostat, outside, lid and jets first")
+    if activity.get("jets_second"):
+        bindings["jets_second"]=activity["jets_second"]
     # Import only once, before live calibration has accumulated, avoiding
     # duplicate or overlapping training intervals with existing samples.
     async with observer.calibration.lock:

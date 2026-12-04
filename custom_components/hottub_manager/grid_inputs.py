@@ -32,6 +32,8 @@ def grid_state(states,options,key):
     if not entity: return "not_configured"
     state=states.get(entity)
     if state is None: return "unknown"
+    if key=="outage" and options.get("outage_inverted") is True:
+        return {"off":"active","on":"clear"}.get(state.state,"unknown")
     return {"on":"active","off":"clear"}.get(state.state,"unknown")
 
 @dataclass(frozen=True)

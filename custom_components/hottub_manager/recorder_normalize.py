@@ -1,7 +1,7 @@
 """Convert recorder state histories into local thermal replay changes."""
 from math import isfinite
 from .history_import import Change
-from .activity_inputs import normalize_lid,normalize_binary
+from .activity_inputs import normalize_lid,normalize_binary,combine_jets
 
 def numeric(v):
     try:
@@ -16,7 +16,8 @@ def normalize(histories,bindings):
         for state in histories.get(entity,()):
             events.append((state.last_updated.timestamp(),field,state))
     events.sort(key=lambda e:e[0])
-    lid=jets=None
+    lid=None
+    jet_states={key:None for key in ('jets','jets_second') if bindings.get(key)}
     result=[]
     for ts,field,s in events:
         known=s.state not in ("unknown","unavailable")
@@ -27,7 +28,8 @@ def normalize(histories,bindings):
             result.append(Change(ts,"ambient",numeric(s.state) if known and s.attributes.get("unit_of_measurement")=="°C" else None))
         else:
             if field=="lid": lid=normalize_lid(s.state)
-            if field=="jets": jets=normalize_binary(s.state)
+            if field in jet_states: jet_states[field]=normalize_binary(s.state)
+            jets=combine_jets(jet_states.values())
             profile=None
             if lid=="closed" and jets is False: profile="closed"
             elif lid=="half_open" and jets is False: profile="half_open_no_jets"

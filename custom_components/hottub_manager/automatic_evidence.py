@@ -5,7 +5,7 @@ last_reported alone does not demonstrate device freshness.
 """
 from dataclasses import dataclass
 from datetime import datetime
-from .activity_inputs import normalize_binary,normalize_lid
+from .activity_inputs import normalize_binary,normalize_lid,combine_jets
 
 def fresh_value(states,entity,now,max_age=90):
     state=states.get(entity) if entity else None
@@ -40,7 +40,7 @@ class Evidence:
 def read_evidence(states,bindings,now):
     return Evidence(normalize_binary(fresh_value(states,bindings.get("people"),now)),
                     normalize_lid(fresh_value(states,bindings.get("lid"),now)),
-                    normalize_binary(fresh_value(states,bindings.get("jets"),now)))
+                    combine_jets(normalize_binary(fresh_value(states,bindings.get(key),now)) for key in ("jets","jets_second") if bindings.get(key)))
 
 class AutomaticEvidence:
     def __init__(self):

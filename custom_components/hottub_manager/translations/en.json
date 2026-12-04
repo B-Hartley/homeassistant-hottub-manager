@@ -31,7 +31,7 @@
         "data": {
           "lid": "Lid classification",
           "people": "People detection",
-          "jets": "Jet pump active",
+          "jets": "Jet pump 1 active",
           "lights": "Tub lights",
           "patio_motion": "Patio motion",
           "garage_motion": "Outside garage motion",
@@ -49,7 +49,9 @@
           "fixed_rates_confirmed": "Use explicitly configured fixed rates when no sensor is mapped",
           "event_feed_entity": "Normalized confirmed electricity event feed (optional)",
           "auto_extend": "Automatically extend advisory bookings (requires verified fresh occupancy sources)",
-          "auto_finish": "Automatically finish advisory bookings (requires verified fresh occupancy sources)"
+          "auto_finish": "Automatically finish advisory bookings (requires verified fresh occupancy sources)",
+          "jets_second": "Jet pump 2 active (optional)",
+          "outage_inverted": "Invert outage sensor (ON means grid connected)"
         }
       }
     },
