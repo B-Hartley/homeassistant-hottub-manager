@@ -1,0 +1,4 @@
+# Dashboard-facing planner API
+Administrator-only service hottub_manager.planner_snapshot returns a service response containing the next seven local calendar dates, two recurring rows per day (including disabled rows), dated overrides, cancellation markers, effective start/end timestamps, one-off bookings, the underlying weekly template, and schedule/session revisions. It returns paused state separately, so the weekly template remains editable when paused. The existing session_command service provides planning-only actions.
+
+The snapshot is a read API; edits to the weekly template still use Configure until an atomic schedule update API and interactive card are implemented. Entries must be loaded and user context must be administrator. No actuator is connected. Home Assistant service response behavior remains to be tested in the actual runtime.

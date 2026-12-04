@@ -35,3 +35,12 @@ session_command:
       description: Timezone-aware Ready By timestamp supplied via YAML or API.
       selector:
         text:
+
+planner_snapshot:
+  name: Planner snapshot
+  description: Return dated seven-day plan and recurring schedule (administrator only).
+  fields:
+    entry_id:
+      required: true
+      selector:
+        text:

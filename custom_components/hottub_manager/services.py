@@ -18,6 +18,30 @@ SCHEMA=vol.Schema({
 })
 
 def register(hass):
+    async def planner_snapshot(call):
+        user=await hass.auth.async_get_user(call.context.user_id) if call.context.user_id else None
+        if user is None or not user.is_admin:
+            raise Unauthorized()
+        entry=hass.config_entries.async_get_entry(call.data["entry_id"])
+        if entry is None or entry.domain!=DOMAIN or entry.state!=ConfigEntryState.LOADED:
+            raise HomeAssistantError("Hot Tub Manager entry is not loaded")
+        from homeassistant.util import dt as dt_util
+        from .planner_view import snapshot
+        observer=entry.runtime_data
+        try:
+            result=snapshot(observer.settings,observer.session_store.state,dt_util.now(),
+                            hass.config.time_zone,entry.data["finish_threshold"],40)
+        except ValueError as err:
+            raise HomeAssistantError(str(err)) from err
+        result["schedule_revision"]=entry.options.get("schedule_revision",0)
+        result["entry_id"]=entry.entry_id
+        result["normal_target"]=entry.data["normal_target"]
+        result["mode"]="observe_only"
+        return result
+    hass.services.async_register(DOMAIN,"planner_snapshot",planner_snapshot,
+        schema=vol.Schema({vol.Required("entry_id"):cv.string}),
+        supports_response=SupportsResponse.ONLY)
+
     async def handle(call):
         # Reject unowned automation/system contexts too during this preview.
         user=await hass.auth.async_get_user(call.context.user_id) if call.context.user_id else None
