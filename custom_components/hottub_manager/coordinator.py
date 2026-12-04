@@ -19,6 +19,8 @@ from .event_inputs import read_events,active_down
 from .policy import Context, decide
 from .shadow_control import shadow
 from .version import VERSION
+from .hysteresis_store import HysteresisStore
+from .hysteresis_learning import Observation
 from .session_store import SessionStore
 from .session_bridge import bookings, occurrences
 from .session_state import temporary_flags
@@ -53,11 +55,13 @@ class Observer(DataUpdateCoordinator):
         self.collector=Collector()
         self.session_store=SessionStore(hass,entry.entry_id)
         self.calibration=Calibration(hass,entry.entry_id)
+        self.hysteresis=HysteresisStore(hass,entry.entry_id)
         self.settings=entry.options.get("schedule",default_settings(entry.data["normal_target"]))
         validate_settings(self.settings,entry.data["finish_threshold"],40,hass.config.time_zone)
 
     async def _async_setup(self):
         await self.calibration.load()
+        await self.hysteresis.load()
         await self.session_store.load()
         await self.usage_store.load()
 
@@ -178,6 +182,15 @@ class Observer(DataUpdateCoordinator):
         event_down=active_down(feed,now)
         feed_unknown=feed.status not in ('fresh','not_configured')
         grid_blocked=grid.blocked or event_down or feed_unknown
+        # Learn only during opted-in, closed-cover, verified readback and clear grid.
+        native_clear=bool(options.get("octopus_power_down_events")) and feed.status=="fresh"
+        observation=None
+        if (config.get("learn_from_mode") and profile=="closed" and signals.jets is False
+                and physical["spa_status"]=="fresh_high_range" and physical["spa_target_agreement"]=="match"
+                and not grid_blocked and grid.outage=="clear" and (grid.power_down=="clear" or native_clear)
+                and water is not None and heating is not None):
+            observation=Observation(now.timestamp(),water,physical["spa_physical_target"],heating)
+        await self.hysteresis.observe(observation)
         blockers=[]
         if grid.outage in ("active","unknown"): blockers.append("outage_"+grid.outage)
         if grid.power_down in ("active","unknown"): blockers.append("power_down_"+grid.power_down)
@@ -229,7 +242,7 @@ class Observer(DataUpdateCoordinator):
             self.previously_occupied=True
         elif activity == Activity.POSSIBLY_FINISHED:
             self.previously_occupied=False
-        return {**physical,"integration_version":VERSION,"expected_card_version":VERSION,"shadow_target":hypothetical.target,"shadow_reason":hypothetical.reason,"shadow_comparison":hypothetical.comparison,"forecast_blocking_reason":blocking_reason,"stored_calibration_count":len(self.calibration.episodes),"calibration_profile":profile,"event_feed_status":feed.status,"confirmed_event_count":len(feed.events),"usage_count":usage_summary["count"],"usage_total_minutes":usage_summary["minutes"],"usage_advice":usage.status,"observed_minutes":usage.duration_minutes,"lid_warning":"check_lid" if usage.lid_warning else "none","extension_until":usage.extension_until,"observed_at":now,"session_revision":session_state.revision,"session_status":"paused" if session_state.paused else "active" if active else "scheduled" if session else "idle","cheap_rate":cheap,"standard_rate":standard,"power_down":grid.power_down,"outage":grid.outage,"rate_source":rate_source,"tariff_status":advice["status"],"forecast_timeline":advice.get("timeline",[]),"forecast_cost":advice["cost"],"forecast_heat_start":advice["heat_start"],"policy_target":decision.target,"policy_reason":decision.reason,"loss":model["loss"],"gain":model["gain"],"cooling_count":model["cooling_count"],"heating_count":model["heating_count"],"activity":activity.value,"usage_profile":observed_profile(signals).value,
+        return {**physical,**self.hysteresis.summary(),"integration_version":VERSION,"expected_card_version":VERSION,"shadow_target":hypothetical.target,"shadow_reason":hypothetical.reason,"shadow_comparison":hypothetical.comparison,"forecast_blocking_reason":blocking_reason,"stored_calibration_count":len(self.calibration.episodes),"calibration_profile":profile,"event_feed_status":feed.status,"confirmed_event_count":len(feed.events),"usage_count":usage_summary["count"],"usage_total_minutes":usage_summary["minutes"],"usage_advice":usage.status,"observed_minutes":usage.duration_minutes,"lid_warning":"check_lid" if usage.lid_warning else "none","extension_until":usage.extension_until,"observed_at":now,"session_revision":session_state.revision,"session_status":"paused" if session_state.paused else "active" if active else "scheduled" if session else "idle","cheap_rate":cheap,"standard_rate":standard,"power_down":grid.power_down,"outage":grid.outage,"rate_source":rate_source,"tariff_status":advice["status"],"forecast_timeline":advice.get("timeline",[]),"forecast_cost":advice["cost"],"forecast_heat_start":advice["heat_start"],"policy_target":decision.target,"policy_reason":decision.reason,"loss":model["loss"],"gain":model["gain"],"cooling_count":model["cooling_count"],"heating_count":model["heating_count"],"activity":activity.value,"usage_profile":observed_profile(signals).value,
                 "lid":signals.lid,"water":water,"requested":requested,"outside":ambient,
                 "heating":source.state=="heat" if available else None,
                 "next_session":session.start if session else None,

@@ -7,6 +7,11 @@ async def async_setup_entry(hass, entry, async_add_entities):
     coordinator=entry.runtime_data
     async_add_entities([ObservationSensor(coordinator,entry.entry_id,key,label,kind)
                         for key,label,kind in (
+        ("hysteresis_status","Thermostat learning status",None),
+        ("hysteresis_start_count","Qualified thermostat starts",None),
+        ("hysteresis_stop_count","Qualified thermostat stops",None),
+        ("hysteresis_start_offset","Observed heater start offset",None),
+        ("hysteresis_stop_offset","Observed heater stop offset",None),
         ("integration_version","Hot Tub Manager version",None),
         ("water","Water temperature","temperature"),
         ("requested","Requested temperature","temperature"),
