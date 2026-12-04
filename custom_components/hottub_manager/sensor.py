@@ -15,6 +15,9 @@ async def async_setup_entry(hass, entry, async_add_entities):
         ("estimated_heat_start","Estimated heat start","timestamp"),
         ("estimated_ready","Estimated ready time","timestamp"),
         ("reason","Planning reason",None),
+        ("activity","Observed activity",None),
+        ("usage_profile","Observed usage profile",None),
+        ("lid","Observed lid",None),
         ("mode","Mode",None))])
 
 class ObservationSensor(CoordinatorEntity,SensorEntity):

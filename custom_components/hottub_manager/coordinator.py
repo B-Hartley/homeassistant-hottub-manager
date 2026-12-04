@@ -4,6 +4,8 @@ from math import isfinite
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 import logging
+from .activity_inputs import read_signals
+from .activity import classify, observed_profile, Activity
 from .schedule_settings import default_settings, validate_settings, expand
 
 _LOGGER = logging.getLogger(__name__)
@@ -20,6 +22,7 @@ class Observer(DataUpdateCoordinator):
         super().__init__(hass, _LOGGER, name="Hot Tub Manager", config_entry=entry,
                          update_interval=timedelta(seconds=30))
         self.entry=entry
+        self.previously_occupied=False
         self.settings=entry.options.get("schedule",default_settings(entry.data["normal_target"]))
         validate_settings(self.settings,entry.data["finish_threshold"],40,hass.config.time_zone)
 
@@ -45,7 +48,14 @@ class Observer(DataUpdateCoordinator):
                 heat_at=session.start-duration
                 ready_by=max(now,heat_at)+duration
                 reason="Fallback estimate only: no learned heat-loss model"
-        return {"water":water,"requested":requested,"outside":ambient,
+        signals=read_signals(self.hass.states,self.entry.options.get("activity_bindings",{}))
+        activity=classify(signals,self.previously_occupied)
+        if activity == Activity.OCCUPIED:
+            self.previously_occupied=True
+        elif activity == Activity.POSSIBLY_FINISHED:
+            self.previously_occupied=False
+        return {"activity":activity.value,"usage_profile":observed_profile(signals).value,
+                "lid":signals.lid,"water":water,"requested":requested,"outside":ambient,
                 "heating":source.state=="heat" if available else None,
                 "next_session":session.start if session else None,
                 "next_target":session.target if session else None,

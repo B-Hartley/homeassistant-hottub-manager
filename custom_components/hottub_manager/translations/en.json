@@ -29,7 +29,16 @@
         "description": "JSON schedule editor. Date exceptions apply only to the selected date. Leave revision unchanged. This preview does not control the thermostat.",
         "data": {
           "schedule": "Schedule JSON",
-          "revision": "Schedule revision"
+          "revision": "Schedule revision",
+          "lid": "Lid classification",
+          "people": "People detection",
+          "jets": "Jet pump active",
+          "lights": "Tub lights",
+          "patio_motion": "Patio motion",
+          "garage_motion": "Outside garage motion",
+          "conservatory_door": "Conservatory door",
+          "garage_door": "Garage door",
+          "circulation": "Circulation pump"
         }
       }
     },
