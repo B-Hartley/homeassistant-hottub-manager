@@ -1,0 +1,67 @@
+"""Spa Client temperature transport with independently verified status frames.
+
+The frame supplier is deliberately injectable: upstream Spa Client currently
+does not expose a reliable packet timestamp. Do not substitute HA last_updated
+or last_reported, which may reflect a poll of cached data.
+"""
+import asyncio
+from dataclasses import dataclass
+from math import isfinite
+from .actuator import Reading,valid
+
+@dataclass(frozen=True)
+class Frame:
+    sequence: int
+    received: float
+    target: float
+    minimum: float
+    maximum: float
+    connected: bool
+    scale: str
+    range_name: str
+
+def reading(frame,now,max_age=10):
+    if frame is None:
+        return Reading(0,0,0,.5,False,False,False)
+    fresh=(type(frame.sequence) is int and frame.sequence>=0
+           and type(frame.received) in (float,int) and isfinite(frame.received)
+           and 0<=now-frame.received<=max_age)
+    return Reading(frame.target,frame.minimum,frame.maximum,.5,
+                   frame.connected is True and frame.range_name=="High",
+                   fresh,frame.scale=="Celsius")
+
+class SpaTransport:
+    def __init__(self,frames,send,clock,*,max_age=10,poll_interval=.25):
+        self.frames=frames
+        self.send=send
+        self.clock=clock
+        self.max_age=max_age
+        self.poll_interval=poll_interval
+        self.sent=None
+
+    async def read(self):
+        return reading(await self.frames(),self.clock(),self.max_age)
+
+    async def set_temperature(self,target):
+        frame=await self.frames()
+        now=self.clock()
+        if not valid(reading(frame,now,self.max_age),target):
+            raise ValueError("Spa status unavailable, stale or incompatible")
+        self.sent=(frame.sequence,now)
+        await self.send(target)
+
+    async def wait_readback(self,operation,target):
+        if self.sent is None:
+            raise RuntimeError("No command sent")
+        sequence,sent_at=self.sent
+        while True:
+            frame=await self.frames()
+            now=self.clock()
+            r=reading(frame,now,self.max_age)
+            if frame is not None and r.fresh and frame.sequence>sequence and frame.received>sent_at:
+                if not valid(r,target):
+                    return r
+                if abs(r.target-target)<1e-6:
+                    self.sent=None
+                    return r
+            await asyncio.sleep(self.poll_interval)
