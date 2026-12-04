@@ -41,7 +41,8 @@ planner_snapshot:
   description: Return dated seven-day plan and recurring schedule (administrator only).
   fields:
     entry_id:
-      required: true
+      required: false
+      description: Optional when exactly one manager is loaded.
       selector:
         text:
 
@@ -51,7 +52,7 @@ schedule_edit:
 
 history_import:
   name: Import thermal history
-  description: Import qualified Recorder episodes once before live learning accumulates.
+  description: Import qualified Recorder episodes; optionally replace existing calibration after successful replay.
   fields:
     replace_existing:
       name: Replace existing calibration

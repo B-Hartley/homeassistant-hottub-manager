@@ -3,7 +3,7 @@ class HotTubManagerCard extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({mode:"open"});
-    this.plan=null; this.busy=false; this.error=""; this.lastFetch=0;
+    this.plan=null; this.busy=false; this.error=""; this.lastFetch=0; this.openSections=new Set();
   }
   setConfig(config) {
     this.config={...config}; this.generation=(this.generation||0)+1;
@@ -149,11 +149,19 @@ class HotTubManagerCard extends HTMLElement {
     add("text",{x:350,y:166,fill:"var(--secondary-text-color)","font-size":10,"text-anchor":"end"},stamp(rows[rows.length-1].end));
     this.node("small","Blue: temperature · Orange: planned heating · Grey: tariff · Green: booking target",card,"muted");
   }
+  disclosure(card,key,label){
+    const d=this.node("details",null,card,"disclosure");
+    d.open=this.openSections.has(key);
+    this.node("summary",label,d);
+    d.addEventListener("toggle",()=>{if(!d.isConnected)return;if(d.open)this.openSections.add(key);else this.openSections.delete(key);});
+    return d;
+  }
   render(){
     if(!this.config)return;
     const r=this.shadowRoot; r.replaceChildren();
     const style=this.node("style",null,r);
     style.textContent="ha-card{padding:16px;display:block} h2,h3{margin:0 0 12px} .muted{color:var(--secondary-text-color)} .actions{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0} button,input{font:inherit;border:1px solid var(--divider-color);border-radius:8px;padding:8px;background:var(--card-background-color);color:var(--primary-text-color)} button:disabled{opacity:.45} button{cursor:pointer} table{width:100%;border-collapse:collapse} th,td{text-align:left;padding:9px 4px;border-bottom:1px solid var(--divider-color);vertical-align:top} .error{color:var(--error-color)} .field{display:flex;align-items:center;gap:8px;margin:8px 0} input{min-width:0;max-width:100%;box-sizing:border-box} .slot{white-space:normal} small{display:block} .telemetry{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;margin:12px 0}.metric{padding:9px;border:1px solid var(--divider-color);border-radius:8px}.metric strong{display:block;margin-top:4px;overflow-wrap:anywhere}";
+    style.textContent+=" ha-card{padding:12px} .telemetry{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin:8px 0} .metric{padding:6px 8px}.metric strong{font-size:1rem}.disclosure{margin:10px 0;border-top:1px solid var(--divider-color);padding-top:8px}.disclosure summary{cursor:pointer;font-weight:600}.actions{gap:5px;margin:8px 0}button{padding:6px 9px} th,td{padding:6px 3px} .field{flex-wrap:wrap} @media(min-width:600px){.telemetry{grid-template-columns:repeat(4,minmax(0,1fr))}}";
     const card=this.node("ha-card",null,r);
     this.node("h2",this.config.title||"Hot Tub Manager",card);
     this.node("div","Observation mode — no physical control",card,"muted");
@@ -173,16 +181,19 @@ class HotTubManagerCard extends HTMLElement {
     const rate=v=>typeof v==="number"&&Number.isFinite(v)&&t.currency?
       (t.currency==="GBP"?(100*v).toFixed(2)+"p/kWh":v.toFixed(4)+" "+t.currency+"/kWh"):"Unavailable";
     const fresh=t.available&&t.observed_at&&Date.now()-Date.parse(t.observed_at)<120000;
-    const summary=this.node("div",null,card,"telemetry");
+    let summary=this.node("div",null,card,"telemetry");
     const metric=(label,value)=>{const b=this.node("div",null,summary,"metric");this.node("small",label,b,"muted");this.node("strong",fresh?value:"Unavailable",b);};
     metric("Water",fmt(t.water," °C"));
     metric("Current setpoint",fmt(t.requested," °C"));
     metric("Next target",fmt(t.next_target," °C"));
-    metric("Outside",fmt(t.outside," °C"));
     metric("Next session",stamp(t.next_session));
-    metric("Predicted ready",stamp(t.estimated_ready));
+
     metric("Economical heat start",stamp(t.forecast_heat_start));
     metric("Forecast heating cost",money(t.forecast_cost));
+    const diagnostics=this.disclosure(card,"diagnostics","Tariffs, activity and diagnostics");
+    summary=this.node("div",null,diagnostics,"telemetry");
+    metric("Outside",fmt(t.outside," °C"));
+    metric("Predicted ready",stamp(t.estimated_ready));
     metric("Tariff source",t.rate_source==="native"?"Octopus":t.rate_source==="not_configured"?"Configured rates":t.rate_source||"Configured rates");
     metric("Overnight rate",rate(t.cheap_rate));
     metric("Standard rate",rate(t.standard_rate));
@@ -190,17 +201,17 @@ class HotTubManagerCard extends HTMLElement {
     metric("Lid",t.lid||"Unknown");
     if(!fresh)this.node("p","Telemetry unavailable or older than two minutes.",card,"muted");
     else {
-      this.node("small","Updated "+stamp(t.observed_at),card,"muted");
+      this.node("small","Updated "+stamp(t.observed_at),diagnostics,"muted");
       this.drawForecast(card,t,stamp,rate);
       this.node("p","Planning: "+(t.tariff_status||"Unknown")+" · "+(t.reason||"No forecast"),card);
-      this.node("small","Power Down: "+(t.power_down||"Unknown")+" · Outage: "+(t.outage||"Unknown"),card);
-      this.node("small","Advisory target: "+fmt(t.policy_target," °C")+" · "+(t.policy_reason||"Unknown"),card);
-      this.node("small","Usage: "+(t.usage_advice||"Unknown")+" · "+(t.observed_minutes??"—")+" minutes",card);
+      this.node("small","Power Down: "+(t.power_down||"Unknown")+" · Outage: "+(t.outage||"Unknown"),diagnostics);
+      this.node("small","Advisory target: "+fmt(t.policy_target," °C")+" · "+(t.policy_reason||"Unknown"),diagnostics);
+      this.node("small","Usage: "+(t.usage_advice||"Unknown")+" · "+(t.observed_minutes??"—")+" minutes",diagnostics);
       if(t.lid_warning==="check_lid")this.node("p","Check hot tub lid — left open after use",card,"error");
-      this.node("small","Last 30 days: "+(t.usage_count??"—")+" observed sessions · "+(t.usage_total_minutes??"—")+" minutes",card);
-      this.node("small","Spa communication: "+(t.spa_status||"Unknown")+" · packet age "+fmt(t.spa_packet_age,"s"),card);
-      this.node("small","Physical setpoint: "+fmt(t.spa_physical_target," °C")+" · HA agreement: "+(t.spa_target_agreement||"Unknown"),card);
-      this.node("small","Calibration: "+(t.cooling_count??"—")+" cooling / "+(t.heating_count??"—")+" heating episodes",card,"muted");
+      this.node("small","Last 30 days: "+(t.usage_count??"—")+" observed sessions · "+(t.usage_total_minutes??"—")+" minutes",diagnostics);
+      this.node("small","Spa communication: "+(t.spa_status||"Unknown")+" · packet age "+fmt(t.spa_packet_age,"s"),diagnostics);
+      this.node("small","Physical setpoint: "+fmt(t.spa_physical_target," °C")+" · HA agreement: "+(t.spa_target_agreement||"Unknown"),diagnostics);
+      this.node("small","Calibration: "+(t.cooling_count??"—")+" cooling / "+(t.heating_count??"—")+" heating episodes",diagnostics,"muted");
     }
     this.node("p",p.paused?"Schedule paused":"Schedule enabled",card);
     const controls=this.node("div",null,card,"actions");
@@ -249,8 +260,7 @@ class HotTubManagerCard extends HTMLElement {
         const cell=this.node("td",extra.start.slice(11,16)+" – "+extra.end.slice(11,16)+" · "+extra.target+" °C",row);cell.colSpan=2;
       }
     }
-    const details=this.node("details",null,card);
-    this.node("summary","Edit usual repeating week",details);
+    const details=this.disclosure(card,"week","Edit usual repeating week");
     const names=["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
     for(const slot of p.week){
       const row=this.node("div",null,details,"field");

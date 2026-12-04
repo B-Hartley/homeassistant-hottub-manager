@@ -14,3 +14,6 @@ HA runtime, browser, Recorder and source freshness compatibility have not been v
 
 ## Physical status check
 Install the compatible Spa Client fork revision containing PR 2 first. The planner should report fresh_high_range, a physical packet age below ten seconds, and matching physical and HA setpoints. Snapshot unavailable is expected with older Spa Client. This is diagnostic only: do not disable existing automations. If restarting Spa Client independently, reload Hot Tub Manager to rebind its read-only provider.
+
+## Preview 0.1.0-dev.3
+Update both the component and dashboard JavaScript from the same package; restart Home Assistant and refresh the browser resource. The card entry_id is optional for a single loaded manager. Existing settings remain valid. Optional second pump and inverted grid status are in Configure. Native Octopus mappings must refer to the same import meter; leave all three empty for fixed tariff mode. If replacing existing calibration after correcting pump mappings, use the history_import action with replace_existing: true. This replaces only on a successful nonempty replay. The graph is advisory, through the last scheduled start within 24 hours, and requires a learned model and valid tariff coverage. No existing thermostat automations should be disabled yet.
