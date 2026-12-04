@@ -10,6 +10,9 @@ import logging
 from .advisory import forecast
 from .grid_inputs import read_grid
 from .policy import Context, decide
+from .session_store import SessionStore
+from .session_bridge import bookings, occurrences
+from .session_state import temporary_flags
 from .activity_inputs import read_signals
 from .activity import classify, observed_profile, Activity
 from .schedule_settings import default_settings, validate_settings, expand
@@ -30,12 +33,28 @@ class Observer(DataUpdateCoordinator):
         self.entry=entry
         self.previously_occupied=False
         self.collector=Collector()
+        self.session_store=SessionStore(hass,entry.entry_id)
         self.calibration=Calibration(hass,entry.entry_id)
         self.settings=entry.options.get("schedule",default_settings(entry.data["normal_target"]))
         validate_settings(self.settings,entry.data["finish_threshold"],40,hass.config.time_zone)
 
     async def _async_setup(self):
         await self.calibration.load()
+        await self.session_store.load()
+
+    def recurring(self,now):
+        config=self.entry.data
+        # Two bounded expansions cover yesterday through the full one-off booking horizon.
+        first=now.date()-timedelta(days=1)
+        args=(self.hass.config.time_zone,config['finish_threshold'],40)
+        return expand(self.settings,first,14,*args)+expand(self.settings,first+timedelta(days=14),3,*args)
+
+    async def session_command(self,command,revision,**args):
+        now=dt_util.now()
+        if 'target' in args and not self.entry.data['finish_threshold']<=args['target']<=40:
+            raise ValueError('Target outside configured session range')
+        await self.session_store.command(command,now.timestamp(),bookings(self.recurring(now)),revision,**args)
+        await self.async_request_refresh()
 
     async def _async_update_data(self):
         config=self.entry.data
@@ -46,8 +65,10 @@ class Observer(DataUpdateCoordinator):
         outside=self.hass.states.get(config.get("outside",""))
         ambient=numeric(outside.state) if outside and outside.attributes.get("unit_of_measurement")=="°C" else None
         now=dt_util.now()
-        sessions=expand(self.settings,now.date()-timedelta(days=1),14,self.hass.config.time_zone,config["finish_threshold"],40)
-        upcoming=[o for o in sessions if o.end>now]
+        session_state=self.session_store.state
+        upcoming=list(occurrences(session_state,self.recurring(now),now))
+        if session_state.paused:
+            upcoming=[]
         session=upcoming[0] if upcoming else None
         ready_by=None
         heat_at=None
@@ -103,12 +124,16 @@ class Observer(DataUpdateCoordinator):
             except ValueError:
                 advice={"status":"invalid_planning_inputs","target":None,"cost":None,"heat_start":None}
         active=next((s for s in upcoming if s.start<=now<s.end),None)
-        decision=decide(Context(available=available and "unknown" not in (grid.power_down,grid.outage),power_down=grid.power_down=="active",outage=grid.outage=="active",active_target=active.target if active else None))
+        active_booking=bookings([active])[0] if active else None
+        pulse,boost=temporary_flags(session_state,active_booking,now.timestamp(),occupied=activity==Activity.OCCUPIED,blocked=grid.blocked)
+        decision=decide(Context(available=available and "unknown" not in (grid.power_down,grid.outage),power_down=grid.power_down=="active",outage=grid.outage=="active",paused=session_state.paused,active_target=active.target if active else None,pulse=pulse,boost=boost,occupied=activity==Activity.OCCUPIED))
+        if session_state.paused:
+            advice={"status":"paused","target":None,"cost":None,"heat_start":None}
         if activity == Activity.OCCUPIED:
             self.previously_occupied=True
         elif activity == Activity.POSSIBLY_FINISHED:
             self.previously_occupied=False
-        return {"cheap_rate":cheap,"standard_rate":standard,"power_down":grid.power_down,"outage":grid.outage,"tariff_status":advice["status"],"forecast_cost":advice["cost"],"forecast_heat_start":advice["heat_start"],"policy_target":decision.target,"policy_reason":decision.reason,"loss":model["loss"],"gain":model["gain"],"cooling_count":model["cooling_count"],"heating_count":model["heating_count"],"activity":activity.value,"usage_profile":observed_profile(signals).value,
+        return {"session_revision":session_state.revision,"session_status":"paused" if session_state.paused else "active" if active else "scheduled" if session else "idle","cheap_rate":cheap,"standard_rate":standard,"power_down":grid.power_down,"outage":grid.outage,"tariff_status":advice["status"],"forecast_cost":advice["cost"],"forecast_heat_start":advice["heat_start"],"policy_target":decision.target,"policy_reason":decision.reason,"loss":model["loss"],"gain":model["gain"],"cooling_count":model["cooling_count"],"heating_count":model["heating_count"],"activity":activity.value,"usage_profile":observed_profile(signals).value,
                 "lid":signals.lid,"water":water,"requested":requested,"outside":ambient,
                 "heating":source.state=="heat" if available else None,
                 "next_session":session.start if session else None,

@@ -1,6 +1,11 @@
 """Observation-only Hot Tub Manager."""
 DOMAIN = "hottub_manager"
 
+async def async_setup(hass, config):
+    from .services import register
+    register(hass)
+    return True
+
 async def async_setup_entry(hass, entry):
     from .coordinator import Observer
     observer = Observer(hass, entry)

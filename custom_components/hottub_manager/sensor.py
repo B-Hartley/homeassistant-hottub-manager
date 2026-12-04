@@ -31,6 +31,8 @@ async def async_setup_entry(hass, entry, async_add_entities):
         ("standard_rate","Resolved standard rate",None),
         ("power_down","Power Down input",None),
         ("outage","Outage input",None),
+        ("session_revision","Session revision",None),
+        ("session_status","Session status",None),
         ("mode","Mode",None))])
 
 class ObservationSensor(CoordinatorEntity,SensorEntity):

@@ -1,0 +1,45 @@
+"""Administrator-only planning mutations; no physical control."""
+import uuid
+import voluptuous as vol
+from homeassistant.core import SupportsResponse
+from homeassistant.exceptions import HomeAssistantError, Unauthorized
+from homeassistant.helpers import config_validation as cv
+from homeassistant.config_entries import ConfigEntryState
+from . import DOMAIN
+
+COMMANDS=("use_now","ready_by","extend","end","skip_next","pause","resume","boost")
+SCHEMA=vol.Schema({
+    vol.Required("entry_id"):cv.string,
+    vol.Required("command"):vol.In(COMMANDS),
+    vol.Required("revision"):vol.All(vol.Coerce(int),vol.Range(min=0)),
+    vol.Optional("target"):vol.All(vol.Coerce(float),vol.Range(min=28,max=40)),
+    vol.Optional("minutes"):vol.All(vol.Coerce(int),vol.Range(min=1,max=360)),
+    vol.Optional("start"):cv.datetime,
+})
+
+def register(hass):
+    async def handle(call):
+        # Reject unowned automation/system contexts too during this preview.
+        user=await hass.auth.async_get_user(call.context.user_id) if call.context.user_id else None
+        if user is None or not user.is_admin:
+            raise Unauthorized()
+        data=dict(call.data)
+        entry=hass.config_entries.async_get_entry(data.pop("entry_id"))
+        if entry is None or entry.domain!=DOMAIN or entry.state!=ConfigEntryState.LOADED:
+            raise HomeAssistantError("Hot Tub Manager entry is not loaded")
+        command=data.pop("command")
+        revision=data.pop("revision")
+        if command in ("use_now","ready_by"):
+            data["id"]="once:"+uuid.uuid4().hex
+            data.setdefault("target",entry.data["normal_target"])
+        if command=="ready_by":
+            start=data.get("start")
+            if start is None or start.tzinfo is None or start.utcoffset() is None:
+                raise HomeAssistantError("Ready By requires a timezone-aware start")
+            data["start"]=start.timestamp()
+        try:
+            await entry.runtime_data.session_command(command,revision,**data)
+        except (ValueError,KeyError,TypeError) as err:
+            raise HomeAssistantError(str(err)) from err
+        return {"revision":entry.runtime_data.session_store.state.revision}
+    hass.services.async_register(DOMAIN,"session_command",handle,schema=SCHEMA,supports_response=SupportsResponse.OPTIONAL)
