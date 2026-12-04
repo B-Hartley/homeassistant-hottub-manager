@@ -57,3 +57,40 @@ def candidates(model,water,ambient,heating,minutes,desired_minutes,desired_end,b
         if valid:
             rows.append((target,t,used))
     return sorted(rows,key=lambda r:(abs(r[2]-desired_minutes),abs(r[1]-desired_end),r[0]))
+
+
+# Competing hypothetical bands, not a calibrated device property.
+HYPOTHESES=(Hysteresis(.5,-.5),Hysteresis(1.,-.5))
+
+@dataclass(frozen=True)
+class RobustCandidate:
+    target: float
+    end_min: float
+    end_max: float
+    heating_min: float
+    heating_max: float
+    worst_duty_error: float
+    worst_temperature_error: float
+
+def robust_candidates(model,water,ambient,heating,minutes,desired_minutes,desired_end,
+                      bands=HYPOTHESES,*,heating_allowed=True):
+    """Retain only candidates safe under every hypothesis for this interval.
+    Worst-case duty and temperature errors rank alternatives. No physical writes.
+    A prohibited heating interval rejects any predicted heater demand, including
+    native standby demand; an empty result is explicit, not a relaxed constraint.
+    """
+    bands=tuple(bands)
+    if not 1<=len(bands)<=8 or not all(isinstance(b,Hysteresis) for b in bands) or type(heating_allowed) is not bool:
+        raise ValueError("Invalid hypothesis set")
+    scenarios=[{r[0]:r for r in candidates(model,water,ambient,heating,minutes,
+                       desired_minutes,desired_end,b)} for b in bands]
+    common=set.intersection(*(set(s) for s in scenarios))
+    result=[]
+    for target in common:
+        ends=[s[target][1] for s in scenarios]
+        duties=[s[target][2] for s in scenarios]
+        if not heating_allowed and max(duties)>1e-9:
+            continue
+        result.append(RobustCandidate(target,min(ends),max(ends),min(duties),max(duties),
+            max(abs(h-desired_minutes) for h in duties),max(abs(t-desired_end) for t in ends)))
+    return sorted(result,key=lambda r:(r.worst_duty_error,r.worst_temperature_error,r.target))

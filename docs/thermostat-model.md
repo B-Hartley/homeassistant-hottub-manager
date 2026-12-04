@@ -14,3 +14,6 @@ observer remains unchanged. Compare against independently verified heater
 transitions at unchanged physical setpoints before using it for control.
 
 Historical import now also reports provisional observed heater transition offsets and counts. It requires continuous observations no more than 90 seconds apart and at least five minutes at an unchanged setpoint before each transition. Sparse Recorder data may yield no usable evidence; no artificial heartbeat is synthesized. Observed offsets are not exact switching thresholds, and may be confounded by circulation, native protection or temperature quantization. They are not persisted or used to alter the controller.
+
+## Competing hypotheses
+The simulator can evaluate 0.5 C and 1.0 C switch-on offsets, both with a -0.5 C switch-off offset. It ranks only setpoints whose simulated trajectories stay within bounds under every hypothesis, using worst-case heating-duration and endpoint errors. A prohibited interval excludes candidates with any simulated heater demand. Empty results are allowed and never trigger a fallback command. This short-horizon comparison is still experimental and is not connected to physical or shadow control. Display quantization, native protections and switching delay remain unmodeled.
