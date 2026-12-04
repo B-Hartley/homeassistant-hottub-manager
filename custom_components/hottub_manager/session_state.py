@@ -38,6 +38,7 @@ class State:
     pulse_until: float|None=None
     boost_id: str|None=None
     boost_until: float|None=None
+    scheduled_pulse_consumed: tuple=()
 
 def encode(state):
     return asdict(state)
@@ -46,7 +47,10 @@ def decode(raw):
     data=dict(raw)
     data["bookings"]=tuple(Booking(**b) for b in data.get("bookings",()))
     data["cancelled"]=tuple(data.get("cancelled",()))
+    data["scheduled_pulse_consumed"]=tuple(data.get("scheduled_pulse_consumed",()))
     state=State(**data)
+    if len(state.scheduled_pulse_consumed)>512 or len(set(state.scheduled_pulse_consumed))!=len(state.scheduled_pulse_consumed) or any(not isinstance(k,str) or not k or len(k)>128 for k in state.scheduled_pulse_consumed):
+        raise ValueError("Invalid consumed pulse history")
     if type(state.revision) is not int or state.revision<0 or type(state.paused) is not bool:
         raise ValueError("Invalid state")
     if len(state.bookings)>100 or len(state.cancelled)>512 or len(set(state.cancelled))!=len(state.cancelled) or any(not isinstance(k,str) or not k or len(k)>128 for k in state.cancelled):
@@ -116,6 +120,30 @@ def apply(state, command, now, recurring=(), *, expected_revision, **args):
             raise ValueError("Invalid extension")
         b=replace(active,end=active.end+minutes*60,original_end=active.original_end if active.original_end is not None else active.end)
         changes["bookings"]=tuple(x for x in state.bookings if x.id!=b.id)+(b,)
+    elif command=="scheduled_pulse":
+        from .gestures import scheduled_pulse
+        if (upcoming is None or active is not None or args.get("id")!=upcoming.id
+                or args.get("commissioned") is not True or args.get("blocked") is not False
+                or args.get("occupied") is not False or state.pulse_id is not None
+                or not scheduled_pulse(now,upcoming.start,upcoming.end,
+                    already_consumed=upcoming.id in state.scheduled_pulse_consumed,
+                    paused=state.paused,commissioned=True)):
+            raise ValueError("No eligible scheduled pulse")
+        changes.update(pulse_id=upcoming.id,pulse_until=upcoming.start,
+            scheduled_pulse_consumed=(*state.scheduled_pulse_consumed,upcoming.id))
+    elif command=="interrupt_pulse":
+        if state.pulse_id is None or args.get("id")!=state.pulse_id:
+            raise ValueError("No matching pulse")
+        changes.update(pulse_id=None,pulse_until=None)
+    elif command=="gesture_finish":
+        # The verified external event must identify a current or genuinely
+        # preparing booking, not an unrelated session later in the week.
+        b=active or upcoming
+        if (args.get("verified") is not True or b is None or args.get("id")!=b.id
+                or (active is None and args.get("preparing") is not True)):
+            raise ValueError("No matching authorized session")
+        changes["cancelled"]=tuple(dict.fromkeys((*state.cancelled,b.id)))
+        changes.update(pulse_id=None,pulse_until=None,boost_id=None,boost_until=None)
     elif command=="auto_extend":
         # Internal command only; public service does not expose it.
         # Require current corroborated evidence and extend BEFORE expiry.

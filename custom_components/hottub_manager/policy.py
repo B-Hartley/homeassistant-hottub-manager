@@ -51,5 +51,7 @@ def decide(c: Context):
             return Decision(c.maximum,"pre_session_pulse",writable)
         return Decision(c.active_target,"authorized_session",writable)
     if c.planned_target is not None:
+        if c.pulse and not c.occupied:
+            return Decision(c.maximum,"pre_session_pulse",writable)
         return Decision(c.planned_target,"planned_preheat",writable)
     return Decision(c.standby,"standby",writable)
