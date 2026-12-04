@@ -9,3 +9,5 @@ circulation or native protection behavior is assumed. The model is not
 wired to shadow setpoints or physical control until validated; the current
 observer remains unchanged. Compare against independently verified heater
 transitions at unchanged physical setpoints before using it for control.
+
+Historical import now also reports provisional observed heater transition offsets and counts. It requires continuous observations no more than 90 seconds apart and at least five minutes at an unchanged setpoint before each transition. Sparse Recorder data may yield no usable evidence; no artificial heartbeat is synthesized. Observed offsets are not exact switching thresholds, and may be confounded by circulation, native protection or temperature quantization. They are not persisted or used to alter the controller.
