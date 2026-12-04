@@ -8,7 +8,7 @@ class HotTubManagerCard extends HTMLElement {
   setConfig(config) {
     if (!config.entry_id) throw new Error("entry_id is required");
     this.config={...config}; this.generation=(this.generation||0)+1;
-    this.plan=null; this.busy=false; this.lastFetch=0; this.render();
+    this.plan=null; this.busy=false; this.editing=false; this.lastFetch=0; this.render();
     if(this.isConnected && this._hass) this.refresh();
   }
   set hass(value) {
@@ -120,13 +120,48 @@ class HotTubManagerCard extends HTMLElement {
     if(!this.config)return;
     const r=this.shadowRoot; r.replaceChildren();
     const style=this.node("style",null,r);
-    style.textContent="ha-card{padding:16px;display:block} h2,h3{margin:0 0 12px} .muted{color:var(--secondary-text-color)} .actions{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0} button,input{font:inherit;border:1px solid var(--divider-color);border-radius:8px;padding:8px;background:var(--card-background-color);color:var(--primary-text-color)} button:disabled{opacity:.45} button{cursor:pointer} table{width:100%;border-collapse:collapse} th,td{text-align:left;padding:9px 4px;border-bottom:1px solid var(--divider-color);vertical-align:top} .error{color:var(--error-color)} .field{display:flex;align-items:center;gap:8px;margin:8px 0} input{min-width:0;max-width:100%;box-sizing:border-box} .slot{white-space:normal} small{display:block}";
+    style.textContent="ha-card{padding:16px;display:block} h2,h3{margin:0 0 12px} .muted{color:var(--secondary-text-color)} .actions{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0} button,input{font:inherit;border:1px solid var(--divider-color);border-radius:8px;padding:8px;background:var(--card-background-color);color:var(--primary-text-color)} button:disabled{opacity:.45} button{cursor:pointer} table{width:100%;border-collapse:collapse} th,td{text-align:left;padding:9px 4px;border-bottom:1px solid var(--divider-color);vertical-align:top} .error{color:var(--error-color)} .field{display:flex;align-items:center;gap:8px;margin:8px 0} input{min-width:0;max-width:100%;box-sizing:border-box} .slot{white-space:normal} small{display:block} .telemetry{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;margin:12px 0}.metric{padding:9px;border:1px solid var(--divider-color);border-radius:8px}.metric strong{display:block;margin-top:4px;overflow-wrap:anywhere}";
     const card=this.node("ha-card",null,r);
     this.node("h2",this.config.title||"Hot Tub Manager",card);
     this.node("div","Observation mode — no physical control",card,"muted");
     if(this.error)this.node("p",this.error,card,"error").setAttribute("role","alert");
     if(!this.plan){this.button(this.busy?"Loading…":"Load planner",card,()=>this.refresh());return;}
     const p=this.plan;
+    const t=p.telemetry||{};
+    const fmt=(v,unit="")=>typeof v==="number"&&Number.isFinite(v)?v.toFixed(1)+unit:"Unavailable";
+    const stamp=v=>{
+      if(!v)return "Unavailable";
+      const d=new Date(v);
+      if(!Number.isFinite(d.getTime()))return "Unavailable";
+      return new Intl.DateTimeFormat(undefined,{timeZone:p.timezone,weekday:"short",hour:"2-digit",minute:"2-digit"}).format(d);
+    };
+    const money=v=>typeof v==="number"&&Number.isFinite(v)&&t.currency?
+      new Intl.NumberFormat(undefined,{style:"currency",currency:t.currency}).format(v):"Unavailable";
+    const rate=v=>typeof v==="number"&&Number.isFinite(v)&&t.currency?
+      (t.currency==="GBP"?(100*v).toFixed(2)+"p/kWh":v.toFixed(4)+" "+t.currency+"/kWh"):"Unavailable";
+    const fresh=t.available&&t.observed_at&&Date.now()-Date.parse(t.observed_at)<120000;
+    const summary=this.node("div",null,card,"telemetry");
+    const metric=(label,value)=>{const b=this.node("div",null,summary,"metric");this.node("small",label,b,"muted");this.node("strong",fresh?value:"Unavailable",b);};
+    metric("Water",fmt(t.water," °C"));
+    metric("Current setpoint",fmt(t.requested," °C"));
+    metric("Next target",fmt(t.next_target," °C"));
+    metric("Outside",fmt(t.outside," °C"));
+    metric("Next session",stamp(t.next_session));
+    metric("Predicted ready",stamp(t.estimated_ready));
+    metric("Economical heat start",stamp(t.forecast_heat_start));
+    metric("Forecast heating cost",money(t.forecast_cost));
+    metric("Overnight rate",rate(t.cheap_rate));
+    metric("Standard rate",rate(t.standard_rate));
+    metric("Activity",t.activity||"Unknown");
+    metric("Lid",t.lid||"Unknown");
+    if(!fresh)this.node("p","Telemetry unavailable or older than two minutes.",card,"muted");
+    else {
+      this.node("small","Updated "+stamp(t.observed_at),card,"muted");
+      this.node("p","Planning: "+(t.tariff_status||"Unknown")+" · "+(t.reason||"No forecast"),card);
+      this.node("small","Power Down: "+(t.power_down||"Unknown")+" · Outage: "+(t.outage||"Unknown"),card);
+      this.node("small","Advisory target: "+fmt(t.policy_target," °C")+" · "+(t.policy_reason||"Unknown"),card);
+      this.node("small","Calibration: "+(t.cooling_count??"—")+" cooling / "+(t.heating_count??"—")+" heating episodes",card,"muted");
+    }
     this.node("p",p.paused?"Schedule paused":"Schedule enabled",card);
     const controls=this.node("div",null,card,"actions");
     for(const [label,cmd] of [["Extend +15","extend"],["End session","end"],["Skip next","skip_next"],["Boost","boost"],[p.paused?"Resume":"Pause",p.paused?"resume":"pause"]]){

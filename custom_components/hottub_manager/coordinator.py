@@ -155,7 +155,7 @@ class Observer(DataUpdateCoordinator):
             self.previously_occupied=True
         elif activity == Activity.POSSIBLY_FINISHED:
             self.previously_occupied=False
-        return {"session_revision":session_state.revision,"session_status":"paused" if session_state.paused else "active" if active else "scheduled" if session else "idle","cheap_rate":cheap,"standard_rate":standard,"power_down":grid.power_down,"outage":grid.outage,"tariff_status":advice["status"],"forecast_cost":advice["cost"],"forecast_heat_start":advice["heat_start"],"policy_target":decision.target,"policy_reason":decision.reason,"loss":model["loss"],"gain":model["gain"],"cooling_count":model["cooling_count"],"heating_count":model["heating_count"],"activity":activity.value,"usage_profile":observed_profile(signals).value,
+        return {"observed_at":now,"session_revision":session_state.revision,"session_status":"paused" if session_state.paused else "active" if active else "scheduled" if session else "idle","cheap_rate":cheap,"standard_rate":standard,"power_down":grid.power_down,"outage":grid.outage,"tariff_status":advice["status"],"forecast_cost":advice["cost"],"forecast_heat_start":advice["heat_start"],"policy_target":decision.target,"policy_reason":decision.reason,"loss":model["loss"],"gain":model["gain"],"cooling_count":model["cooling_count"],"heating_count":model["heating_count"],"activity":activity.value,"usage_profile":observed_profile(signals).value,
                 "lid":signals.lid,"water":water,"requested":requested,"outside":ambient,
                 "heating":source.state=="heat" if available else None,
                 "next_session":session.start if session else None,

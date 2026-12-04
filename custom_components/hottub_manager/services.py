@@ -58,6 +58,8 @@ def register(hass):
         result["schedule_revision"]=entry.options.get("schedule_revision",0)
         result["entry_id"]=entry.entry_id
         result["normal_target"]=entry.data["normal_target"]
+        from .telemetry import telemetry
+        result["telemetry"]=telemetry(observer.data,observer.last_update_success,entry.options.get("currency","GBP"))
         result["mode"]="observe_only"
         return result
     hass.services.async_register(DOMAIN,"planner_snapshot",planner_snapshot,

@@ -1,0 +1,22 @@
+"""Allowlisted, JSON-safe advisory telemetry for the planner card."""
+from datetime import datetime,timezone
+from math import isfinite
+
+NUMBERS=("water","requested","outside","next_target","policy_target","forecast_cost",
+         "cheap_rate","standard_rate","loss","gain","cooling_count","heating_count")
+TIMES=("next_session","estimated_heat_start","estimated_ready","forecast_heat_start","observed_at")
+LABELS=("activity","usage_profile","lid","reason","policy_reason","tariff_status",
+        "power_down","outage","session_status")
+def telemetry(data,successful,currency="GBP"):
+    data=data or {}
+    result={"available":bool(successful),"currency":currency if currency in ("GBP","EUR","USD") else None}
+    for k in NUMBERS:
+        v=data.get(k)
+        result[k]=v if successful and type(v) in (int,float) and isfinite(v) else None
+    for k in TIMES:
+        v=data.get(k)
+        result[k]=v.astimezone(timezone.utc).isoformat() if successful and isinstance(v,datetime) and v.tzinfo is not None and v.utcoffset() is not None else None
+    for k in LABELS:
+        v=data.get(k)
+        result[k]=v[:200] if successful and isinstance(v,str) else None
+    return result
