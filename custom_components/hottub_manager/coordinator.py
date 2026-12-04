@@ -16,6 +16,7 @@ from .session_store import SessionStore
 from .session_bridge import bookings, occurrences
 from .session_state import temporary_flags
 from .activity_inputs import read_signals
+from .usage_tracker import UsageTracker
 from .activity import classify, observed_profile, Activity
 from .schedule_settings import default_settings, validate_settings, expand
 
@@ -35,6 +36,7 @@ class Observer(DataUpdateCoordinator):
         self.entry=entry
         self.mutation_lock=asyncio.Lock()
         self.previously_occupied=False
+        self.usage_tracker=UsageTracker()
         self.collector=Collector()
         self.session_store=SessionStore(hass,entry.entry_id)
         self.calibration=Calibration(hass,entry.entry_id)
@@ -151,11 +153,14 @@ class Observer(DataUpdateCoordinator):
         decision=decide(Context(available=available and "unknown" not in (grid.power_down,grid.outage),power_down=grid.power_down=="active",outage=grid.outage=="active",paused=session_state.paused,active_target=active.target if active else None,pulse=pulse,boost=boost,occupied=activity==Activity.OCCUPIED))
         if session_state.paused:
             advice={"status":"paused","target":None,"cost":None,"heat_start":None}
+        # Include recently ended bookings for advisory extensions only.
+        recent=next((b for b in bookings(self.recurring(now)) if b.start<=now.timestamp()<b.end+1800 and b.id not in session_state.cancelled),None)
+        usage=self.usage_tracker.update(now.timestamp(),signals,active_booking or recent,blocked=grid.blocked,paused=session_state.paused)
         if activity == Activity.OCCUPIED:
             self.previously_occupied=True
         elif activity == Activity.POSSIBLY_FINISHED:
             self.previously_occupied=False
-        return {"observed_at":now,"session_revision":session_state.revision,"session_status":"paused" if session_state.paused else "active" if active else "scheduled" if session else "idle","cheap_rate":cheap,"standard_rate":standard,"power_down":grid.power_down,"outage":grid.outage,"tariff_status":advice["status"],"forecast_cost":advice["cost"],"forecast_heat_start":advice["heat_start"],"policy_target":decision.target,"policy_reason":decision.reason,"loss":model["loss"],"gain":model["gain"],"cooling_count":model["cooling_count"],"heating_count":model["heating_count"],"activity":activity.value,"usage_profile":observed_profile(signals).value,
+        return {"usage_advice":usage.status,"observed_minutes":usage.duration_minutes,"lid_warning":"check_lid" if usage.lid_warning else "none","extension_until":usage.extension_until,"observed_at":now,"session_revision":session_state.revision,"session_status":"paused" if session_state.paused else "active" if active else "scheduled" if session else "idle","cheap_rate":cheap,"standard_rate":standard,"power_down":grid.power_down,"outage":grid.outage,"tariff_status":advice["status"],"forecast_cost":advice["cost"],"forecast_heat_start":advice["heat_start"],"policy_target":decision.target,"policy_reason":decision.reason,"loss":model["loss"],"gain":model["gain"],"cooling_count":model["cooling_count"],"heating_count":model["heating_count"],"activity":activity.value,"usage_profile":observed_profile(signals).value,
                 "lid":signals.lid,"water":water,"requested":requested,"outside":ambient,
                 "heating":source.state=="heat" if available else None,
                 "next_session":session.start if session else None,

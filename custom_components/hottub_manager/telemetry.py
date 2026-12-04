@@ -3,9 +3,9 @@ from datetime import datetime,timezone
 from math import isfinite
 
 NUMBERS=("water","requested","outside","next_target","policy_target","forecast_cost",
-         "cheap_rate","standard_rate","loss","gain","cooling_count","heating_count")
+         "observed_minutes","cheap_rate","standard_rate","loss","gain","cooling_count","heating_count")
 TIMES=("next_session","estimated_heat_start","estimated_ready","forecast_heat_start","observed_at")
-LABELS=("activity","usage_profile","lid","reason","policy_reason","tariff_status",
+LABELS=("usage_advice","lid_warning","activity","usage_profile","lid","reason","policy_reason","tariff_status",
         "power_down","outage","session_status")
 def telemetry(data,successful,currency="GBP"):
     data=data or {}
