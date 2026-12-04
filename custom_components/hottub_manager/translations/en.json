@@ -21,5 +21,20 @@
     "abort": {
       "already_configured": "Thermostat already managed"
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Edit schedule (development preview)",
+        "description": "JSON schedule editor. Date exceptions apply only to the selected date. Leave revision unchanged. This preview does not control the thermostat.",
+        "data": {
+          "schedule": "Schedule JSON",
+          "revision": "Schedule revision"
+        }
+      }
+    },
+    "error": {
+      "invalid_schedule": "Invalid schedule or stale revision. Check all fields, overlaps and dates."
+    }
   }
 }

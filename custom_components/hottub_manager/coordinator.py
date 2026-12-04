@@ -4,7 +4,7 @@ from math import isfinite
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 import logging
-from .schedule import default_week, validate_week, materialize
+from .schedule_settings import default_settings, validate_settings, expand
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -20,8 +20,8 @@ class Observer(DataUpdateCoordinator):
         super().__init__(hass, _LOGGER, name="Hot Tub Manager", config_entry=entry,
                          update_interval=timedelta(seconds=30))
         self.entry=entry
-        self.week=default_week(entry.data["normal_target"])
-        validate_week(self.week,entry.data["finish_threshold"],40)
+        self.settings=entry.options.get("schedule",default_settings(entry.data["normal_target"]))
+        validate_settings(self.settings,entry.data["finish_threshold"],40,hass.config.time_zone)
 
     async def _async_update_data(self):
         config=self.entry.data
@@ -32,7 +32,7 @@ class Observer(DataUpdateCoordinator):
         outside=self.hass.states.get(config.get("outside",""))
         ambient=numeric(outside.state) if outside and outside.attributes.get("unit_of_measurement")=="°C" else None
         now=dt_util.now()
-        sessions=materialize(self.week,now.date()-timedelta(days=1),8,self.hass.config.time_zone)
+        sessions=expand(self.settings,now.date()-timedelta(days=1),14,self.hass.config.time_zone,config["finish_threshold"],40)
         upcoming=[o for o in sessions if o.end>now]
         session=upcoming[0] if upcoming else None
         ready_by=None
