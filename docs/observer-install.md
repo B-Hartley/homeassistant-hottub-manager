@@ -23,3 +23,6 @@ For a repeating Octopus two-rate tariff, select the current-day import rates eve
 
 ## Preview 0.1.0-dev.5
 Update the integration and card together. No new configuration required. Re-run history_import with replace_existing: true (up to 14 days) to apply the longer historical cover/pump validity period. Review the returned qualified cooling/heating counts and loss/gain, and the dashboard's stored count, calibration profile and forecast protection reason. Historical stable-state persistence is an assumption, not proof of device availability. Existing protections remain unchanged. Keep legacy heating automations enabled.
+
+## Preview 0.1.0-dev.6
+Includes dev.5 calibration improvements, shadow setpoint diagnostics and exact-temperature optimizer trajectories. Install integration and card together; no new configuration. If upgrading directly from dev.4, repeat the historical import as described above. Shadow suggestions are never sent to the spa and may be withheld when required evidence is missing. Existing automations remain responsible for physical control. The optimizer is approximate and the shadow setpoint conversion is experimental.

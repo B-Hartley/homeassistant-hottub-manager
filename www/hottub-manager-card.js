@@ -207,6 +207,8 @@ class HotTubManagerCard extends HTMLElement {
       this.node("small","Power Down: "+(t.power_down||"Unknown")+" · Outage: "+(t.outage||"Unknown"),diagnostics);
       this.node("small","Event feed: "+(t.event_feed_status||"Unknown")+" · "+(t.confirmed_event_count??"—")+" joined or confirmed events",diagnostics);
       this.node("small","Advisory target: "+fmt(t.policy_target," °C")+" · "+(t.policy_reason||"Unknown"),diagnostics);
+      this.node("small","Shadow setpoint (never sent): "+fmt(t.shadow_target," °C")+" · "+(t.shadow_comparison||"Unknown"),diagnostics);
+      this.node("small","Shadow reason: "+(t.shadow_reason||"Unknown"),diagnostics,"muted");
       this.node("small","Usage: "+(t.usage_advice||"Unknown")+" · "+(t.observed_minutes??"—")+" minutes",diagnostics);
       if(t.lid_warning==="check_lid")this.node("p","Check hot tub lid — left open after use",card,"error");
       this.node("small","Last 30 days: "+(t.usage_count??"—")+" observed sessions · "+(t.usage_total_minutes??"—")+" minutes",diagnostics);
