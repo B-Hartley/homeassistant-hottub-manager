@@ -48,3 +48,19 @@ planner_snapshot:
 schedule_edit:
   name: Edit planner slot
   description: Revision-checked recurring or dated slot edit (administrator only).
+
+history_import:
+  name: Import thermal history
+  description: Import qualified Recorder episodes once before live learning accumulates.
+  fields:
+    entry_id:
+      required: true
+      selector:
+        text:
+    days:
+      default: 3
+      selector:
+        number:
+          min: 1
+          max: 14
+          mode: box

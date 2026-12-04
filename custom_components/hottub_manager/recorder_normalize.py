@@ -1,0 +1,37 @@
+"""Convert recorder state histories into local thermal replay changes."""
+from math import isfinite
+from .history_import import Change
+from .activity_inputs import normalize_lid,normalize_binary
+
+def numeric(v):
+    try:
+        n=float(v)
+        return n if isfinite(n) else None
+    except (TypeError,ValueError):
+        return None
+
+def normalize(histories,bindings):
+    events=[]
+    for field,entity in bindings.items():
+        for state in histories.get(entity,()):
+            events.append((state.last_updated.timestamp(),field,state))
+    events.sort(key=lambda e:e[0])
+    lid=jets=None
+    result=[]
+    for ts,field,s in events:
+        known=s.state not in ("unknown","unavailable")
+        if field=="climate":
+            result.append(Change(ts,"water",numeric(s.attributes.get("current_temperature")) if known else None))
+            result.append(Change(ts,"heating",{"heat":True,"off":False}.get(s.state)))
+        elif field=="outside":
+            result.append(Change(ts,"ambient",numeric(s.state) if known and s.attributes.get("unit_of_measurement")=="°C" else None))
+        else:
+            if field=="lid": lid=normalize_lid(s.state)
+            if field=="jets": jets=normalize_binary(s.state)
+            profile=None
+            if lid=="closed" and jets is False: profile="closed"
+            elif lid=="half_open" and jets is False: profile="half_open_no_jets"
+            elif lid=="open" and jets is False: profile="open_no_jets"
+            elif lid=="open" and jets is True: profile="open_with_jets"
+            result.append(Change(ts,"profile",profile))
+    return result

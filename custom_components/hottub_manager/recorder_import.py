@@ -1,0 +1,38 @@
+"""Bounded administrator-requested Recorder backfill."""
+from datetime import timedelta
+from homeassistant.components.recorder import get_instance,history
+from homeassistant.util import dt as dt_util
+from .recorder_normalize import normalize
+from .history_import import replay
+
+async def import_history(hass,observer,days):
+    entry=observer.entry
+    if not entry.data.get("learn_from_mode"):
+        raise ValueError("Confirm actual heater mode semantics before importing")
+    activity=entry.options.get("activity_bindings",{})
+    bindings={"climate":entry.data.get("thermostat"),"outside":entry.data.get("outside"),
+              "lid":activity.get("lid"),"jets":activity.get("jets")}
+    if not all(bindings.values()):
+        raise ValueError("Map thermostat, outside, lid and jets first")
+    # Import only once, before live calibration has accumulated, avoiding
+    # duplicate or overlapping training intervals with existing samples.
+    async with observer.calibration.lock:
+        if observer.calibration.episodes or observer.calibration.imported:
+            raise ValueError("Calibration already contains observations or an import")
+        end=dt_util.utcnow()
+        start=end-timedelta(days=days)
+        def query():
+            histories=history.get_significant_states(hass,start,end,
+                entity_ids=list(bindings.values()),include_start_time_state=True,
+                significant_changes_only=False,minimal_response=False,no_attributes=False)
+            changes=normalize(histories,bindings)
+            # Conservative limits: unchanged state is not proof of freshness.
+            return replay(changes,start.timestamp(),end.timestamp(),
+                {"water":900,"heating":900,"ambient":1800,"profile":1800})
+        episodes=await get_instance(hass).async_add_executor_job(query)
+        if not episodes:
+            return {"imported":0,"status":"no_qualified_episodes"}
+        await observer.calibration.save_locked(episodes,True)
+        observer.collector.samples=[]
+    await observer.async_request_refresh()
+    return {"imported":min(400,len(episodes)),"status":"imported"}
