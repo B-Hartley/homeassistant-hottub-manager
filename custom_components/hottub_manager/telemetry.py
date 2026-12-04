@@ -27,6 +27,6 @@ def telemetry(data,successful,currency="GBP"):
                 if not isinstance(row,dict): break
                 if not all(isinstance(row.get(k),str) for k in ("start","end")): break
                 if not all(type(row.get(k)) in (int,float) and isfinite(row[k]) for k in ("temperature","price","heating_minutes")): break
-                result["forecast_timeline"].append({k:row.get(k) for k in ("start","end","temperature","price","heating_minutes","allowed","required_end")})
+                result["forecast_timeline"].append({k:row.get(k) for k in ("start","end","temperature","price","heating_minutes","allowed","required_end","projected")})
             if len(result["forecast_timeline"])!=len(rows): result["forecast_timeline"]=[]
     return result

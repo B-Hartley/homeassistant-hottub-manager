@@ -59,7 +59,7 @@ def forecast(model, water, ambient, now, sessions, zone, cheap, standard,
     # Model duty cannot be translated safely into a physical thermostat target.
     # Only expose a suggestion when the first interval calls for immediate heating.
     timeline=[{"start":a.isoformat(),"end":b.isoformat(),"temperature":round(temp,2),
-               "price":interval.price,"heating_minutes":round(hours*60,2),"allowed":interval.allowed,
+               "price":interval.price,"projected":any(r.projected and r.start<=a<r.end for r in native_rates),"heating_minutes":round(hours*60,2),"allowed":interval.allowed,
                "required_end":interval.required_end}
               for a,b,temp,interval,hours in zip(points,points[1:],plan.temperatures,intervals,plan.heating_hours)]
     return {"status":"advisory","target":None,"cost":round(plan.cost,4),"heat_start":start,

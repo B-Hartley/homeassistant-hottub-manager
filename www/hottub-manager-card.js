@@ -140,7 +140,7 @@ class HotTubManagerCard extends HTMLElement {
       const heat=Math.min(b-a,Math.max(0,r.heating_minutes*60000));
       if(heat>0)add("rect",{x:x(b-heat),y:20,width:Math.max(.5,x(b)-x(b-heat)),height:100,fill:"#ef9a35",opacity:.22});
       const bar=add("rect",{x:x(a),y:151-23*r.price/maxPrice,width:Math.max(.4,x(b)-x(a)),height:23*r.price/maxPrice,fill:"var(--secondary-text-color)",opacity:.6});
-      const tooltip=document.createElementNS(svg.namespaceURI,"title");tooltip.textContent=stamp(r.start)+" · "+rate(r.price)+" · "+r.heating_minutes+" min heat";bar.append(tooltip);
+      const tooltip=document.createElementNS(svg.namespaceURI,"title");tooltip.textContent=stamp(r.start)+" · "+rate(r.price)+(r.projected?" (projected)":"")+" · "+r.heating_minutes+" min heat";bar.append(tooltip);
       line+=" "+x(b)+","+y(r.temperature);
       if(Number.isFinite(r.required_end))add("circle",{cx:x(b),cy:y(r.required_end),r:3,fill:"var(--success-color,#43a047)"});
     }
@@ -205,6 +205,7 @@ class HotTubManagerCard extends HTMLElement {
       this.drawForecast(card,t,stamp,rate);
       this.node("p","Planning: "+(t.tariff_status||"Unknown")+" · "+(t.reason||"No forecast"),card);
       this.node("small","Power Down: "+(t.power_down||"Unknown")+" · Outage: "+(t.outage||"Unknown"),diagnostics);
+      this.node("small","Event feed: "+(t.event_feed_status||"Unknown")+" · "+(t.confirmed_event_count??"—")+" joined or confirmed events",diagnostics);
       this.node("small","Advisory target: "+fmt(t.policy_target," °C")+" · "+(t.policy_reason||"Unknown"),diagnostics);
       this.node("small","Usage: "+(t.usage_advice||"Unknown")+" · "+(t.observed_minutes??"—")+" minutes",diagnostics);
       if(t.lid_warning==="check_lid")this.node("p","Check hot tub lid — left open after use",card,"error");
