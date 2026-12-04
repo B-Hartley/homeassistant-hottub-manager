@@ -1,0 +1,130 @@
+"""Pure, serializable session commands. All timestamps are UTC epoch seconds.
+
+Commands change planning state only. No hardware access, no implicit occupancy
+authorization, and no replay of expired temporary requests after restart.
+"""
+from dataclasses import dataclass, replace, asdict
+from math import isfinite
+
+MAX_SESSION=6*3600
+MAX_FUTURE=14*86400
+
+def number(x):
+    return type(x) in (int,float) and isfinite(x)
+
+@dataclass(frozen=True)
+class Booking:
+    id: str
+    start: float
+    end: float
+    target: float
+
+    def __post_init__(self):
+        if not isinstance(self.id,str) or not self.id or len(self.id)>128:
+            raise ValueError("Invalid identity")
+        if not all(number(x) for x in (self.start,self.end,self.target)) or not 300<=self.end-self.start<=MAX_SESSION or not 28<=self.target<=40:
+            raise ValueError("Invalid booking")
+
+@dataclass(frozen=True)
+class State:
+    revision: int=0
+    paused: bool=False
+    cancelled: tuple=()
+    bookings: tuple=()
+    pulse_id: str|None=None
+    pulse_until: float|None=None
+    boost_id: str|None=None
+    boost_until: float|None=None
+
+def encode(state):
+    return asdict(state)
+
+def decode(raw):
+    data=dict(raw)
+    data["bookings"]=tuple(Booking(**b) for b in data.get("bookings",()))
+    data["cancelled"]=tuple(data.get("cancelled",()))
+    state=State(**data)
+    if type(state.revision) is not int or state.revision<0 or type(state.paused) is not bool:
+        raise ValueError("Invalid state")
+    if len(state.bookings)>100 or len(state.cancelled)>512 or len(set(state.cancelled))!=len(state.cancelled) or any(not isinstance(k,str) or not k or len(k)>128 for k in state.cancelled):
+        raise ValueError("Invalid state bounds")
+    if len({b.id for b in state.bookings})!=len(state.bookings):
+        raise ValueError("Duplicate booking")
+    for key,until in ((state.pulse_id,state.pulse_until),(state.boost_id,state.boost_until)):
+        if (key is None)!=(until is None) or (key is not None and (not isinstance(key,str) or not key or not number(until))):
+            raise ValueError("Invalid temporary request")
+    return state
+
+def effective(state, recurring, now):
+    """Explicit one-off replacement uses the same occurrence identity."""
+    items={b.id:b for b in recurring}
+    items.update({b.id:b for b in state.bookings})
+    result=sorted((b for b in items.values() if b.id not in state.cancelled and b.end>now),key=lambda b:(b.start,b.id))
+    if any(a.end>b.start for a,b in zip(result,result[1:])):
+        raise ValueError("Overlapping bookings")
+    return tuple(result)
+
+def expired(state,now):
+    """Drop expired pulse/boost deadlines; never automatically re-arm."""
+    changes={}
+    for name in ("pulse","boost"):
+        until=getattr(state,name+"_until")
+        if until is not None and now>=until:
+            changes.update({name+"_id":None,name+"_until":None})
+    return replace(state,**changes)
+
+def apply(state, command, now, recurring=(), *, expected_revision, **args):
+    if not number(now) or type(expected_revision) is not int or expected_revision!=state.revision:
+        raise ValueError("Stale revision or invalid clock")
+    state=expired(state,now)
+    current=effective(state,recurring,now)
+    active=next((b for b in current if b.start<=now<b.end),None)
+    upcoming=next((b for b in current if b.start>now),None)
+    changes={}
+    if command in ("pause","resume"):
+        changes["paused"]=command=="pause"
+        if command=="pause":
+            changes.update(pulse_id=None,pulse_until=None,boost_id=None,boost_until=None)
+    elif command in ("end","skip_next"):
+        b=(active or upcoming) if command=="end" else upcoming
+        if b is None:
+            raise ValueError("No matching session")
+        changes["cancelled"]=tuple(dict.fromkeys((*state.cancelled,b.id)))
+        changes.update(pulse_id=None,pulse_until=None,boost_id=None,boost_until=None)
+    elif command in ("use_now","ready_by"):
+        if state.paused:
+            raise ValueError("Resume before booking")
+        ident=args["id"]
+        start=now if command=="use_now" else args["start"]
+        minutes=args.get("minutes",30)
+        if not number(start) or not now<=start<=now+MAX_FUTURE or not number(minutes) or not 5<=minutes<=360:
+            raise ValueError("Invalid booking time")
+        if ident in {b.id for b in recurring}|{b.id for b in state.bookings}|set(state.cancelled):
+            raise ValueError("Duplicate identity")
+        b=Booking(ident,start,start+minutes*60,args["target"])
+        changes["bookings"]=(*state.bookings,b)
+        if command=="use_now":
+            changes.update(pulse_id=b.id,pulse_until=min(b.end,now+120))
+    elif command=="extend":
+        if active is None or state.paused:
+            raise ValueError("No authorized active session")
+        minutes=args.get("minutes",15)
+        if not number(minutes) or not 1<=minutes<=60:
+            raise ValueError("Invalid extension")
+        b=replace(active,end=active.end+minutes*60)
+        changes["bookings"]=tuple(x for x in state.bookings if x.id!=b.id)+(b,)
+    elif command=="boost":
+        if active is None or state.paused or state.boost_id is not None:
+            raise ValueError("No eligible session or boost already active")
+        changes.update(boost_id=active.id,boost_until=min(active.end,now+1800))
+    else:
+        raise ValueError("Unknown command")
+    result=decode(encode(replace(state,revision=state.revision+1,**changes)))
+    effective(result,recurring,now)
+    return result
+
+def temporary_flags(state,active,now,*,occupied=False,blocked=False):
+    if active is None or state.paused or blocked or active.id in state.cancelled or not active.start<=now<active.end:
+        return False,False
+    return (not occupied and state.pulse_id==active.id and state.pulse_until is not None and now<state.pulse_until,
+            state.boost_id==active.id and state.boost_until is not None and now<state.boost_until)
