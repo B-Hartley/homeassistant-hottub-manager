@@ -194,7 +194,7 @@ class HotTubManagerCard extends HTMLElement {
     summary=this.node("div",null,diagnostics,"telemetry");
     metric("Outside",fmt(t.outside," °C"));
     metric("Predicted ready",stamp(t.estimated_ready));
-    metric("Tariff source",t.rate_source==="native"?"Octopus":t.rate_source==="not_configured"?"Configured rates":t.rate_source||"Configured rates");
+    metric("Tariff source",t.rate_source==="native_repeating_projected"?"Octopus (tomorrow projected)":t.rate_source==="native"?"Octopus":t.rate_source==="not_configured"?"Configured rates":t.rate_source||"Configured rates");
     metric("Overnight rate",rate(t.cheap_rate));
     metric("Standard rate",rate(t.standard_rate));
     metric("Activity",t.activity||"Unknown");

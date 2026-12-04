@@ -56,12 +56,13 @@ class ScheduleOptions(config_entries.OptionsFlow):
         entry=self.config_entry
         errors={}
         if user_input is not None:
-            return self.async_create_entry(title="",data={**entry.options,"outage_inverted":user_input["outage_inverted"],"auto_extend":user_input["auto_extend"],"auto_finish":user_input["auto_finish"],"fixed_rates_confirmed":user_input["fixed_rates_confirmed"],"currency":user_input["currency"],**{k:user_input.get(k) for k in BINDINGS},"cheap_rate":user_input["cheap_rate"],"standard_rate":user_input["standard_rate"],"heater_power":user_input["heater_power"],"activity_bindings":{key:user_input[key] for key in (*BINARY_FIELDS,"lid","jets_second") if user_input.get(key)}})
+            return self.async_create_entry(title="",data={**entry.options,"octopus_repeating":user_input["octopus_repeating"],"outage_inverted":user_input["outage_inverted"],"auto_extend":user_input["auto_extend"],"auto_finish":user_input["auto_finish"],"fixed_rates_confirmed":user_input["fixed_rates_confirmed"],"currency":user_input["currency"],**{k:user_input.get(k) for k in BINDINGS},"cheap_rate":user_input["cheap_rate"],"standard_rate":user_input["standard_rate"],"heater_power":user_input["heater_power"],"activity_bindings":{key:user_input[key] for key in (*BINARY_FIELDS,"lid","jets_second") if user_input.get(key)}})
         return self.async_show_form(step_id="init",data_schema=vol.Schema({
             **{vol.Optional(key, **({"default":entry.options["activity_bindings"][key]} if key in entry.options.get("activity_bindings",{}) else {})):selector.EntitySelector(selector.EntitySelectorConfig(domain=["binary_sensor","switch","light"])) for key in BINARY_FIELDS},
             vol.Optional("jets_second", **({"default":entry.options["activity_bindings"]["jets_second"]} if "jets_second" in entry.options.get("activity_bindings",{}) else {})):selector.EntitySelector(selector.EntitySelectorConfig(domain=["binary_sensor","switch"])),
             vol.Optional("lid", **({"default":entry.options["activity_bindings"]["lid"]} if "lid" in entry.options.get("activity_bindings",{}) else {})):selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor")),
             **{vol.Optional(k,**({"default":entry.options[k]} if entry.options.get(k) else {})):selector.EntitySelector(selector.EntitySelectorConfig(domain=d)) for k,d in BINDINGS.items()},
+            vol.Required("octopus_repeating",default=entry.options.get("octopus_repeating",False)):bool,
             vol.Required("outage_inverted",default=entry.options.get("outage_inverted",False)):bool,
             vol.Required("auto_extend",default=entry.options.get("auto_extend",False)):bool,
             vol.Required("auto_finish",default=entry.options.get("auto_finish",False)):bool,

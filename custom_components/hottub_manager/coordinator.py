@@ -14,7 +14,7 @@ import asyncio
 from .schedule_edit import edit,validate_live
 from .advisory import forecast
 from .grid_inputs import read_grid
-from .octopus_rates import read_octopus
+from .octopus_rates import read_octopus,repeating_rates
 from .event_inputs import read_events,active_down
 from .policy import Context, decide
 from .session_store import SessionStore
@@ -177,7 +177,10 @@ class Observer(DataUpdateCoordinator):
         feed_unknown=feed.status not in ('fresh','not_configured')
         grid_blocked=grid.blocked or event_down or feed_unknown
         cheap,standard=grid.cheap,grid.standard
-        native_rates,rate_source=read_octopus(self.hass.states,options,now)
+        if options.get("octopus_repeating"):
+            native_rates,rate_source,cheap,standard=repeating_rates(self.hass.states,options,now,self.hass.config.time_zone)
+        else:
+            native_rates,rate_source=read_octopus(self.hass.states,options,now)
         if rate_source=="native_unavailable":
             advice["status"]="native_rates_unavailable"
         power=numeric(options.get("heater_power"))
