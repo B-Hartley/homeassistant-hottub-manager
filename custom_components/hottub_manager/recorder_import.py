@@ -6,7 +6,7 @@ from .recorder_normalize import normalize
 from .history_import import replay
 from .historical_segments import segments
 from .learning import estimate,diagnostics
-from .hysteresis_learning import learn,from_recorder
+from .hysteresis_learning import learn,from_recorder,historical_summary
 
 async def import_history(hass,observer,days,replace_existing=False):
     entry=observer.entry
@@ -47,7 +47,9 @@ async def import_history(hass,observer,days,replace_existing=False):
             details={"history_method":method,"strict_episode_count":len(episodes),
                      "bounded_episode_count":len(sparse),"bounded_rejections":rejections,
                      "bounded_model":candidate,"strict_model":base}
-            return chosen,{**learn(from_recorder(histories.get(bindings["climate"],()))),**details}
+            observations=list(from_recorder(histories.get(bindings["climate"],())))
+            return chosen,{**learn(observations),**details,
+                           "historical_switching_provisional":historical_summary(observations)}
         episodes,thresholds=await get_instance(hass).async_add_executor_job(query)
         if not episodes:
             return {"imported":0,"status":"no_qualified_episodes",**diagnostics([]),**thresholds}

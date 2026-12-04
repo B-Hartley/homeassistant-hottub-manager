@@ -70,3 +70,32 @@ def from_recorder(states):
                 float(s.attributes["temperature"]),{"heat":True,"off":False}[s.state])
         except (KeyError,TypeError,ValueError,AttributeError,OverflowError):
             yield None
+
+def historical_transitions(observations):
+    """Provisional state-change evidence, distinct from live continuity.
+
+    Require an observed stable target for five minutes, a preceding
+    observation within 30 minutes, and a plausible switching offset.
+    A missing or invalid state breaks the sequence. No synthetic samples.
+    """
+    prev=None
+    stable_since=None
+    for o in observations:
+        if not valid(o):
+            prev=None
+            stable_since=None
+            continue
+        if prev is None or not 0<o.timestamp-prev.timestamp<=1800 or o.target!=prev.target or abs(o.water-prev.water)>0.5:
+            stable_since=o.timestamp
+        elif o.heating!=prev.heating:
+            delta=o.target-o.water
+            if o.timestamp-stable_since>=300 and -1<=delta<=2:
+                yield o.heating,delta
+            stable_since=o.timestamp
+        prev=o
+
+def historical_summary(observations):
+    starts=[]; stops=[]
+    for heating,delta in historical_transitions(observations):
+        (starts if heating else stops).append(delta)
+    return summarize(starts,stops)

@@ -1,5 +1,5 @@
 import unittest
-from custom_components.hottub_manager.hysteresis_learning import Observation,learn
+from custom_components.hottub_manager.hysteresis_learning import Observation,learn,historical_summary
 
 class HysteresisLearningTests(unittest.TestCase):
     def observations(self):
@@ -35,3 +35,20 @@ class HysteresisLearningTests(unittest.TestCase):
         rows=[Observation(t,38.5,38,False) for t in range(0,360,30)]
         rows.append(Observation(360,37.5,38,True))
         self.assertEqual(learn(rows)["hysteresis_start_count"],0)
+
+    def test_sparse_historical_switching(self):
+        rows=[Observation(0,38,38,False),Observation(900,37.5,38,True),
+              Observation(1800,38,38,False)]
+        self.assertEqual(learn(rows)["hysteresis_start_count"],0)
+        result=historical_summary(rows)
+        self.assertEqual(result["hysteresis_start_count"],1)
+        self.assertEqual(result["hysteresis_stop_count"],1)
+    def test_historical_unknown_breaks(self):
+        rows=[Observation(0,38,38,False),None,Observation(900,37.5,38,True)]
+        self.assertEqual(historical_summary(rows)["hysteresis_start_count"],0)
+    def test_historical_long_gap_rejected(self):
+        rows=[Observation(0,38,38,False),Observation(1801,37.5,38,True)]
+        self.assertEqual(historical_summary(rows)["hysteresis_start_count"],0)
+    def test_historical_target_change_rejected(self):
+        rows=[Observation(0,38,38,False),Observation(900,38,39,True)]
+        self.assertEqual(historical_summary(rows)["hysteresis_start_count"],0)
