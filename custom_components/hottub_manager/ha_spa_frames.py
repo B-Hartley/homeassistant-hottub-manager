@@ -12,6 +12,9 @@ def create_frame_provider(hass,entity_id):
         entry=hass.config_entries.async_get_entry(entity.config_entry_id)
         if entry is None or entry.state!=ConfigEntryState.LOADED:
             return None
-        from custom_components.spaclient.const import SPA
+        try:
+            from custom_components.spaclient.const import SPA
+        except ImportError:
+            return None
         return hass.data.get("spaclient",{}).get(entry.entry_id,{}).get(SPA)
     return provider(resolve)

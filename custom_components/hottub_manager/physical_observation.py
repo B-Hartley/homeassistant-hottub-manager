@@ -1,0 +1,21 @@
+"""Read-only physical communication diagnostics; no transport writes."""
+from .spa_transport import reading
+
+def observe(frame,now,reported_target=None):
+    result={"spa_status":"snapshot_unavailable","spa_packet_age":None,
+            "spa_physical_target":None,"spa_target_agreement":"unknown"}
+    if frame is None:
+        return result
+    r=reading(frame,now)
+    if not r.fresh:
+        result["spa_status"]="stale_packet"
+        return result
+    result["spa_packet_age"]=round(now-frame.received,1)
+    if not frame.connected:
+        result["spa_status"]="disconnected"
+        return result
+    result["spa_physical_target"]=frame.target
+    result["spa_target_agreement"]=("unknown" if reported_target is None else
+        "match" if abs(frame.target-reported_target)<1e-6 else "mismatch")
+    result["spa_status"]="fresh_high_range" if r.available and r.celsius else "unsupported_range_or_scale"
+    return result

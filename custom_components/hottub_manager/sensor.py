@@ -38,6 +38,10 @@ async def async_setup_entry(hass, entry, async_add_entities):
         ("lid_warning","Lid warning",None),
         ("event_feed_status","Electricity event feed status",None),
         ("confirmed_event_count","Confirmed electricity events",None),
+        ("spa_status","Physical spa communication",None),
+        ("spa_packet_age","Physical spa packet age",None),
+        ("spa_physical_target","Physical spa setpoint","temperature"),
+        ("spa_target_agreement","Physical setpoint agreement",None),
         ("mode","Mode",None))])
 
 class ObservationSensor(CoordinatorEntity,SensorEntity):
