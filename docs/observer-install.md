@@ -29,3 +29,6 @@ Includes dev.5 calibration improvements, shadow setpoint diagnostics and exact-t
 
 ## Preview 0.1.0-dev.7
 Includes all dev.6 features and version reporting. The Hot Tub Manager version sensor reports the running Python release. The card displays its own executing JavaScript release and compares it with the expected version returned by the integration. Each browser may cache a different card version; the backend cannot infer the executing JavaScript version without browser telemetry. No browser reporting or new permissions are introduced. Packaging checks all three release markers match. Update both files and use a new resource query string.
+
+## Preview 0.1.0-dev.8
+Includes local branding, historical and live qualified thermostat switching evidence, asymmetric hysteresis hypotheses and experimental bounded candidate comparison. Reimport history after updating both integration and card. Treat switching offsets as observations, not proof of thermostat thresholds. Keep all existing heating automations enabled. No physical control commissioning is included.
