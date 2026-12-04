@@ -1,5 +1,8 @@
 """Read-only observer; deliberately contains no actuator."""
-from datetime import timedelta
+from datetime import timedelta, timezone
+from .episode_collection import Collector, Sample
+from .calibration_store import Calibration
+from .thermal import ThermalModel
 from math import isfinite
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
@@ -23,8 +26,13 @@ class Observer(DataUpdateCoordinator):
                          update_interval=timedelta(seconds=30))
         self.entry=entry
         self.previously_occupied=False
+        self.collector=Collector()
+        self.calibration=Calibration(hass,entry.entry_id)
         self.settings=entry.options.get("schedule",default_settings(entry.data["normal_target"]))
         validate_settings(self.settings,entry.data["finish_threshold"],40,hass.config.time_zone)
+
+    async def _async_setup(self):
+        await self.calibration.load()
 
     async def _async_update_data(self):
         config=self.entry.data
@@ -50,11 +58,36 @@ class Observer(DataUpdateCoordinator):
                 reason="Fallback estimate only: no learned heat-loss model"
         signals=read_signals(self.hass.states,self.entry.options.get("activity_bindings",{}))
         activity=classify(signals,self.previously_occupied)
+        profile="closed" if signals.lid=="closed" and signals.jets is False else observed_profile(signals).value
+        heating=source.state=="heat" if available and source.state in ("heat","off") else None
+        # Collect only when the user explicitly opts in and has mapped the cover and jets.
+        # The source must report actual heater activity via its mode (Spa Client semantics).
+        sample=None
+        if config.get("learn_from_mode",False) and water is not None and ambient is not None and heating is not None:
+            sample=Sample(now.timestamp(),water,ambient,heating,profile)
+        episode=self.collector.push(sample)
+        if episode is not None:
+            await self.calibration.add(episode)
+        model=self.calibration.model()
+        if session and water is not None and ambient is not None and model["loss"] is not None and model["gain"] is not None:
+            # Power is irrelevant to temperature-only prediction; no cost estimate here.
+            thermal=ThermalModel(model["loss"],model["gain"],1)
+            horizon=max(0,(session.start-now).total_seconds()/3600)
+            try:
+                duration,_=thermal.late_heat(water,ambient,horizon,session.target)
+                heat_at=max(now,session.start-timedelta(hours=duration))
+                ready_by=max(now,session.start)
+                reason="Provisional learned closed-cover forecast; constant outside temperature"
+            except ValueError:
+                heat_at=now
+                ready_by=None
+                reason="Learned model predicts deadline may be unreachable"
+
         if activity == Activity.OCCUPIED:
             self.previously_occupied=True
         elif activity == Activity.POSSIBLY_FINISHED:
             self.previously_occupied=False
-        return {"activity":activity.value,"usage_profile":observed_profile(signals).value,
+        return {"loss":model["loss"],"gain":model["gain"],"cooling_count":model["cooling_count"],"heating_count":model["heating_count"],"activity":activity.value,"usage_profile":observed_profile(signals).value,
                 "lid":signals.lid,"water":water,"requested":requested,"outside":ambient,
                 "heating":source.state=="heat" if available else None,
                 "next_session":session.start if session else None,

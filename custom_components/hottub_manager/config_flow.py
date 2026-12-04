@@ -43,6 +43,7 @@ class HotTubManagerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             vol.Optional("outside"): selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor", device_class="temperature")),
             vol.Required("normal_target", default=38.0): vol.Coerce(float),
             vol.Required("finish_threshold", default=35.0): vol.Coerce(float),
+            vol.Required("learn_from_mode",default=False): bool,
             vol.Required("net_rate", default=1.8): vol.All(vol.Coerce(float), vol.Range(min=0.1,max=10)),
         })
         return self.async_show_form(step_id="user", data_schema=schema, errors=errors)

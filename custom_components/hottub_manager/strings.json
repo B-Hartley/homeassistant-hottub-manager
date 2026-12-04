@@ -9,7 +9,8 @@
           "outside": "Outside temperature",
           "normal_target": "Normal temperature (°C)",
           "finish_threshold": "Manual finish threshold (°C)",
-          "net_rate": "Initial net warming rate (°C/hour)"
+          "net_rate": "Initial net warming rate (°C/hour)",
+          "learn_from_mode": "Learn from climate mode (only if heat/off reflects actual heater activity)"
         }
       }
     },

@@ -18,6 +18,10 @@ async def async_setup_entry(hass, entry, async_add_entities):
         ("activity","Observed activity",None),
         ("usage_profile","Observed usage profile",None),
         ("lid","Observed lid",None),
+        ("loss","Learned closed cover loss coefficient",None),
+        ("gain","Learned gross heating rate",None),
+        ("cooling_count","Qualified cooling episodes",None),
+        ("heating_count","Qualified heating episodes",None),
         ("mode","Mode",None))])
 
 class ObservationSensor(CoordinatorEntity,SensorEntity):
