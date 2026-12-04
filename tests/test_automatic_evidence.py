@@ -1,0 +1,36 @@
+import unittest
+from datetime import datetime,timezone,timedelta
+from types import SimpleNamespace
+from custom_components.hottub_manager.automatic_evidence import AutomaticEvidence,Evidence,fresh_value
+from custom_components.hottub_manager.session_state import Booking
+
+class EvidenceTests(unittest.TestCase):
+    def setUp(self):
+        self.t=AutomaticEvidence()
+        self.b=Booking("a",0,300,38)
+    def step(self,n,e,blocked=False):
+        return self.t.update(datetime.fromtimestamp(n,timezone.utc),self.b,e,blocked)
+    def test_extension(self):
+        for n in range(0,211,30): r=self.step(n,Evidence(True,"open",False))
+        self.assertEqual(r,"auto_extend")
+    def test_finish(self):
+        for n in range(0,61,30): self.step(n,Evidence(True,"half_open",False))
+        for n in range(90,271,30): r=self.step(n,Evidence(False,"closed",False))
+        self.assertEqual(r,"auto_finish")
+    def test_no_prior_use(self):
+        for n in range(0,271,30): r=self.step(n,Evidence(False,"closed",False))
+        self.assertIsNone(r)
+    def test_block_resets(self):
+        for n in range(0,211,30): self.step(n,Evidence(True,"open",False))
+        self.assertIsNone(self.step(240,Evidence(True,"open",False),True))
+        self.assertIsNone(self.step(270,Evidence(True,"open",False)))
+    def test_unknown_lid(self):
+        for n in range(0,271,30): r=self.step(n,Evidence(True,None,False))
+        self.assertIsNone(r)
+    def test_timestamp(self):
+        now=datetime.now(timezone.utc)
+        s=SimpleNamespace(state="on",attributes={"source_updated_at":now.isoformat()})
+        self.assertEqual(fresh_value({"x":s},"x",now),"on")
+        self.assertIsNone(fresh_value({"x":s},"x",now+timedelta(seconds=91)))
+        s.attributes={}
+        self.assertIsNone(fresh_value({"x":s},"x",now))

@@ -47,7 +47,9 @@
           "outage_entity": "Active outage binary sensor",
           "currency": "Tariff currency",
           "fixed_rates_confirmed": "Use explicitly configured fixed rates when no sensor is mapped",
-          "event_feed_entity": "Normalized confirmed electricity event feed (optional)"
+          "event_feed_entity": "Normalized confirmed electricity event feed (optional)",
+          "auto_extend": "Automatically extend advisory bookings (requires verified fresh occupancy sources)",
+          "auto_finish": "Automatically finish advisory bookings (requires verified fresh occupancy sources)"
         }
       }
     },

@@ -18,6 +18,8 @@ from .session_bridge import bookings, occurrences
 from .session_state import temporary_flags
 from .activity_inputs import read_signals
 from .usage_tracker import UsageTracker
+from .automatic_evidence import AutomaticEvidence,read_evidence
+from .session_state import effective
 from .usage_store import UsageStore
 from .activity import classify, observed_profile, Activity
 from .schedule_settings import default_settings, validate_settings, expand
@@ -39,6 +41,7 @@ class Observer(DataUpdateCoordinator):
         self.mutation_lock=asyncio.Lock()
         self.previously_occupied=False
         self.usage_tracker=UsageTracker()
+        self.automatic_evidence=AutomaticEvidence()
         self.usage_store=UsageStore(hass,entry.entry_id)
         self.collector=Collector()
         self.session_store=SessionStore(hass,entry.entry_id)
@@ -84,6 +87,30 @@ class Observer(DataUpdateCoordinator):
             raise ValueError('Target outside configured session range')
         await self.session_store.command(command,now.timestamp(),bookings(self.recurring(now)),revision,**args)
 
+    async def _automatic_adjust(self,now):
+        # Re-evaluate under the same mutation lock as user commands.
+        async with self.mutation_lock:
+            options=self.entry.options
+            state=self.session_store.state
+            recurring=bookings(self.recurring(now))
+            active=next((b for b in effective(state,recurring,now.timestamp()) if b.start<=now.timestamp()<b.end),None)
+            grid=read_grid(self.hass.states,options)
+            feed=read_events(self.hass.states,options,now)
+            # Do not treat unmapped grid protection as evidence of clearance.
+            blocked=(state.paused or grid.power_down!="clear" or grid.outage!="clear"
+                     or feed.status not in ("fresh","not_configured") or active_down(feed,now))
+            evidence=read_evidence(self.hass.states,options.get("activity_bindings",{}),now)
+            command=self.automatic_evidence.update(now,active,evidence,blocked)
+            if not command or options.get(command) is not True:
+                return
+            try:
+                await self.session_store.command(command,now.timestamp(),recurring,state.revision,
+                    enabled=True,fresh=True,blocked=False,id=active.id,
+                    occupied=evidence.occupied,confirmed_finish=evidence.finished)
+            except ValueError:
+                # Cap reached or conflicting booking: retain existing plan.
+                return
+
     async def _async_update_data(self):
         config=self.entry.data
         source=self.hass.states.get(config["thermostat"])
@@ -93,6 +120,7 @@ class Observer(DataUpdateCoordinator):
         outside=self.hass.states.get(config.get("outside",""))
         ambient=numeric(outside.state) if outside and outside.attributes.get("unit_of_measurement")=="°C" else None
         now=dt_util.now()
+        await self._automatic_adjust(now)
         session_state=self.session_store.state
         upcoming=list(occurrences(session_state,self.recurring(now),now))
         if session_state.paused:
@@ -141,7 +169,7 @@ class Observer(DataUpdateCoordinator):
         feed=read_events(self.hass.states,options,now)
         event_down=active_down(feed,now)
         feed_unknown=feed.status not in ('fresh','not_configured')
-        grid_blocked=grid_blocked or event_down or feed_unknown
+        grid_blocked=grid.blocked or event_down or feed_unknown
         cheap,standard=grid.cheap,grid.standard
         power=numeric(options.get("heater_power"))
         if grid_blocked:
