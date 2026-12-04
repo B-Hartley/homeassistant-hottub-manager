@@ -1,0 +1,44 @@
+--- a/custom_components/spaclient/spaclient.py
++++ b/custom_components/spaclient/spaclient.py
+@@ -2,3 +2,4 @@
+ import asyncio
++from time import monotonic
+ from contextlib import suppress
+ import homeassistant.util.dt as dt_util
+@@ -25,3 +26,5 @@
+         self.status_chunk_array = []
++        self._control_status_sequence = 0
++        self._control_status_received = None
+ 
+         """ Status update variables """
+@@ -634,4 +637,30 @@
+         self.standby_mode = 1 if (byte_array[22] & 0x01) == 1 else 0
++        # Only mark complete successfully parsed physical status messages.
++        self._control_status_sequence += 1
++        self._control_status_received = monotonic()
++
++    def get_control_status_snapshot(self):
++        """Read-only packet freshness and Celsius control limits."""
++        if self._control_status_received is None or self.temp_scale != "Celsius":
++            return None
++        if self.temp_range == "High":
++            minimum = self.get_high_range_min()
++            maximum = self.get_high_range_max()
++        else:
++            minimum = self.get_low_range_min()
++            maximum = self.get_low_range_max()
++        if not 32 <= minimum <= maximum <= 104:
++            return None
++        return {
++            "sequence": self._control_status_sequence,
++            "received": self._control_status_received,
++            "target": self.set_temp / 2,
++            "minimum": round((minimum - 32) * 5 / 9 * 2) / 2,
++            "maximum": round((maximum - 32) * 5 / 9 * 2) / 2,
++            "connected": bool(self.get_gateway_status()),
++            "scale": self.temp_scale,
++            "range_name": self.temp_range,
++        }
+ 
+ 
+     def get_aux(self, aux_num):
