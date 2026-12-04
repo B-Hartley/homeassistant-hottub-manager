@@ -1,5 +1,8 @@
 name: Observer preview package
 on:
+  push:
+    branches: ['development/planner-core']
+    paths: ['preview-milestone.txt']
   workflow_dispatch:
 permissions:
   contents: read

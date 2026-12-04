@@ -3,7 +3,10 @@ on:
   push:
     branches: ['development/planner-core']
     paths:
-      - 'custom_components/hottub_manager/**'
+      - 'custom_components/hottub_manager/**.py'
+      - 'custom_components/hottub_manager/**.yaml'
+      - 'custom_components/hottub_manager/translations/**'
+      - 'custom_components/hottub_manager/strings.json'
       - 'tests/**'
       - 'scripts/**'
       - 'www/**'
