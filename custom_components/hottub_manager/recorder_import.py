@@ -4,7 +4,7 @@ from homeassistant.components.recorder import get_instance,history
 from homeassistant.util import dt as dt_util
 from .recorder_normalize import normalize
 from .history_import import replay
-from .learning import estimate
+from .learning import estimate,diagnostics
 from .hysteresis_learning import learn,from_recorder
 
 async def import_history(hass,observer,days,replace_existing=False):
@@ -38,9 +38,9 @@ async def import_history(hass,observer,days,replace_existing=False):
             return episodes,learn(from_recorder(histories.get(bindings["climate"],())))
         episodes,thresholds=await get_instance(hass).async_add_executor_job(query)
         if not episodes:
-            return {"imported":0,"status":"no_qualified_episodes",**thresholds}
+            return {"imported":0,"status":"no_qualified_episodes",**diagnostics([]),**thresholds}
         await observer.calibration.save_locked(episodes,True)
         observer.collector.reset()
     await observer.async_request_refresh()
     return {"imported":min(400,len(episodes)),"status":"imported",
-            **estimate(episodes[-400:]),**thresholds}
+            **estimate(episodes[-400:]),**diagnostics(episodes[-400:]),**thresholds}
