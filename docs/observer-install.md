@@ -32,3 +32,6 @@ Includes all dev.6 features and version reporting. The Hot Tub Manager version s
 
 ## Preview 0.1.0-dev.8
 Includes local branding, historical and live qualified thermostat switching evidence, asymmetric hysteresis hypotheses and experimental bounded candidate comparison. Reimport history after updating both integration and card. Treat switching offsets as observations, not proof of thermostat thresholds. Keep all existing heating automations enabled. No physical control commissioning is included.
+
+## Preview 0.1.0-dev.9
+Re-run history_import with days: 14 and replace_existing: true after installing both files. The response now includes episode profiles, qualification reasons, independent heating candidates, strict and bounded historical model results, and separate provisional historical thermostat switching evidence. Bounded segments use actual temperature endpoints, up to three hours of historical state persistence, and reject explicit unknown states, changed heater/cover conditions and rapid disturbances. Half-degree cooling observations require at least 90 minutes. The importer selects one replay method rather than pooling overlapping episodes. Historical assumptions are provisional; live freshness requirements remain unchanged. Keep existing heating automations enabled.
