@@ -5,9 +5,18 @@ from custom_components.hottub_manager.thermal import ThermalModel
 
 class HistoryTests(unittest.TestCase):
     def test_replay(self):
-        events=[Change(0,"water",38),Change(0,"ambient",10),Change(0,"heating",False),Change(0,"profile","closed"),Change(900,"water",37)]
-        episodes=replay(events,0,900,{k:1000 for k in ("water","ambient","heating","profile")})
+        # A realistic gradual cooling episode, with fresh source readings.
+        events=[]
+        for t in range(0,14401,300):
+            events.extend([Change(t,"water",38-t/14400),Change(t,"ambient",10),
+                           Change(t,"heating",False),Change(t,"profile","closed")])
+        episodes=replay(events,0,14400,{k:1000 for k in ("water","ambient","heating","profile")})
         self.assertEqual(len(episodes),1)
+        self.assertAlmostEqual(episodes[0].end_c,37)
+    def test_replay_rejects_abrupt_refill(self):
+        events=[Change(0,"water",38),Change(0,"ambient",10),Change(0,"heating",False),
+                Change(0,"profile","closed"),Change(900,"water",37)]
+        self.assertEqual(replay(events,0,900,{k:1000 for k in ("water","ambient","heating","profile")}),[])
     def test_unknown_breaks_episode(self):
         events=[Change(0,"water",38),Change(0,"ambient",10),Change(0,"heating",False),Change(0,"profile","closed"),Change(450,"profile",None),Change(900,"water",37)]
         self.assertEqual(replay(events,0,900,{k:1000 for k in ("water","ambient","heating","profile")}),[])
