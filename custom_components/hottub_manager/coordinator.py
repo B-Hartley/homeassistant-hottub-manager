@@ -20,6 +20,7 @@ from .octopus_rates import read_octopus,repeating_rates
 from .event_inputs import read_events,active_down
 from .policy import Context, decide
 from .shadow_control import shadow
+from .shadow_audit import ShadowAudit
 from .version import VERSION
 from .hysteresis_store import HysteresisStore
 from .hysteresis_learning import Observation
@@ -55,6 +56,7 @@ class Observer(DataUpdateCoordinator):
         self.automatic_evidence=AutomaticEvidence()
         self.usage_store=UsageStore(hass,entry.entry_id)
         self.collector=Collector()
+        self.shadow_audit=ShadowAudit()
         self.validator=ValidationStore(hass,entry.entry_id)
         self.session_store=SessionStore(hass,entry.entry_id)
         self.calibration=Calibration(hass,entry.entry_id)
@@ -241,6 +243,7 @@ class Observer(DataUpdateCoordinator):
             advice=advice,water=water,session_target=session.target if session else None,
             occupied=activity==Activity.OCCUPIED,pulse=pulse,boost=boost,
             native_down_configured=bool(options.get("octopus_power_down_events")))
+        self.shadow_audit.observe(now.timestamp(),hypothetical,physical)
         # Include recently ended bookings for advisory extensions only.
         all_bookings={b.id:b for b in bookings(self.recurring(now))}
         all_bookings.update({b.id:b for b in session_state.bookings})
@@ -254,7 +257,7 @@ class Observer(DataUpdateCoordinator):
             self.previously_occupied=True
         elif activity == Activity.POSSIBLY_FINISHED:
             self.previously_occupied=False
-        return {**physical,**self.hysteresis.summary(),**self.validator.summary(),"integration_version":VERSION,"expected_card_version":VERSION,"shadow_target":hypothetical.target,"shadow_reason":hypothetical.reason,"shadow_comparison":hypothetical.comparison,"forecast_blocking_reason":blocking_reason,"stored_calibration_count":len(self.calibration.episodes),"calibration_profile":profile,"event_feed_status":feed.status,"confirmed_event_count":len(feed.events),"usage_count":usage_summary["count"],"usage_total_minutes":usage_summary["minutes"],"usage_advice":usage.status,"observed_minutes":usage.duration_minutes,"lid_warning":"check_lid" if usage.lid_warning else "none","extension_until":usage.extension_until,"observed_at":now,"session_revision":session_state.revision,"session_status":"paused" if session_state.paused else "active" if active else "scheduled" if session else "idle","cheap_rate":cheap,"standard_rate":standard,"power_down":grid.power_down,"outage":grid.outage,"rate_source":rate_source,"tariff_status":advice["status"],"forecast_timeline":advice.get("timeline",[]),"forecast_cost":advice["cost"],"forecast_heat_start":advice["heat_start"],"policy_target":decision.target,"policy_reason":decision.reason,"loss":model["loss"],"gain":model["gain"],"cooling_count":model["cooling_count"],"heating_count":model["heating_count"],"activity":activity.value,"usage_profile":observed_profile(signals).value,
+        return {**physical,**self.hysteresis.summary(),**self.validator.summary(),**self.shadow_audit.summary(now.timestamp()),"integration_version":VERSION,"expected_card_version":VERSION,"shadow_target":hypothetical.target,"shadow_reason":hypothetical.reason,"shadow_comparison":hypothetical.comparison,"forecast_blocking_reason":blocking_reason,"stored_calibration_count":len(self.calibration.episodes),"calibration_profile":profile,"event_feed_status":feed.status,"confirmed_event_count":len(feed.events),"usage_count":usage_summary["count"],"usage_total_minutes":usage_summary["minutes"],"usage_advice":usage.status,"observed_minutes":usage.duration_minutes,"lid_warning":"check_lid" if usage.lid_warning else "none","extension_until":usage.extension_until,"observed_at":now,"session_revision":session_state.revision,"session_status":"paused" if session_state.paused else "active" if active else "scheduled" if session else "idle","cheap_rate":cheap,"standard_rate":standard,"power_down":grid.power_down,"outage":grid.outage,"rate_source":rate_source,"tariff_status":advice["status"],"forecast_timeline":advice.get("timeline",[]),"forecast_cost":advice["cost"],"forecast_heat_start":advice["heat_start"],"policy_target":decision.target,"policy_reason":decision.reason,"loss":model["loss"],"gain":model["gain"],"cooling_count":model["cooling_count"],"heating_count":model["heating_count"],"activity":activity.value,"usage_profile":observed_profile(signals).value,
                 "lid":signals.lid,"water":water,"requested":requested,"outside":ambient,
                 "heating":source.state=="heat" if available else None,
                 "next_session":session.start if session else None,
