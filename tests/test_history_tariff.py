@@ -24,6 +24,27 @@ class HistoryTests(unittest.TestCase):
         events=[Change(0,"water",38),Change(0,"ambient",10),Change(0,"heating",False),Change(0,"profile","closed"),Change(900,"water",37)]
         self.assertEqual(replay(events,0,900,{k:60 for k in ("water","ambient","heating","profile")}),[])
 
+    def test_stable_closed_cover_history(self):
+        events=[Change(0,"profile","closed")]
+        for t in range(0,14401,300):
+            events.extend([Change(t,"water",38-t/14400),Change(t,"ambient",10),Change(t,"heating",False)])
+        ttl={"water":900,"ambient":1800,"heating":900,"profile":86400}
+        episodes=replay(events,0,14400,ttl)
+        self.assertEqual(len(episodes),1)
+        self.assertEqual(episodes[0].profile,"closed")
+        self.assertAlmostEqual(episodes[0].end_c,37)
+        self.assertEqual(replay(events,0,14400,{**ttl,"profile":1800}),[])
+    def test_explicit_unknown_cover_still_breaks_long_replay(self):
+        events=[Change(0,"profile","closed"),Change(7200,"profile",None)]
+        for t in range(0,14401,300):
+            events.extend([Change(t,"water",38-t/14400),Change(t,"ambient",10),Change(t,"heating",False)])
+        self.assertEqual(replay(events,0,14400,{"water":900,"ambient":1800,"heating":900,"profile":86400}),[])
+    def test_long_profile_does_not_extend_water_freshness(self):
+        events=[Change(0,"profile","closed"),Change(0,"water",38)]
+        for t in range(0,14401,300):
+            events.extend([Change(t,"ambient",10),Change(t,"heating",False)])
+        self.assertEqual(replay(events,0,14400,{"water":900,"ambient":1800,"heating":900,"profile":86400}),[])
+
 class TariffTests(unittest.TestCase):
     def setUp(self): self.m=ThermalModel(.01,2.5,3)
     def test_cheap_preheat(self):

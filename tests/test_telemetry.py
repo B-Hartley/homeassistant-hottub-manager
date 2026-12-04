@@ -21,3 +21,12 @@ class TelemetryTests(unittest.TestCase):
         self.assertIsNone(r["observed_at"])
     def test_allowlist(self):
         self.assertNotIn("private_entity",telemetry({"private_entity":"secret"},True))
+
+    def test_calibration_diagnostics(self):
+        data={"stored_calibration_count":8,"calibration_profile":"closed",
+              "forecast_blocking_reason":"joined_power_down_active"}
+        r=telemetry(data,True)
+        for key,value in data.items():
+            self.assertEqual(r[key],value)
+        for key in data:
+            self.assertIsNone(telemetry(data,False)[key])
