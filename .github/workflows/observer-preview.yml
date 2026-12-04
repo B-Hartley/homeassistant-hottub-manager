@@ -1,10 +1,11 @@
 name: Observer preview package
 on:
-  push:
-    branches: ['development/planner-core']
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: observer-preview-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   preview:
     runs-on: ubuntu-latest

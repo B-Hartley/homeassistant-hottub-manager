@@ -1,0 +1,22 @@
+name: Development smoke checks
+on:
+  push:
+    branches: ['development/planner-core']
+    paths:
+      - 'custom_components/hottub_manager/**'
+      - 'tests/**'
+      - 'scripts/**'
+      - 'www/**'
+      - '.github/workflows/development-smoke.yml'
+permissions:
+  contents: read
+concurrency:
+  group: development-smoke-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m compileall -q custom_components/hottub_manager tests scripts
+      - run: node --check www/hottub-manager-card.js
