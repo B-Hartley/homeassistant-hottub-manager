@@ -8,6 +8,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 import logging
 from .advisory import forecast
+from .grid_inputs import read_grid
 from .policy import Context, decide
 from .activity_inputs import read_signals
 from .activity import classify, observed_profile, Activity
@@ -87,10 +88,12 @@ class Observer(DataUpdateCoordinator):
 
         options=self.entry.options
         advice={"status":"awaiting_calibration_or_tariffs","target":None,"cost":None,"heat_start":None}
-        cheap=numeric(options.get("cheap_rate"))
-        standard=numeric(options.get("standard_rate"))
+        grid=read_grid(self.hass.states,options)
+        cheap,standard=grid.cheap,grid.standard
         power=numeric(options.get("heater_power"))
-        if (water is not None and ambient is not None and model["loss"] is not None
+        if grid.blocked:
+            advice["status"]="grid_blocked_or_unknown"
+        if (not grid.blocked and water is not None and ambient is not None and model["loss"] is not None
                 and model["gain"] is not None and cheap is not None and standard is not None
                 and power is not None and power>0 and 28<=water<=40):
             thermal=ThermalModel(model["loss"],model["gain"],power)
@@ -100,12 +103,12 @@ class Observer(DataUpdateCoordinator):
             except ValueError:
                 advice={"status":"invalid_planning_inputs","target":None,"cost":None,"heat_start":None}
         active=next((s for s in upcoming if s.start<=now<s.end),None)
-        decision=decide(Context(available=available,active_target=active.target if active else None))
+        decision=decide(Context(available=available and "unknown" not in (grid.power_down,grid.outage),power_down=grid.power_down=="active",outage=grid.outage=="active",active_target=active.target if active else None))
         if activity == Activity.OCCUPIED:
             self.previously_occupied=True
         elif activity == Activity.POSSIBLY_FINISHED:
             self.previously_occupied=False
-        return {"tariff_status":advice["status"],"forecast_cost":advice["cost"],"forecast_heat_start":advice["heat_start"],"policy_target":decision.target,"policy_reason":decision.reason,"loss":model["loss"],"gain":model["gain"],"cooling_count":model["cooling_count"],"heating_count":model["heating_count"],"activity":activity.value,"usage_profile":observed_profile(signals).value,
+        return {"cheap_rate":cheap,"standard_rate":standard,"power_down":grid.power_down,"outage":grid.outage,"tariff_status":advice["status"],"forecast_cost":advice["cost"],"forecast_heat_start":advice["heat_start"],"policy_target":decision.target,"policy_reason":decision.reason,"loss":model["loss"],"gain":model["gain"],"cooling_count":model["cooling_count"],"heating_count":model["heating_count"],"activity":activity.value,"usage_profile":observed_profile(signals).value,
                 "lid":signals.lid,"water":water,"requested":requested,"outside":ambient,
                 "heating":source.state=="heat" if available else None,
                 "next_session":session.start if session else None,

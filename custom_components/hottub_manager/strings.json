@@ -42,7 +42,13 @@
           "circulation": "Circulation pump",
           "cheap_rate": "Overnight price (currency per kWh)",
           "standard_rate": "Standard price (same currency per kWh)",
-          "heater_power": "Heating power (kW; zero disables tariff forecast)"
+          "heater_power": "Heating power (kW; zero disables tariff forecast)",
+          "cheap_rate_entity": "Overnight rate sensor",
+          "standard_rate_entity": "Standard rate sensor",
+          "power_down_entity": "Confirmed active Power Down binary sensor",
+          "outage_entity": "Active outage binary sensor",
+          "currency": "Tariff currency",
+          "fixed_rates_confirmed": "Use explicitly configured fixed rates when no sensor is mapped"
         }
       }
     },
