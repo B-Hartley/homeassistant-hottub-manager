@@ -1,6 +1,8 @@
 """Advisory occupancy tracker with sustained evidence and bounded extensions."""
 from dataclasses import dataclass
 from math import isfinite
+from .usage_history import Usage
+from .activity import observed_profile
 
 @dataclass(frozen=True)
 class Advice:
@@ -8,6 +10,7 @@ class Advice:
     duration_minutes: float|None=None
     extension_until: float|None=None
     lid_warning: bool=False
+    completed: Usage|None=None
 
 class UsageTracker:
     def __init__(self):
@@ -17,13 +20,17 @@ class UsageTracker:
         self.open_since=None
         self.started=None
         self.session_id=None
+        self.original_end=None
+        self.profile_counts={}
 
-    def update(self,now,signals,booking=None,*,blocked=False,paused=False):
+    def update(self,now,signals,booking=None,*,blocked=False,paused=False,next_start=None):
         if not isfinite(now):
             raise ValueError("Invalid timestamp")
         if self.last is not None and not 0<now-self.last<=90:
             self.positive_since=self.absent_since=self.open_since=self.started=None
             self.session_id=None
+            self.original_end=None
+            self.profile_counts={}
         self.last=now
         if signals.people is True:
             if self.positive_since is None: self.positive_since=now
@@ -32,6 +39,11 @@ class UsageTracker:
             if self.started is None and now-self.positive_since>=60:
                 self.started=self.positive_since
                 self.session_id=booking.id if booking else None
+                self.original_end=booking.end if booking else None
+                self.profile_counts={}
+            if self.started is not None:
+                p=observed_profile(signals).value
+                self.profile_counts[p]=self.profile_counts.get(p,0)+1
         else:
             self.positive_since=None
             if signals.people is False:
@@ -47,10 +59,17 @@ class UsageTracker:
         duration=round((now-self.started)/60,1)
         if self.absent_since is not None and now-self.absent_since>=180 and signals.lid=="closed" and signals.jets is False:
             same=booking is not None and self.session_id==booking.id and booking.start<=now<booking.end
-            self.started=self.session_id=None
-            return Advice("suggest_early_finish" if same and not paused and not blocked else "observed_finish",duration)
+            finish=self.absent_since
+            profile=max(self.profile_counts,key=self.profile_counts.get) if self.profile_counts else "auto"
+            record=Usage(self.started,finish,profile,self.session_id is not None) if 60<=finish-self.started<=86400 else None
+            self.started=self.session_id=self.original_end=None
+            self.profile_counts={}
+            return Advice("suggest_early_finish" if same and not paused and not blocked else "observed_finish",duration,completed=record)
         extension=None
         if (booking is not None and self.session_id==booking.id and signals.people is True
-                and not paused and not blocked and booking.end<=now<booking.end+1800):
-            extension=min(now+300,booking.end+1800)
+                and not paused and not blocked and self.original_end is not None):
+            cap=self.original_end+1800
+            if next_start is not None: cap=min(cap,next_start)
+            if booking.end<=now<cap:
+                extension=min(now+300,cap)
         return Advice("suggest_extension" if extension is not None else "observed_use",duration,extension,warning)

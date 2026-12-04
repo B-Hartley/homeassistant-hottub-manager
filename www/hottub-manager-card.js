@@ -160,6 +160,9 @@ class HotTubManagerCard extends HTMLElement {
       this.node("p","Planning: "+(t.tariff_status||"Unknown")+" · "+(t.reason||"No forecast"),card);
       this.node("small","Power Down: "+(t.power_down||"Unknown")+" · Outage: "+(t.outage||"Unknown"),card);
       this.node("small","Advisory target: "+fmt(t.policy_target," °C")+" · "+(t.policy_reason||"Unknown"),card);
+      this.node("small","Usage: "+(t.usage_advice||"Unknown")+" · "+(t.observed_minutes??"—")+" minutes",card);
+      if(t.lid_warning==="check_lid")this.node("p","Check hot tub lid — left open after use",card,"error");
+      this.node("small","Last 30 days: "+(t.usage_count??"—")+" observed sessions · "+(t.usage_total_minutes??"—")+" minutes",card);
       this.node("small","Calibration: "+(t.cooling_count??"—")+" cooling / "+(t.heating_count??"—")+" heating episodes",card,"muted");
     }
     this.node("p",p.paused?"Schedule paused":"Schedule enabled",card);
