@@ -1,5 +1,6 @@
 """Build aligned planning intervals and summarize an advisory plan."""
 from datetime import timedelta, timezone
+from dataclasses import replace
 from math import isfinite
 from zoneinfo import ZoneInfo
 from .tariff_windows import tariff_at
@@ -39,6 +40,7 @@ def forecast(model, water, ambient, now, sessions, zone, cheap, standard,
     bookings={s.start.astimezone(tz).date() for s in sessions}
     checkpoints={s.start:s.target for s in sessions}
     intervals=[]
+    opportunities=[]
     for a,b in zip(points,points[1:]):
         middle=a+(b-a)/2
         active=next((s for s in sessions if s.start<=middle<s.end),None)
@@ -48,6 +50,12 @@ def forecast(model, water, ambient, now, sessions, zone, cheap, standard,
         tariff=tariff_at(middle.astimezone(tz),native if native is not None else cheap,
                          native if native is not None else standard,bookings,events,active is not None)
         loss=(profile_losses or {}).get(active.id) if active else None
+        # Joined price-less Power Up is a preference, not a price. Only
+        # eligible preheat for a real booking, never active comfort or standby.
+        opportunities.append(bool(active is None and tariff.allowed and tariff.preheat_eligible
+            and any(e.confirmed and e.kind=="up" and e.price is None and e.start<=middle<e.end for e in events)
+            and not any(e.confirmed and e.kind in ("up","discount") and e.price is not None
+                        and e.start<=middle<e.end for e in events)))
         # Arrival bounds remain strict. During use, permit a modest cooling
         # tolerance; a confirmed power-down overrides comfort maintenance.
         lower=checkpoints.get(b)
@@ -57,10 +65,25 @@ def forecast(model, water, ambient, now, sessions, zone, cheap, standard,
             upper=min(40,active.target+.5)
         intervals.append(Interval((b-a).total_seconds()/3600,ambient,tariff.price,
                          tariff.allowed and tariff.preheat_eligible,lower,loss,upper))
-    if band is not None:
-        plan=optimize_thermostat(model,water,intervals,heating,band,standby=standby)
-    else:
-        plan=optimize(model,water,intervals,standby=standby)
+    def solve(rows):
+        if band is not None:
+            return optimize_thermostat(model,water,rows,heating,band,standby=standby)
+        return optimize(model,water,rows,standby=standby)
+    plan=solve(intervals)
+    # Keep a conservative default: prefer additional Power Up consumption
+    # only where it does not increase modeled gross cost. The alternate
+    # search weighting is never a claimed tariff or reimbursement.
+    opportunity_used=False
+    if plan is not None and any(opportunities):
+        alternate=solve([replace(i,price=i.price*.5) if flag else i
+                         for i,flag in zip(intervals,opportunities)])
+        if alternate is not None:
+            gross=sum(h*model.power*i.price for h,i in zip(alternate.heating_hours,intervals))
+            original=sum(h for h,flag in zip(plan.heating_hours,opportunities) if flag)
+            shifted=sum(h for h,flag in zip(alternate.heating_hours,opportunities) if flag)
+            if gross<=plan.cost+1e-8 and shifted>original+1e-8:
+                plan=replace(alternate,cost=gross)
+                opportunity_used=True
     if plan is None:
         return {"status":"active_session" if current else "infeasible",
                 "target":current.target if current else None,"cost":None,"heat_start":None,
@@ -71,9 +94,11 @@ def forecast(model, water, ambient, now, sessions, zone, cheap, standard,
     # Only expose a suggestion when the first interval calls for immediate heating.
     timeline=[{"start":a.isoformat(),"end":b.isoformat(),"temperature":round(temp,2),
                "price":interval.price,"projected":any(r.projected and r.start<=a<r.end for r in native_rates),"heating_minutes":round(hours*60,2),"allowed":interval.allowed,
-               "required_end":interval.required_end,"maximum_end":interval.maximum_end,"setpoint":plan.targets[index] if plan.targets else None}
+               "required_end":interval.required_end,"maximum_end":interval.maximum_end,"setpoint":plan.targets[index] if plan.targets else None,
+               "power_up_opportunity":opportunities[index]}
               for index,(a,b,temp,interval,hours) in enumerate(zip(points,points[1:],plan.temperatures,intervals,plan.heating_hours))]
     return {"status":"active_session" if current else "advisory",
             "target":current.target if current else plan.targets[0] if plan.targets else None,
-            "maintenance_forecast":"modeled","method":"thermostat" if plan.targets else "ideal_duty","cost":round(plan.cost,4),"heat_start":start,
+            "maintenance_forecast":"modeled",
+            "power_up_preference_used":opportunity_used,"method":"thermostat" if plan.targets else "ideal_duty","cost":round(plan.cost,4),"heat_start":start,
             "timeline":timeline}

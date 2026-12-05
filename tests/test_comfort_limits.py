@@ -12,7 +12,7 @@ class ComfortTests(unittest.TestCase):
         sessions=[Occurrence(str(i),t,t+timedelta(minutes=30),38.5) for i,t in enumerate(starts)]
         r=forecast(ThermalModel(.01,2.5,3),37,10,now,sessions,"Europe/London",.07,.35)
         self.assertEqual(r["status"],"advisory")
-        checkpoints=[row for row in r["timeline"] if row["required_end"] is not None]
+        checkpoints=[row for row in r["timeline"] if row["end"] in {t.isoformat() for t in starts}]
         self.assertEqual(len(checkpoints),2)
         for row in checkpoints:
             self.assertGreaterEqual(row["temperature"],38.5)
