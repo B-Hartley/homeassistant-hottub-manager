@@ -1,6 +1,6 @@
 """Bounded read-only comparison of shadow decisions with actual setpoints."""
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass,asdict
 from math import isfinite
 
 @dataclass(frozen=True)
@@ -32,6 +32,33 @@ class ShadowAudit:
         self.previous=(now,comparison,shadow.reason,difference)
         while self.intervals and self.intervals[0].end<=now-86400:
             self.intervals.popleft()
+
+    def export(self):
+        return [asdict(row) for row in self.intervals]
+
+    def restore(self,rows,now):
+        self.previous=None
+        self.intervals.clear()
+        if not isinstance(rows,list):
+            return
+        for raw in rows[-3000:]:
+            try:
+                row=Interval(**raw)
+                if not all(type(v) in (int,float) and isfinite(v) for v in (row.end,row.seconds)):
+                    continue
+                if not now-86400<row.end<=now or not 0<row.seconds<=90:
+                    continue
+                if row.comparison not in ("match","would_change","withheld") or not isinstance(row.reason,str) or len(row.reason)>200:
+                    continue
+                if row.comparison=="withheld":
+                    if row.difference is not None: continue
+                elif type(row.difference) not in (int,float) or not isfinite(row.difference) or abs(row.difference)>40:
+                    continue
+                if self.intervals and row.end-row.seconds<self.intervals[-1].end-1e-6:
+                    continue
+                self.intervals.append(row)
+            except (TypeError,ValueError):
+                continue
 
     def summary(self,now):
         totals={"match":0.0,"would_change":0.0,"withheld":0.0}
