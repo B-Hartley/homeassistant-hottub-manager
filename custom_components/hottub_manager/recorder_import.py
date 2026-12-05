@@ -1,5 +1,6 @@
 """Bounded administrator-requested Recorder backfill."""
 from datetime import timedelta
+from .source_config import source_config
 from homeassistant.components.recorder import get_instance,history
 from homeassistant.util import dt as dt_util
 from .recorder_normalize import normalize
@@ -10,10 +11,10 @@ from .hysteresis_learning import learn,from_recorder,historical_summary
 
 async def import_history(hass,observer,days,replace_existing=False):
     entry=observer.entry
-    if not entry.data.get("learn_from_mode"):
+    if not source_config(entry).get("learn_from_mode"):
         raise ValueError("Confirm actual heater mode semantics before importing")
     activity=entry.options.get("activity_bindings",{})
-    bindings={"climate":entry.data.get("thermostat"),"outside":entry.data.get("outside"),
+    bindings={"climate":source_config(entry).get("thermostat"),"outside":source_config(entry).get("outside"),
               "lid":activity.get("lid"),"jets":activity.get("jets")}
     if not all(bindings.values()):
         raise ValueError("Map thermostat, outside, lid and jets first")

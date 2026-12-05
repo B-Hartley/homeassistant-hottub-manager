@@ -3,6 +3,7 @@ from datetime import timedelta, timezone
 from .episode_collection import Collector, Sample
 from .calibration_store import Calibration
 from .thermal import ThermalModel
+from .source_config import source_config
 from .model_validation import Reading
 from .validation_store import ValidationStore
 from math import isfinite
@@ -49,7 +50,7 @@ class Observer(DataUpdateCoordinator):
         super().__init__(hass, _LOGGER, name="Hot Tub Manager", config_entry=entry,
                          update_interval=timedelta(seconds=30))
         self.entry=entry
-        self.spa_frames=create_frame_provider(hass,entry.data['thermostat'])
+        self.spa_frames=create_frame_provider(hass,source_config(entry)['thermostat'])
         self.mutation_lock=asyncio.Lock()
         self.previously_occupied=False
         self.usage_tracker=UsageTracker()
@@ -62,8 +63,8 @@ class Observer(DataUpdateCoordinator):
         self.session_store=SessionStore(hass,entry.entry_id)
         self.calibration=Calibration(hass,entry.entry_id)
         self.hysteresis=HysteresisStore(hass,entry.entry_id)
-        self.settings=entry.options.get("schedule",default_settings(entry.data["normal_target"]))
-        validate_settings(self.settings,entry.data["finish_threshold"],40,hass.config.time_zone)
+        self.settings=entry.options.get("schedule",default_settings(source_config(entry)["normal_target"]))
+        validate_settings(self.settings,source_config(entry)["finish_threshold"],40,hass.config.time_zone)
 
     async def _async_setup(self):
         await self.calibration.load()
@@ -73,7 +74,7 @@ class Observer(DataUpdateCoordinator):
         await self.usage_store.load()
 
     def recurring(self,now):
-        config=self.entry.data
+        config=source_config(self.entry)
         # Two bounded expansions cover yesterday through the full one-off booking horizon.
         first=now.date()-timedelta(days=1)
         args=(self.hass.config.time_zone,config['finish_threshold'],40)
@@ -85,7 +86,7 @@ class Observer(DataUpdateCoordinator):
             if revision!=options.get("schedule_revision",0):
                 raise ValueError("Stale schedule revision")
             now=dt_util.now()
-            minimum=self.entry.data["finish_threshold"]
+            minimum=source_config(self.entry)["finish_threshold"]
             zone=self.hass.config.time_zone
             updated=edit(self.settings,scope,day,index,patch,minimum,40,zone)
             validate_live(updated,self.session_store.state,now,zone,minimum,40)
@@ -101,7 +102,7 @@ class Observer(DataUpdateCoordinator):
 
     async def _session_command_locked(self,command,revision,**args):
         now=dt_util.now()
-        if 'target' in args and not self.entry.data['finish_threshold']<=args['target']<=40:
+        if 'target' in args and not source_config(self.entry)['finish_threshold']<=args['target']<=40:
             raise ValueError('Target outside configured session range')
         await self.session_store.command(command,now.timestamp(),bookings(self.recurring(now)),revision,**args)
 
@@ -130,7 +131,7 @@ class Observer(DataUpdateCoordinator):
                 return
 
     async def _async_update_data(self):
-        config=self.entry.data
+        config=source_config(self.entry)
         source=self.hass.states.get(config["thermostat"])
         available=source is not None and source.state not in ("unknown","unavailable")
         water=numeric(source.attributes.get("current_temperature")) if available else None

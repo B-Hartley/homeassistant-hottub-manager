@@ -57,12 +57,23 @@
           "octopus_tomorrow_rates": "Octopus import next day rates event",
           "octopus_repeating": "Repeat normal Octopus day/night tariff tomorrow (current-day event only)",
           "octopus_power_down_events": "Octoplus Power Down events (joined only)",
-          "octopus_power_up_events": "Octoplus Power Up events (joined only, price not assumed)"
+          "octopus_power_up_events": "Octoplus Power Up events (joined only, price not assumed)",
+          "thermostat": "Spa thermostat",
+          "outside": "Outside temperature",
+          "normal_target": "Normal temperature (°C)",
+          "finish_threshold": "Manual finish threshold (°C)",
+          "net_rate": "Initial net warming rate (°C/hour)",
+          "learn_from_mode": "Learn from climate mode (only if heat/off reflects actual heater activity)"
         }
       }
     },
     "error": {
-      "invalid_schedule": "Invalid schedule or stale revision. Check all fields, overlaps and dates."
+      "invalid_schedule": "Invalid schedule or stale revision. Check all fields, overlaps and dates.",
+      "different_spa": "Select the original spa thermostat. A different spa requires a separate integration entry.",
+      "unavailable": "Thermostat unavailable",
+      "celsius_required": "Celsius configuration required",
+      "invalid_outside": "Select an available Celsius temperature sensor",
+      "invalid_preferences": "Check temperature preferences and existing schedule or booking targets"
     }
   }
 }

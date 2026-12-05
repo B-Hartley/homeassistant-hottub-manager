@@ -9,6 +9,10 @@ from homeassistant.helpers import selector
 from . import DOMAIN
 from .activity_inputs import BINARY_FIELDS
 from .grid_inputs import BINDINGS
+from .source_config import source_config,preferences
+from .schedule_edit import validate_live
+from homeassistant.util import dt as dt_util
+from homeassistant.helpers import entity_registry as er
 
 class HotTubManagerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     VERSION = 1
@@ -55,9 +59,51 @@ class ScheduleOptions(config_entries.OptionsFlow):
     async def async_step_init(self,user_input=None):
         entry=self.config_entry
         errors={}
+        current=source_config(entry)
         if user_input is not None:
-            return self.async_create_entry(title="",data={**entry.options,"octopus_repeating":user_input["octopus_repeating"],"outage_inverted":user_input["outage_inverted"],"auto_extend":user_input["auto_extend"],"auto_finish":user_input["auto_finish"],"fixed_rates_confirmed":user_input["fixed_rates_confirmed"],"currency":user_input["currency"],**{k:user_input.get(k) for k in BINDINGS},"cheap_rate":user_input["cheap_rate"],"standard_rate":user_input["standard_rate"],"heater_power":user_input["heater_power"],"activity_bindings":{key:user_input[key] for key in (*BINARY_FIELDS,"lid","jets_second") if user_input.get(key)}})
+            try:
+                updated=preferences(user_input)
+                # An entry's identity and learned history belong to one physical spa.
+                registry=er.async_get(self.hass)
+                selected=registry.async_get(updated["thermostat"])
+                if updated["thermostat"]!=current["thermostat"] and (selected is None or selected.id!=entry.unique_id):
+                    errors["thermostat"]="different_spa"
+                state=self.hass.states.get(updated["thermostat"])
+                if state is None or state.state in ("unknown","unavailable"):
+                    errors["thermostat"]="unavailable"
+                elif state.attributes.get("temperature_unit",self.hass.config.units.temperature_unit)!="°C":
+                    errors["thermostat"]="celsius_required"
+                outside=updated["outside"]
+                if outside:
+                    sensor=self.hass.states.get(outside)
+                    if sensor is None or sensor.state in ("unknown","unavailable") or sensor.attributes.get("unit_of_measurement")!="°C":
+                        errors["outside"]="invalid_outside"
+                observer=entry.runtime_data
+                async with observer.mutation_lock:
+                    settings=entry.options.get("schedule",default_settings(current["normal_target"]))
+                    minimum=updated["finish_threshold"]
+                    zone=self.hass.config.time_zone
+                    validate_settings(settings,minimum,40,zone)
+                    now=dt_util.now()
+                    validate_live(settings,observer.session_store.state,now,zone,minimum,40)
+                    if any(b.end>now.timestamp() and b.target<minimum for b in observer.session_store.state.bookings):
+                        raise ValueError("Existing booking below new minimum")
+                    if not errors:
+                        return self._save(entry,user_input,updated,settings)
+            except (ValueError,TypeError,KeyError):
+                errors["base"]="invalid_preferences"
+        return self._form(entry,current,errors)
+
+    def _save(self,entry,user_input,updated,settings):
+            return self.async_create_entry(title="",data={**entry.options,**updated,"schedule":settings,"octopus_repeating":user_input["octopus_repeating"],"outage_inverted":user_input["outage_inverted"],"auto_extend":user_input["auto_extend"],"auto_finish":user_input["auto_finish"],"fixed_rates_confirmed":user_input["fixed_rates_confirmed"],"currency":user_input["currency"],**{k:user_input.get(k) for k in BINDINGS},"cheap_rate":user_input["cheap_rate"],"standard_rate":user_input["standard_rate"],"heater_power":user_input["heater_power"],"activity_bindings":{key:user_input[key] for key in (*BINARY_FIELDS,"lid","jets_second") if user_input.get(key)}})
+    def _form(self,entry,current,errors):
         return self.async_show_form(step_id="init",data_schema=vol.Schema({
+            vol.Required("thermostat",default=current["thermostat"]):selector.EntitySelector(selector.EntitySelectorConfig(domain="climate")),
+            vol.Optional("outside",**({"default":current["outside"]} if current.get("outside") else {})):selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor",device_class="temperature")),
+            vol.Required("normal_target",default=current["normal_target"]):vol.Coerce(float),
+            vol.Required("finish_threshold",default=current["finish_threshold"]):vol.Coerce(float),
+            vol.Required("net_rate",default=current["net_rate"]):vol.All(vol.Coerce(float),vol.Range(min=.1,max=10)),
+            vol.Required("learn_from_mode",default=current.get("learn_from_mode",False)):bool,
             **{vol.Optional(key, **({"default":entry.options["activity_bindings"][key]} if key in entry.options.get("activity_bindings",{}) else {})):selector.EntitySelector(selector.EntitySelectorConfig(domain=["binary_sensor","switch","light"])) for key in BINARY_FIELDS},
             vol.Optional("jets_second", **({"default":entry.options["activity_bindings"]["jets_second"]} if "jets_second" in entry.options.get("activity_bindings",{}) else {})):selector.EntitySelector(selector.EntitySelectorConfig(domain=["binary_sensor","switch"])),
             vol.Optional("lid", **({"default":entry.options["activity_bindings"]["lid"]} if "lid" in entry.options.get("activity_bindings",{}) else {})):selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor")),

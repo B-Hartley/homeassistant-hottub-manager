@@ -6,6 +6,7 @@ from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.helpers import config_validation as cv
 from homeassistant.config_entries import ConfigEntryState
 from . import DOMAIN
+from .source_config import source_config
 
 COMMANDS=("use_now","ready_by","extend","end","skip_next","pause","resume","boost")
 SCHEMA=vol.Schema({
@@ -76,12 +77,12 @@ def register(hass):
         observer=entry.runtime_data
         try:
             result=snapshot(observer.settings,observer.session_store.state,dt_util.now(),
-                            hass.config.time_zone,entry.data["finish_threshold"],40)
+                            hass.config.time_zone,source_config(entry)["finish_threshold"],40)
         except ValueError as err:
             raise HomeAssistantError(str(err)) from err
         result["schedule_revision"]=entry.options.get("schedule_revision",0)
         result["entry_id"]=entry.entry_id
-        result["normal_target"]=entry.data["normal_target"]
+        result["normal_target"]=source_config(entry)["normal_target"]
         from .telemetry import telemetry
         result["telemetry"]=telemetry(observer.data,observer.last_update_success,entry.options.get("currency","GBP"))
         result["mode"]="observe_only"
@@ -103,7 +104,7 @@ def register(hass):
         revision=data.pop("revision")
         if command in ("use_now","ready_by"):
             data["id"]="once:"+uuid.uuid4().hex
-            data.setdefault("target",entry.data["normal_target"])
+            data.setdefault("target",source_config(entry)["normal_target"])
         if command=="ready_by":
             start=data.get("start")
             if start is None or start.tzinfo is None or start.utcoffset() is None:
