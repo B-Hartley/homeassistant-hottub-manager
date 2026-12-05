@@ -40,7 +40,7 @@ class Actuator:
         self.lock=asyncio.Lock()
         self.faulted=False
 
-    async def apply(self,decision):
+    async def apply(self,decision,*,expected_before=None):
         async with self.lock:
             if not decision.may_write or decision.target is None:
                 return Result("observation_or_inhibited")
@@ -58,6 +58,8 @@ class Actuator:
                 return Result("read_failed")
             if not valid(before,target):
                 return Result("invalid_or_unavailable")
+            if expected_before is not None and abs(before.target-expected_before)>1e-6:
+                return Result("physical_target_changed")
             if abs(before.target-target)<1e-6:
                 return Result("already_set")
             op=uuid4().hex
@@ -67,6 +69,14 @@ class Actuator:
                 if not await self.authorize(decision):
                     await self.journal.complete(op,"not_sent")
                     return Result("authorization_changed",op)
+                if expected_before is not None:
+                    latest=await asyncio.wait_for(self.transport.read(),self.timeout)
+                    if not valid(latest,target) or abs(latest.target-expected_before)>1e-6:
+                        await self.journal.complete(op,"not_sent")
+                        return Result("physical_target_changed",op)
+                    if not await self.authorize(decision):
+                        await self.journal.complete(op,"not_sent")
+                        return Result("authorization_changed",op)
                 await asyncio.wait_for(self.transport.set_temperature(target),self.timeout)
                 after=await asyncio.wait_for(self.transport.wait_readback(op,target),self.timeout)
                 if not valid(after,target) or abs(after.target-target)>1e-6:

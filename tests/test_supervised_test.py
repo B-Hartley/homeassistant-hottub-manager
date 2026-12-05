@@ -1,0 +1,60 @@
+import unittest
+from custom_components.hottub_manager.supervised_test import SupervisedTest,Evidence
+from custom_components.hottub_manager.actuator import Reading
+
+class Transport:
+    def __init__(self):
+        self.target=36
+        self.sent=[]
+    async def read(self):
+        return Reading(self.target,26.5,40,.5,True,True,True)
+    async def set_temperature(self,target):
+        self.sent.append(target)
+        self.target=target
+    async def wait_readback(self,operation,target):
+        return await self.read()
+
+class Journal:
+    def __init__(self): self.record=None
+    async def pending(self): return self.record is not None
+    async def begin(self,operation,target): self.record=operation
+    async def complete(self,operation,outcome): self.record=None
+
+class Tests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.now=0
+        self.clear=True
+        self.transport=Transport()
+        self.journal=Journal()
+        async def evidence(actor): return Evidence(actor=="admin",True,self.clear,True,True,True)
+        self.test=SupervisedTest(self.transport,self.journal,evidence,lambda:self.now)
+    async def test_single(self):
+        p=await self.test.prepare("admin",35.5)
+        self.assertEqual((await self.test.execute("admin",p.token)).status,"acknowledged")
+        self.assertEqual((await self.test.execute("admin",p.token)).status,"invalid_permit")
+        self.assertEqual(self.transport.sent,[35.5])
+    async def test_expired(self):
+        p=await self.test.prepare("admin",35.5)
+        self.now=60
+        self.assertEqual((await self.test.execute("admin",p.token)).status,"expired_permit")
+        self.assertEqual(self.transport.sent,[])
+    async def test_changed(self):
+        p=await self.test.prepare("admin",35.5)
+        self.transport.target=37
+        self.assertEqual((await self.test.execute("admin",p.token)).status,"physical_target_changed")
+        self.assertEqual(self.transport.sent,[])
+    async def test_grid(self):
+        p=await self.test.prepare("admin",35.5)
+        self.clear=False
+        self.assertEqual((await self.test.execute("admin",p.token)).status,"authorization_changed")
+        self.assertEqual(self.transport.sent,[])
+    async def test_upward(self):
+        with self.assertRaises(ValueError): await self.test.prepare("admin",36.5)
+    async def test_wrong_actor(self):
+        p=await self.test.prepare("admin",35.5)
+        self.assertEqual((await self.test.execute("other",p.token)).status,"invalid_permit")
+        self.assertEqual(self.transport.sent,[])
+    async def test_cancel(self):
+        p=await self.test.prepare("admin",35.5)
+        await self.test.cancel()
+        self.assertEqual((await self.test.execute("admin",p.token)).status,"invalid_permit")
