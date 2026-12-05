@@ -3,11 +3,11 @@ from datetime import timedelta, timezone
 from math import isfinite
 from zoneinfo import ZoneInfo
 from .tariff_windows import tariff_at
-from .tariff_plan import Interval,optimize
+from .tariff_plan import Interval,optimize,optimize_thermostat
 from .octopus_rates import price_at
 
 def forecast(model, water, ambient, now, sessions, zone, cheap, standard,
-             events=(), profile_losses=None, standby=28, native_rates=()):
+             events=(), profile_losses=None, standby=28, native_rates=(), *, heating=None, band=None):
     """Plan until the last session within 24 hours, using fixed ambient.
     Session starts and ends, event edges and local tariff edges split intervals.
     No comfort heating overnight without an eligible booking.
@@ -52,16 +52,19 @@ def forecast(model, water, ambient, now, sessions, zone, cheap, standard,
         intervals.append(Interval((b-a).total_seconds()/3600,ambient,tariff.price,
                          tariff.allowed and tariff.preheat_eligible,checkpoints.get(b),loss,
                          min(40,checkpoints[b]+.5) if b in checkpoints else None))
-    plan=optimize(model,water,intervals,standby=standby)
+    if band is not None:
+        plan=optimize_thermostat(model,water,intervals,heating,band,standby=standby)
+    else:
+        plan=optimize(model,water,intervals,standby=standby)
     if plan is None:
         return {"status":"infeasible","target":None,"cost":None,"heat_start":None}
     first=next((i for i,h in enumerate(plan.heating_hours) if h>0),None)
-    start=points[first+1]-timedelta(hours=plan.heating_hours[first]) if first is not None else None
+    start=(points[first] if plan.targets else points[first+1]-timedelta(hours=plan.heating_hours[first])) if first is not None else None
     # Model duty cannot be translated safely into a physical thermostat target.
     # Only expose a suggestion when the first interval calls for immediate heating.
     timeline=[{"start":a.isoformat(),"end":b.isoformat(),"temperature":round(temp,2),
                "price":interval.price,"projected":any(r.projected and r.start<=a<r.end for r in native_rates),"heating_minutes":round(hours*60,2),"allowed":interval.allowed,
-               "required_end":interval.required_end,"maximum_end":interval.maximum_end}
-              for a,b,temp,interval,hours in zip(points,points[1:],plan.temperatures,intervals,plan.heating_hours)]
-    return {"status":"advisory","target":None,"cost":round(plan.cost,4),"heat_start":start,
+               "required_end":interval.required_end,"maximum_end":interval.maximum_end,"setpoint":plan.targets[index] if plan.targets else None}
+              for index,(a,b,temp,interval,hours) in enumerate(zip(points,points[1:],plan.temperatures,intervals,plan.heating_hours))]
+    return {"status":"advisory","target":plan.targets[0] if plan.targets else None,"method":"thermostat" if plan.targets else "ideal_duty","cost":round(plan.cost,4),"heat_start":start,
             "timeline":timeline}
