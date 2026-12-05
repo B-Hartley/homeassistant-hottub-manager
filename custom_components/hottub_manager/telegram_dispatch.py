@@ -54,17 +54,21 @@ def dispatch(state,recurring,event,allowed,now,zone,*,minimum=35.5,normal_target
     if key in receipts:
         return state,Outcome("duplicate")
     request=parse(event.message,now,zone,minimum=minimum,normal_target=normal_target)
-    if request.action in ("status","time_menu","temperature_menu","chlorine_ack"):
-        return state,Outcome("read_only" if request.action!="chlorine_ack" else "maintenance_not_connected",request.action,state.revision)
-    args=planner_args(request,request_id=key,revision=state.revision)
-    cmd=args.pop("command")
-    revision=args.pop("revision")
+    if request.action in ("status","time_menu","temperature_menu"):
+        return state,Outcome("read_only",request.action,state.revision)
     # Retain receipts until any original event is too old to authorize.
     # Reject rather than evict live receipts during a flood.
     receipts={k:v for k,v in receipts.items() if v>=stamp-MAX_AGE}
     if len(receipts)>=MAX_RECEIPTS:
         return state,Outcome("receipt_capacity")
-    updated=apply(state,cmd,stamp,recurring,expected_revision=revision,**args)
+    if request.action=="chlorine_ack":
+        # This records an acknowledgement, never doses chemicals.
+        updated=replace(state,chlorine_added_at=max(state.chlorine_added_at or 0,event.timestamp),revision=state.revision+1)
+    else:
+        args=planner_args(request,request_id=key,revision=state.revision)
+        cmd=args.pop("command")
+        revision=args.pop("revision")
+        updated=apply(state,cmd,stamp,recurring,expected_revision=revision,**args)
     receipts[key]=event.timestamp
     updated=replace(updated,telegram_receipts=tuple(sorted(receipts.items())))
     return updated,Outcome("accepted",request.action,updated.revision)

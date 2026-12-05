@@ -28,7 +28,7 @@ def snapshot(settings,state,now,zone,minimum,maximum):
             rows.append(row)
         extras=[{"id":o.id,"start":o.start.astimezone(tz).isoformat(),
                  "end":o.end.astimezone(tz).isoformat(),"target":o.target}
-                for o in effective if o.id.startswith("once:") and o.start.astimezone(tz).date()==day]
+                for o in effective if o.id.startswith(("once:","telegram:")) and o.start.astimezone(tz).date()==day]
         days.append({"date":date_key,"slots":rows,"extra":extras})
     return {"days":days,"week":settings["week"],"session_revision":state.revision,
             "paused":state.paused,"timezone":zone}

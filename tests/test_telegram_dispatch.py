@@ -37,7 +37,9 @@ class DispatchTests(unittest.TestCase):
         state,r=self.run_event(event=replace(self.event,message="/tub"))
         self.assertEqual(state,State())
         self.assertEqual(r.status,"read_only")
-    def test_maintenance_not_connected(self):
-        state,r=self.run_event(event=replace(self.event,message="/chlorine_added"))
-        self.assertEqual(state,State())
-        self.assertEqual(r.status,"maintenance_not_connected")
+    def test_maintenance_atomic(self):
+        event=replace(self.event,message="/chlorine_added")
+        state,r=self.run_event(event=event)
+        self.assertEqual(state.chlorine_added_at,event.timestamp)
+        self.assertEqual(r.status,"accepted")
+        self.assertEqual(self.run_event(decode(encode(state)),event=event)[1].status,"duplicate")
