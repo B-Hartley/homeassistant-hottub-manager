@@ -17,6 +17,8 @@ import logging
 import asyncio
 from .schedule_edit import edit,validate_live
 from .advisory import forecast
+from .thermostat_model import Hysteresis
+from functools import partial
 from .grid_inputs import read_grid
 from .octopus_rates import read_octopus,repeating_rates
 from .event_inputs import read_events,active_down
@@ -238,9 +240,16 @@ class Observer(DataUpdateCoordinator):
                 and power is not None and power>0 and 28<=water<=40):
             thermal=ThermalModel(model["loss"],model["gain"],power)
             try:
-                advice=await self.hass.async_add_executor_job(
+                switching=self.hysteresis.summary()
+                band=None
+                if switching["hysteresis_status"]=="provisional" and type(heating) is bool:
+                    try:
+                        band=Hysteresis(switching["hysteresis_start_offset"],switching["hysteresis_stop_offset"])
+                    except ValueError:
+                        pass
+                advice=await self.hass.async_add_executor_job(partial(
                     forecast,thermal,water,ambient,now,upcoming,self.hass.config.time_zone,cheap if cheap is not None else 0,
-                    standard if standard is not None else 0,feed.events,None,28,native_rates)
+                    standard if standard is not None else 0,feed.events,None,28,native_rates,heating=heating,band=band))
             except ValueError:
                 advice={"status":"invalid_planning_inputs","target":None,"cost":None,"heat_start":None}
         active=next((s for s in upcoming if s.start<=now<s.end),None)

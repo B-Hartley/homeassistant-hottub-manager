@@ -39,6 +39,17 @@ class EconomicBlocks:
         except (KeyError,IndexError,TypeError,ValueError,OverflowError):
             self.reset()
             return None
+        if advice.get("method")=="thermostat":
+            # A physical setpoint plan already models switching behaviour.
+            # Do not translate its predicted heating minutes into a late start.
+            target=row.get("setpoint")
+            if (type(target) not in (int,float) or not isfinite(target)
+                    or not 28<=target<=40 or abs(target*2-round(target*2))>1e-8
+                    or target!=advice.get("target")):
+                self.reset()
+                return None
+            self.block=None
+            return target
         key=(booking_id,session_target,end.timestamp(),price)
         if self.block is not None and self.block[0]==key:
             # A committed block ends at the original boundary, or earlier if
