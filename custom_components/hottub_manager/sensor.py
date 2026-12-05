@@ -41,6 +41,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
         ("tariff_status","Tariff forecast status",None),
         ("forecast_cost","Estimated heating cost",None),
         ("forecast_heat_start","Tariff forecast heat start","timestamp"),
+        ("gesture_observation","Manual gesture observation",None),
         ("commissioning_status","Commissioning readiness",None),
         ("commissioning_blockers","Commissioning blockers",None),
         ("shadow_audit_minutes","Shadow audit observed minutes",None),
