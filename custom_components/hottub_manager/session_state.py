@@ -91,6 +91,14 @@ def apply(state, command, now, recurring=(), *, expected_revision, **args):
     if not number(now) or type(expected_revision) is not int or expected_revision!=state.revision:
         raise ValueError("Stale revision or invalid clock")
     state=expired(state,now)
+    # Completed one-offs cannot affect future scheduling. Keep recent
+    # records for reconciliation, but never prune an owned temporary request.
+    cutoff=now-86400
+    protected={state.pulse_id,state.boost_id}
+    old_ids={b.id for b in state.bookings if b.end<=cutoff and b.id not in protected
+             and b.id.startswith(("once:","telegram:"))}
+    state=replace(state,bookings=tuple(b for b in state.bookings if b.id not in old_ids),
+                  cancelled=tuple(k for k in state.cancelled if k not in old_ids))
     current=effective(state,recurring,now)
     active=next((b for b in current if b.start<=now<b.end),None)
     upcoming=next((b for b in current if b.start>now),None)
