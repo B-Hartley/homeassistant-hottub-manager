@@ -17,6 +17,7 @@ import logging
 import asyncio
 from .schedule_edit import edit,validate_live
 from .advisory import forecast
+from .fallback import fallback
 from .thermostat_model import Hysteresis
 from functools import partial
 from .grid_inputs import read_grid
@@ -252,6 +253,8 @@ class Observer(DataUpdateCoordinator):
                     standard if standard is not None else 0,feed.events,None,28,native_rates,heating=heating,band=band))
             except ValueError:
                 advice={"status":"invalid_planning_inputs","target":None,"cost":None,"heat_start":None}
+        if not grid_blocked and advice["status"] in ("awaiting_calibration_or_tariffs","native_rates_incomplete","invalid_planning_inputs"):
+            advice=fallback(now,session,water,config["net_rate"],self.hass.config.time_zone,feed.events)
         active=next((s for s in upcoming if s.start<=now<s.end),None)
         active_booking=bookings([active])[0] if active else None
         pulse,boost=temporary_flags(session_state,active_booking,now.timestamp(),occupied=activity==Activity.OCCUPIED,blocked=grid_blocked)
@@ -263,6 +266,11 @@ class Observer(DataUpdateCoordinator):
             and not active and signals.people is False and signals.jets is False and signals.lid=="closed"
             and physical.get("spa_status")=="fresh_high_range" and physical.get("spa_target_agreement")=="match"
             and grid.outage=="clear" and (grid.power_down=="clear" or native_clear))
+        if advice.get("status")=="fallback":
+            economic_target=advice["target"] if (not grid_blocked and not session_state.paused
+                and not active and signals.people is False and signals.jets is False and signals.lid=="closed"
+                and physical.get("spa_status")=="fresh_high_range" and physical.get("spa_target_agreement")=="match"
+                and grid.outage=="clear" and (grid.power_down=="clear" or native_clear)) else None
         scheduled_pulse=self.pulse_shadow.update(now,session,active=active is not None,paused=session_state.paused,
             eligible=not grid_blocked and grid.outage=="clear" and (grid.power_down=="clear" or native_clear)
             and signals.people is False and signals.jets is False and signals.lid=="closed"

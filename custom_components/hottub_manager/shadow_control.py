@@ -30,6 +30,11 @@ def shadow(now, *, physical, grid, feed, event_down, paused, active_target,
         if scheduled_pulse is True and occupied is False:
             planned=session_target
             pulse=True
+        elif advice.get("status")=="fallback":
+            if use_blocks:
+                planned=economic_target
+            else:
+                return Shadow(None,"fallback_requires_validated_inputs","withheld")
         elif advice.get("status") not in ("advisory","no_booking"):
             return Shadow(None,"economic_plan_unavailable","withheld")
         elif advice.get("status")=="advisory":
