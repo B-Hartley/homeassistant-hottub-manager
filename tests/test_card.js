@@ -141,3 +141,18 @@ test("a new card configuration resets drafts for the newly selected manager", ()
   card.render();
   assert.equal(inputs(card).target.value,"37.5");
 });
+
+test("dated slot tick edits only enabled and preserves disabled slot details", () => {
+  const slot={index:0,enabled:false,start:"06:00",end:"06:30",target:38.5};
+  const {card,requests}=createCard({days:[{date:"2030-06-12",slots:[slot],extra:[]}]});
+  const tick=descendants(card.shadowRoot).find(n=>n.type==="checkbox");
+  assert.equal(tick.checked,false);
+  assert.ok(descendants(card.shadowRoot).some(n=>n.textContent==="06:00 – 06:30"));
+  assert.ok(descendants(card.shadowRoot).some(n=>n.textContent==="38.5 °C · Off"));
+  tick.checked=true;tick.dispatch("change");
+  const req=requests.find(r=>r.service==="schedule_edit");
+  assert.equal(req.service_data.scope,"date");
+  assert.equal(req.service_data.day,"2030-06-12");
+  assert.equal(req.service_data.patch.enabled,true);
+  assert.equal(Object.keys(req.service_data.patch).length,1);
+});

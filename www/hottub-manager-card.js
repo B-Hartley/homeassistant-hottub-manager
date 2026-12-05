@@ -1,5 +1,5 @@
 /* Hot Tub Manager advisory Lovelace card. No physical thermostat calls. */
-const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.13";
+const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.14";
 class HotTubManagerCard extends HTMLElement {
   constructor() {
     super();
@@ -98,19 +98,13 @@ class HotTubManagerCard extends HTMLElement {
     const end=field("End","time",slot.end);
     const overnight=field("Ends next day","checkbox",slot.end_day_offset===1);
     const target=field("Temperature °C","number",slot.target);
-    target.min=28;target.max=40;target.step=.5;target.required=true;
-    const l=this.node("label","Usage profile",dialog,"field");
-    const profile=this.node("select",null,l);
-    for(const [v,name] of [["auto","Automatic"],["half_open_no_jets","Half open, no jets"],["open_no_jets","Fully open"],["open_with_jets","Fully open with jets"]]){
-      const o=this.node("option",name,profile);o.value=v;
-    }
-    profile.value=slot.profile;
+    target.min=this.plan.minimum_target??35.5;target.max=40;target.step=.5;target.required=true;
     const error=this.node("p","",dialog,"error");
     const actions=this.node("div",null,dialog,"actions");
     const close=()=>{dialog.close();dialog.remove();this.editing=false;};
     this.button("Save",actions,()=>{
       if(!start.value||!end.value||!target.checkValidity()){error.textContent="Check time and temperature";return;}
-      const patch={enabled:enabled.checked,start:start.value,end:end.value,target:Number(target.value),end_day_offset:overnight.checked?1:0,profile:profile.value};
+      const patch={enabled:enabled.checked,start:start.value,end:end.value,target:Number(target.value),end_day_offset:overnight.checked?1:0};
       close();this.saveSlot(scope,day,slot.index,patch,revision);
     });
     if(scope==="date"&&slot.overridden)this.button("Restore usual slot",actions,()=>{close();this.saveSlot(scope,day,slot.index,null,revision);});
@@ -193,15 +187,16 @@ class HotTubManagerCard extends HTMLElement {
     metric("Next target",fmt(t.next_target," °C"));
     metric("Next session",stamp(t.next_session));
 
-    metric("Economical heat start",stamp(t.forecast_heat_start));
-    metric("Forecast heating cost",money(t.forecast_cost));
+    metric("Predicted ready",stamp(t.estimated_ready));
+    metric("Heating status",t.heating===true?"Heating":t.heating===false?"Not heating":"Unknown");
     const versions=this.node("div",null,card);
     this.node("small","Integration: "+(t.integration_version||"Unknown")+" · Dashboard JS: "+HOTTUB_MANAGER_CARD_VERSION,versions,"muted");
     this.node("small",!t.expected_card_version?"Integration version not reported":t.expected_card_version===HOTTUB_MANAGER_CARD_VERSION?"Versions match":"Dashboard version mismatch — expected "+t.expected_card_version,versions);
     const diagnostics=this.disclosure(card,"diagnostics","Tariffs, activity and diagnostics");
     summary=this.node("div",null,diagnostics,"telemetry");
     metric("Outside",fmt(t.outside," °C"));
-    metric("Predicted ready",stamp(t.estimated_ready));
+    metric("Economical heat start",stamp(t.forecast_heat_start));
+    metric("Forecast heating cost",money(t.forecast_cost));
     metric("Tariff source",t.rate_source==="native_repeating_projected"?"Octopus (tomorrow projected)":t.rate_source==="native"?"Octopus":t.rate_source==="not_configured"?"Configured rates":t.rate_source||"Configured rates");
     metric("Overnight rate",rate(t.cheap_rate));
     metric("Standard rate",rate(t.standard_rate));
@@ -249,7 +244,7 @@ class HotTubManagerCard extends HTMLElement {
     const form=this.node("div",null,card);
     const targetLabel=this.node("label","Target °C ",form,"field");
     const target=this.node("input",null,targetLabel);
-    target.type="number";target.min=28;target.max=40;target.step=.5;target.value=this.bookingDraft.target??String(p.normal_target);
+    target.type="number";target.min=p.minimum_target??35.5;target.max=40;target.step=.5;target.value=this.bookingDraft.target??String(p.normal_target);
     target.addEventListener("input",()=>{this.bookingDraft.target=target.value;});
     const durationLabel=this.node("label","Minutes ",form,"field");
     const duration=this.node("input",null,durationLabel);
@@ -275,11 +270,13 @@ class HotTubManagerCard extends HTMLElement {
     for(const h of ["Date","Morning","Evening"])this.node("th",h,head);
     const body=this.node("tbody",null,table);
     for(const day of p.days){
-      const tr=this.node("tr",null,body);this.node("th",day.date,tr);
+      const tr=this.node("tr",null,body);this.node("th",new Intl.DateTimeFormat(undefined,{timeZone:"UTC",weekday:"short",day:"numeric",month:"short"}).format(new Date(day.date+"T12:00:00Z")),tr);
       for(const slot of day.slots){
         const cell=this.node("td",null,tr,"slot");
-        this.node("div",slot.cancelled?"Cancelled":!slot.enabled?"Off":slot.start+" – "+slot.end,cell);
-        if(slot.enabled&&!slot.cancelled)this.node("small",slot.target+" °C"+(slot.overridden?" · Date override":""),cell,"muted");
+        const tick=this.node("input",null,cell);tick.type="checkbox";tick.checked=slot.enabled&&!slot.cancelled;tick.disabled=this.busy||slot.cancelled;tick.setAttribute("aria-label",day.date+" "+(slot.index?"evening":"morning")+" enabled");
+        tick.addEventListener("change",()=>this.saveSlot("date",day.date,slot.index,{enabled:tick.checked},p.schedule_revision));
+        this.node("div",slot.start+" – "+slot.end,cell);
+        this.node("small",slot.target+" °C"+(slot.cancelled?" · Cancelled":!slot.enabled?" · Off":slot.overridden?" · Date override":""),cell,"muted");
         if(slot.effective_end)this.node("small","Ends "+slot.effective_end.slice(11,16),cell,"muted");
         this.button("Edit date",cell,()=>this.editSlot(slot,day.date,"date"));
       }
