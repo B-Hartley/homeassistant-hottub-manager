@@ -21,6 +21,7 @@ from .octopus_rates import read_octopus,repeating_rates
 from .event_inputs import read_events,active_down
 from .policy import Context, decide
 from .shadow_control import shadow,ShadowStability
+from .economic_blocks import EconomicBlocks
 from .shadow_audit_store import ShadowAuditStore
 from .commissioning import readiness
 from .version import VERSION
@@ -60,6 +61,7 @@ class Observer(DataUpdateCoordinator):
         self.collector=Collector()
         self.shadow_audit=ShadowAuditStore(hass,entry.entry_id)
         self.shadow_stability=ShadowStability()
+        self.economic_blocks=EconomicBlocks()
         self.validator=ValidationStore(hass,entry.entry_id)
         self.session_store=SessionStore(hass,entry.entry_id)
         self.calibration=Calibration(hass,entry.entry_id)
@@ -242,12 +244,17 @@ class Observer(DataUpdateCoordinator):
         decision=decide(Context(available=available and not feed_unknown and "unknown" not in (grid.power_down,grid.outage),power_down=grid.power_down=="active" or event_down,outage=grid.outage=="active",paused=session_state.paused,active_target=active.target if active else None,pulse=pulse,boost=boost,occupied=activity==Activity.OCCUPIED))
         if session_state.paused:
             advice={"status":"paused","target":None,"cost":None,"heat_start":None}
+        economic_target=self.economic_blocks.update(now,advice,water,session.id if session else None,
+            session.target if session else None,eligible=not grid_blocked and not session_state.paused
+            and not active and activity!=Activity.OCCUPIED and signals.lid=="closed"
+            and physical.get("spa_status")=="fresh_high_range" and physical.get("spa_target_agreement")=="match"
+            and grid.outage=="clear" and (grid.power_down=="clear" or native_clear))
         hypothetical=shadow(now,physical=physical,grid=grid,feed=feed,event_down=event_down,
             paused=session_state.paused,active_target=active.target if active else None,
             advice=advice,water=water,session_target=session.target if session else None,
             occupied=activity==Activity.OCCUPIED,pulse=pulse,boost=boost,
-            native_down_configured=bool(options.get("octopus_power_down_events")))
-        hypothetical=self.shadow_stability.update(now.timestamp(),hypothetical)
+            native_down_configured=bool(options.get("octopus_power_down_events")),economic_target=economic_target,use_blocks=True)
+        # Fixed-boundary intent already stabilizes economic decisions; do not delay safety or session decisions.
         await self.shadow_audit.observe(now.timestamp(),hypothetical,physical)
         audit=self.shadow_audit.summary(now.timestamp())
         commissioning=readiness(self.validator.summary(),audit,physical,grid,feed,event_down,
