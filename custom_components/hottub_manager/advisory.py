@@ -8,7 +8,7 @@ from .octopus_rates import price_at
 
 def forecast(model, water, ambient, now, sessions, zone, cheap, standard,
              events=(), profile_losses=None, standby=28, native_rates=(), *, heating=None, band=None):
-    """Plan until the last session within 24 hours, using fixed ambient.
+    """Plan through session ends within the next 24 hours, using fixed ambient.
     Session starts and ends, event edges and local tariff edges split intervals.
     No comfort heating overnight without an eligible booking.
     """
@@ -21,9 +21,8 @@ def forecast(model, water, ambient, now, sessions, zone, cheap, standard,
     sessions=tuple(s for s in sessions if s.end>now and s.start<now+timedelta(hours=24))
     if not sessions:
         return {"status":"no_booking","target":standby,"cost":0,"heat_start":None}
-    if any(s.start<=now<s.end for s in sessions):
-        return {"status":"active_session","target":next(s.target for s in sessions if s.start<=now<s.end),"cost":None,"heat_start":None}
-    end=max(s.start for s in sessions)
+    current=next((s for s in sessions if s.start<=now<s.end),None)
+    end=min(max(s.end for s in sessions),now+timedelta(hours=24))
     boundaries={now,end}
     cursor=now.replace(second=0,microsecond=0)
     cursor+=timedelta(minutes=15-cursor.minute%15)
@@ -49,15 +48,23 @@ def forecast(model, water, ambient, now, sessions, zone, cheap, standard,
         tariff=tariff_at(middle.astimezone(tz),native if native is not None else cheap,
                          native if native is not None else standard,bookings,events,active is not None)
         loss=(profile_losses or {}).get(active.id) if active else None
+        # Arrival bounds remain strict. During use, permit a modest cooling
+        # tolerance; a confirmed power-down overrides comfort maintenance.
+        lower=checkpoints.get(b)
+        upper=min(40,lower+.5) if lower is not None else None
+        if active is not None and lower is None and tariff.allowed:
+            lower=max(standby,active.target-.5)
+            upper=min(40,active.target+.5)
         intervals.append(Interval((b-a).total_seconds()/3600,ambient,tariff.price,
-                         tariff.allowed and tariff.preheat_eligible,checkpoints.get(b),loss,
-                         min(40,checkpoints[b]+.5) if b in checkpoints else None))
+                         tariff.allowed and tariff.preheat_eligible,lower,loss,upper))
     if band is not None:
         plan=optimize_thermostat(model,water,intervals,heating,band,standby=standby)
     else:
         plan=optimize(model,water,intervals,standby=standby)
     if plan is None:
-        return {"status":"infeasible","target":None,"cost":None,"heat_start":None}
+        return {"status":"active_session" if current else "infeasible",
+                "target":current.target if current else None,"cost":None,"heat_start":None,
+                "maintenance_forecast":"infeasible"}
     first=next((i for i,h in enumerate(plan.heating_hours) if h>0),None)
     start=(points[first] if plan.targets else points[first+1]-timedelta(hours=plan.heating_hours[first])) if first is not None else None
     # Model duty cannot be translated safely into a physical thermostat target.
@@ -66,5 +73,7 @@ def forecast(model, water, ambient, now, sessions, zone, cheap, standard,
                "price":interval.price,"projected":any(r.projected and r.start<=a<r.end for r in native_rates),"heating_minutes":round(hours*60,2),"allowed":interval.allowed,
                "required_end":interval.required_end,"maximum_end":interval.maximum_end,"setpoint":plan.targets[index] if plan.targets else None}
               for index,(a,b,temp,interval,hours) in enumerate(zip(points,points[1:],plan.temperatures,intervals,plan.heating_hours))]
-    return {"status":"advisory","target":plan.targets[0] if plan.targets else None,"method":"thermostat" if plan.targets else "ideal_duty","cost":round(plan.cost,4),"heat_start":start,
+    return {"status":"active_session" if current else "advisory",
+            "target":current.target if current else plan.targets[0] if plan.targets else None,
+            "maintenance_forecast":"modeled","method":"thermostat" if plan.targets else "ideal_duty","cost":round(plan.cost,4),"heat_start":start,
             "timeline":timeline}
