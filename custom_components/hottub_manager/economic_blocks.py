@@ -17,7 +17,7 @@ class EconomicBlocks:
 
     def update(self,now,advice,water,booking_id,session_target,*,eligible):
         stamp=now.timestamp()
-        if not eligible or advice.get("status")!="advisory" or not booking_id or not all(
+        if eligible is not True or advice.get("status")!="advisory" or not booking_id or not all(
             type(v) in (int,float) and isfinite(v) and 28<=v<=40 for v in (water,session_target)):
             self.reset()
             return None
@@ -39,7 +39,7 @@ class EconomicBlocks:
         except (KeyError,IndexError,TypeError,ValueError,OverflowError):
             self.reset()
             return None
-        key=(booking_id,end.timestamp(),price)
+        key=(booking_id,session_target,end.timestamp(),price)
         if self.block is not None and self.block[0]==key:
             # A committed block ends at the original boundary, or earlier if
             # the temperature ceiling is reached. No repeated starts in this block.
@@ -53,6 +53,7 @@ class EconomicBlocks:
         # planned permission at every refresh; never inherit an earlier tariff.
         due=end.timestamp()-minutes*60
         if minutes<=0 or water>=40:
+            self.block=(key,end.timestamp(),None)
             return None
         target=min(40,max(session_target,ceil((water+.5)*2)/2))
         self.block=(key,due,target)
