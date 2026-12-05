@@ -28,3 +28,9 @@ def preferences(values):
     if abs(target*2-round(target*2))>1e-6:
         raise ValueError("Target must use half-degree increments")
     return {**{k:values[k] for k in FIELDS if k!="outside"},"outside":values.get("outside")}
+
+
+def runtime_options(options):
+    """Only schedule and its revision can change without reconstructing runtime."""
+    from copy import deepcopy
+    return deepcopy({k:v for k,v in options.items() if k not in ("schedule","schedule_revision")})

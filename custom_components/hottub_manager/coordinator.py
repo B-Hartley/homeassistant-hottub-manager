@@ -3,7 +3,7 @@ from datetime import timedelta, timezone
 from .episode_collection import Collector, Sample
 from .calibration_store import Calibration
 from .thermal import ThermalModel
-from .source_config import source_config, outside_temperature
+from .source_config import source_config, outside_temperature, runtime_options
 from .model_validation import Reading
 from .validation_store import ValidationStore
 from math import isfinite
@@ -54,6 +54,7 @@ class Observer(DataUpdateCoordinator):
         super().__init__(hass, _LOGGER, name="Hot Tub Manager", config_entry=entry,
                          update_interval=timedelta(seconds=30))
         self.entry=entry
+        self.loaded_runtime_options=runtime_options(entry.options)
         self.spa_frames=create_frame_provider(hass,source_config(entry)['thermostat'])
         self.mutation_lock=asyncio.Lock()
         self.previously_occupied=False
