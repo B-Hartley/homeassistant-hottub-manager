@@ -143,10 +143,10 @@ class Observer(DataUpdateCoordinator):
         water=numeric(source.attributes.get("current_temperature")) if available else None
         requested=numeric(source.attributes.get("temperature")) if available else None
         physical=observe(await self.spa_frames(),monotonic(),requested)
-        gesture_status=self.gesture_observation.update(now.timestamp(),physical,finish_threshold=config['finish_threshold'])
         outside=self.hass.states.get(config.get("outside",""))
         ambient=numeric(outside.state) if outside and outside.attributes.get("unit_of_measurement")=="°C" else None
         now=dt_util.now()
+        gesture_status=self.gesture_observation.update(now.timestamp(),physical,finish_threshold=config['finish_threshold'])
         await self._automatic_adjust(now)
         session_state=self.session_store.state
         upcoming=list(occurrences(session_state,self.recurring(now),now))
