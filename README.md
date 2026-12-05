@@ -1,8 +1,10 @@
 # Hot Tub Manager for Home Assistant
 
-A proposed Home Assistant custom integration for booking hot-tub sessions and managing thermostat demand through **Spa Client**.
+A Home Assistant custom integration in development for booking hot-tub sessions and managing thermostat demand through **Spa Client**.
 
-**Status: design specification, 3 December 2026.** This repository describes intended behavior and implementation gates. It does not contain an installable integration, released dashboard card or results from testing a particular installation.
+**Status: observation-only development preview, reviewed 5 December 2026.** The `development/planner-core` branch contains the observer integration, planner card, scheduling services and pure control components. It does not yet connect those components into a commissioned thermostat controller. The `main` branch remains the original design specification.
+
+Start with the [current implementation status](docs/development-status.md) and [design/code review and first-release scope](docs/design-review-2026-12-05.md). They distinguish connected behavior, test evidence and remaining release blockers. Older preview notes describe intermediate milestones and are not a cumulative list of completed features.
 
 ## Purpose
 
@@ -15,7 +17,7 @@ The proposed dashboard provides:
 - Actual water temperature, predicted readiness, next heating time and an explanation of the current decision.
 - Cheap-period planning ending at **05:30**, with the start obtained from local tariff configuration.
 - Octopus Power Up/Power Down support and a bounded **40°C, 120-second** session-start thermostat pulse.
-- Persistent manual session cancellation, pause/away/maintenance modes and optional notification, lighting-feedback and maintenance hooks.
+- Persistent manual session cancellation and pause, with the notification, lighting-feedback and maintenance behavior needed to replace existing local automations.
 
 Normal session temperature and the existing manual-finish threshold are imported or entered during local setup. They are not public repository defaults. Each slot receives its own copy of the selected initial temperature and remains independently editable.
 
@@ -37,6 +39,8 @@ This template has **14 visible slots and 9 enabled sessions**. Unticking a slot 
 
 | Document | Contents |
 | --- | --- |
+| [Current implementation status](docs/development-status.md) | What is connected, what is tested, and what remains before live control |
+| [Design and code review](docs/design-review-2026-12-05.md) | Reproduced defects, intuitive UI requirements, first-release scope and acceptance gates |
 | [Product and control design](docs/design.md) | Planner behavior, electricity policy, manual actions and operational priorities |
 | [Implementation contract](docs/implementation.md) | Modules, data validation, APIs, persistence, lifecycle and acceptance gates |
 | [Calibration method](docs/calibration-method.md) | Thermal model, learning quality, cost comparisons and validation limits |
@@ -47,4 +51,4 @@ The requested High-range operational Off setting is **28°C**, validated against
 
 Instance entity mappings, tariff/account information, historical observations, learned coefficients, notification destinations and migration inventories remain local and are not versioned in this public repository. Public examples describe interfaces and algorithms rather than a household's runtime configuration.
 
-The first implementation should begin in observation mode with zero device writes. Control is enabled only after the selected device capabilities, existing writers and recovery behavior have been checked.
+The current implementation remains in observation mode with zero device writes. Control is enabled only after the selected device capabilities, existing writers and recovery behavior have been checked. Native filtration remains with spa firmware and Spa Client schedules. Shower control and water-flow inference are outside the first-release scope.

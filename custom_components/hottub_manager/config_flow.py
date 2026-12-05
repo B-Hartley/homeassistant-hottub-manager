@@ -1,6 +1,4 @@
 """Select a thermostat and locally configured temperature preferences."""
-import math
-import json
 from homeassistant.core import callback
 from .schedule_settings import default_settings, validate_settings
 import voluptuous as vol
@@ -27,22 +25,22 @@ class HotTubManagerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             climate = user_input["thermostat"]
             state = self.hass.states.get(climate)
-            target = user_input["normal_target"]
-            threshold = user_input["finish_threshold"]
+            try:
+                updated = preferences(user_input)
+            except (ValueError, TypeError, KeyError):
+                errors["base"] = "invalid_temperature"
             if not state or state.state in ("unknown", "unavailable"):
                 errors["thermostat"] = "unavailable"
             elif state.attributes.get("temperature_unit", self.hass.config.units.temperature_unit) != "°C":
                 errors["thermostat"] = "celsius_required"
-            elif not all(math.isfinite(v) for v in (target, threshold)) or not 28 <= threshold <= target <= 40:
-                errors["base"] = "invalid_temperature"
-            else:
+            if not errors:
                 from homeassistant.helpers import entity_registry as er
                 registry = er.async_get(self.hass)
                 source = registry.async_get(climate)
                 identity = source.id if source else climate
                 await self.async_set_unique_id(identity)
                 self._abort_if_unique_id_configured()
-                return self.async_create_entry(title="Hot Tub Manager", data=user_input)
+                return self.async_create_entry(title="Hot Tub Manager", data=updated)
         schema = vol.Schema({
             vol.Required("thermostat"): selector.EntitySelector(selector.EntitySelectorConfig(domain="climate")),
             vol.Optional("outside"): selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor", device_class="temperature")),

@@ -3,7 +3,7 @@ from datetime import timedelta, timezone
 from .episode_collection import Collector, Sample
 from .calibration_store import Calibration
 from .thermal import ThermalModel
-from .source_config import source_config
+from .source_config import source_config, outside_temperature
 from .model_validation import Reading
 from .validation_store import ValidationStore
 from math import isfinite
@@ -145,8 +145,7 @@ class Observer(DataUpdateCoordinator):
         water=numeric(source.attributes.get("current_temperature")) if available else None
         requested=numeric(source.attributes.get("temperature")) if available else None
         physical=observe(await self.spa_frames(),monotonic(),requested)
-        outside=self.hass.states.get(config.get("outside",""))
-        ambient=numeric(outside.state) if outside and outside.attributes.get("unit_of_measurement")=="°C" else None
+        ambient=outside_temperature(self.hass.states,config.get("outside"))
         now=dt_util.now()
         gesture_status=self.gesture_observation.update(now.timestamp(),physical,finish_threshold=config['finish_threshold'])
         await self._automatic_adjust(now)

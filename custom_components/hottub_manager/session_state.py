@@ -100,11 +100,18 @@ def apply(state, command, now, recurring=(), *, expected_revision, **args):
         if command=="pause":
             changes.update(pulse_id=None,pulse_until=None,boost_id=None,boost_until=None)
     elif command in ("end","skip_next"):
-        b=(active or upcoming) if command=="end" else upcoming
+        # Ending is an action on the current session. Future occurrences are
+        # cancelled explicitly through Skip next; an idle End must not silently
+        # remove a booking later in the day or week.
+        b=active if command=="end" else upcoming
         if b is None:
             raise ValueError("No matching session")
         changes["cancelled"]=tuple(dict.fromkeys((*state.cancelled,b.id)))
-        changes.update(pulse_id=None,pulse_until=None,boost_id=None,boost_until=None)
+        # Skipping a future booking must not interrupt the current session's
+        # bounded pulse or boost.
+        for name in ("pulse","boost"):
+            if getattr(state,name+"_id")==b.id:
+                changes.update({name+"_id":None,name+"_until":None})
     elif command in ("use_now","ready_by"):
         if state.paused:
             raise ValueError("Resume before booking")

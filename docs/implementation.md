@@ -2,6 +2,8 @@
 
 Proposed domain: `hottub_manager`. This is an implementation specification, not executable configuration or a supported-release claim.
 
+Read the [current implementation status](development-status.md) and [first-release review](design-review-2026-12-05.md) alongside this contract. The review narrows optional product scope; physical ownership, acknowledgement, recovery and native protection requirements remain mandatory before control.
+
 ## 1. Architecture and boundaries
 
 One config entry manages one selected Spa Client thermostat. Reject duplicate management of the same source through registry identity. All device writes pass through one serialized actuator; planners, event handlers, UI actions and pulse callbacks cannot write independently.

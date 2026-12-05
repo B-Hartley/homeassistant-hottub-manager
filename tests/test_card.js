@@ -1,0 +1,143 @@
+/* Behavioral card tests with a small DOM surface; no browser packages required.
+ * These exercise input/service behavior, not visual layout or HA rendering.
+ */
+const assert = require("node:assert/strict");
+const {readFileSync} = require("node:fs");
+const {resolve} = require("node:path");
+const {test} = require("node:test");
+const vm = require("node:vm");
+
+class Element {
+  constructor(tag = "element") {
+    this.tagName = tag;
+    this.children = [];
+    this.listeners = new Map();
+    this.textContent = "";
+    this.value = "";
+    this.isConnected = true;
+  }
+  attachShadow() { this.shadowRoot = new Element("shadow-root"); }
+  append(child) { child.parentNode = this; this.children.push(child); }
+  replaceChildren() { this.children = []; this.activeElement = null; }
+  setAttribute(name, value) { this[name] = value; }
+  addEventListener(name, callback) {
+    const callbacks = this.listeners.get(name) || [];
+    callbacks.push(callback);
+    this.listeners.set(name, callbacks);
+  }
+  dispatch(name) { for (const callback of this.listeners.get(name) || []) callback({target:this}); }
+  focus() {
+    let root = this;
+    while (root.parentNode) root = root.parentNode;
+    root.activeElement = this;
+  }
+  checkValidity() { return true; }
+}
+
+function descendants(node) { return node.children.flatMap(child => [child, ...descendants(child)]); }
+
+function createCard(overrides = {}) {
+  const registry = new Map();
+  const context = vm.createContext({
+    HTMLElement: Element,
+    document: {createElement: tag => new Element(tag)},
+    customElements: {get:key => registry.get(key), define:(key,value) => registry.set(key,value)},
+    window: {confirm:() => true},
+    Intl, Date,
+  });
+  vm.runInContext(readFileSync(resolve(__dirname,"../www/hottub-manager-card.js"),"utf8"),context);
+  const Card = registry.get("hottub-manager-card");
+  const card = new Card();
+  const plan = {
+    entry_id:"example", normal_target:38.5, timezone:"Europe/London",
+    session_revision:1, schedule_revision:1, paused:false,
+    days:[], week:[], telemetry:{}, active_session:null, next_session:null,
+    ...overrides,
+  };
+  const requests = [];
+  card.setConfig({});
+  card.plan = plan;
+  card._hass = {callWS:async request => {
+    requests.push(request);
+    return {response:request.service === "planner_snapshot" ? plan : {revision:2}};
+  }};
+  card.render();
+  return {card, plan, requests};
+}
+
+function button(card, label) {
+  return descendants(card.shadowRoot).find(node => node.tagName === "button" && node.textContent === label);
+}
+
+function inputs(card) {
+  const nodes = descendants(card.shadowRoot).filter(node => node.tagName === "input");
+  const numbers = nodes.filter(node => node.type === "number");
+  return {target:numbers[0], minutes:numbers[1], start:nodes.find(node => node.type === "datetime-local")};
+}
+
+function enter(input, value) { input.value = value; input.dispatch("input"); }
+
+test("refresh preserves unsaved booking values and keyboard focus", async () => {
+  const {card} = createCard();
+  enter(inputs(card).target,"39");
+  enter(inputs(card).minutes,"45");
+  enter(inputs(card).start,"2030-06-12T19:00");
+  inputs(card).start.focus();
+  await card.refresh();
+  assert.equal(inputs(card).target.value,"39");
+  assert.equal(inputs(card).minutes.value,"45");
+  assert.equal(inputs(card).start.value,"2030-06-12T19:00");
+  assert.equal(card.shadowRoot.activeElement,inputs(card).start);
+});
+
+test("blank edits remain blank across a refresh instead of silently restoring defaults", async () => {
+  const {card} = createCard();
+  enter(inputs(card).target,"");
+  enter(inputs(card).minutes,"");
+  await card.refresh();
+  assert.equal(inputs(card).target.value,"");
+  assert.equal(inputs(card).minutes.value,"");
+});
+
+test("use now submits the edited values after a background refresh", async () => {
+  const {card, requests} = createCard();
+  enter(inputs(card).target,"39");
+  enter(inputs(card).minutes,"45");
+  await card.refresh();
+  button(card,"Use now").dispatch("click");
+  const command = requests.find(request => request.service === "session_command");
+  assert.equal(command.service_data.command,"use_now");
+  assert.equal(command.service_data.target,39);
+  assert.equal(command.service_data.minutes,45);
+  assert.equal(command.service_data.revision,1);
+});
+
+test("idle controls cannot end, extend or boost a future session", () => {
+  const {card} = createCard({next_session:{id:"future"}});
+  for (const label of ["End session","Extend +15","Boost"]) assert.equal(button(card,label).disabled,true,label);
+  assert.equal(button(card,"Skip next").disabled,false);
+  assert.equal(button(card,"Use now").disabled,false);
+});
+
+test("active and future availability are independent", () => {
+  const {card} = createCard({active_session:{id:"current"}});
+  for (const label of ["End session","Extend +15","Boost"]) assert.equal(button(card,label).disabled,false,label);
+  assert.equal(button(card,"Skip next").disabled,true);
+  assert.equal(button(card,"Use now").disabled,true);
+});
+
+test("paused controls permit cancelling but do not offer new heat requests", () => {
+  const {card} = createCard({paused:true,active_session:{id:"current"},next_session:{id:"future"}});
+  for (const label of ["Use now","Ready by","Extend +15","Boost"]) assert.equal(button(card,label).disabled,true,label);
+  for (const label of ["End session","Skip next","Resume"]) assert.equal(button(card,label).disabled,false,label);
+});
+
+test("a new card configuration resets drafts for the newly selected manager", () => {
+  const {card, plan} = createCard();
+  enter(inputs(card).target,"40");
+  card.isConnected = false;
+  card.setConfig({entry_id:"another-example"});
+  card.plan = {...plan, entry_id:"another-example", normal_target:37.5};
+  card.render();
+  assert.equal(inputs(card).target.value,"37.5");
+});

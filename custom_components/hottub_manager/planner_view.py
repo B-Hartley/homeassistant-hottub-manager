@@ -9,6 +9,15 @@ def snapshot(settings,state,now,zone,minimum,maximum):
     first=now.astimezone(tz).date()
     recurring=expand(settings,first-timedelta(days=1),9,zone,minimum,maximum)
     effective=occurrences(state,recurring,now)
+    # Include sessions that began yesterday. The card must not infer current
+    # actions from just the rows displayed for today's date.
+    def describe(occurrence):
+        if occurrence is None:
+            return None
+        return {"id":occurrence.id,"start":occurrence.start.astimezone(tz).isoformat(),
+                "end":occurrence.end.astimezone(tz).isoformat(),"target":occurrence.target}
+    active=next((o for o in effective if o.start<=now<o.end),None)
+    upcoming=next((o for o in effective if o.start>now),None)
     by_id={o.id:o for o in effective}
     days=[]
     for offset in range(7):
@@ -31,4 +40,5 @@ def snapshot(settings,state,now,zone,minimum,maximum):
                 for o in effective if o.id.startswith(("once:","telegram:")) and o.start.astimezone(tz).date()==day]
         days.append({"date":date_key,"slots":rows,"extra":extras})
     return {"days":days,"week":settings["week"],"session_revision":state.revision,
-            "paused":state.paused,"timezone":zone}
+            "paused":state.paused,"timezone":zone,
+            "active_session":describe(active),"next_session":describe(upcoming)}

@@ -17,6 +17,30 @@ class SessionTests(unittest.TestCase):
     def test_skip(self):
         s=self.command(State(),"skip_next")
         self.assertEqual(effective(s,self.recurring,self.now),(self.morning,))
+    def test_end_while_idle_does_not_cancel_future(self):
+        state=State()
+        with self.assertRaisesRegex(ValueError,"No matching session"):
+            apply(state,"end",self.now-60,self.recurring,expected_revision=0)
+        self.assertEqual(effective(state,self.recurring,self.now-60),self.recurring)
+    def test_skip_future_preserves_active_temporary_request(self):
+        for command,field in (("boost","boost"),("use_now","pulse")):
+            with self.subTest(command=command):
+                if command=="use_now":
+                    state=apply(State(),command,self.now,(self.evening,),expected_revision=0,
+                                id="once:current",target=38)
+                    recurring=(self.evening,)
+                else:
+                    state=self.command(State(),command)
+                    recurring=self.recurring
+                skipped=apply(state,"skip_next",self.now,recurring,expected_revision=state.revision)
+                self.assertEqual(getattr(skipped,field+"_id"),getattr(state,field+"_id"))
+                self.assertEqual(getattr(skipped,field+"_until"),getattr(state,field+"_until"))
+                self.assertIn(self.evening.id,skipped.cancelled)
+    def test_end_clears_own_temporary_request(self):
+        state=self.command(State(),"boost")
+        ended=self.command(state,"end")
+        self.assertIsNone(ended.boost_id)
+        self.assertIsNone(ended.boost_until)
     def test_stale(self):
         with self.assertRaises(ValueError):
             apply(State(revision=2),"pause",self.now,expected_revision=1)

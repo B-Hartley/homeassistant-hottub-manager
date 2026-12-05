@@ -32,3 +32,32 @@ class PlannerViewTests(unittest.TestCase):
         self.assertEqual(len(r["days"][0]["extra"]),1)
     def test_paused(self):
         self.assertTrue(self.view(State(paused=True,revision=4))["paused"])
+    def test_distinguishes_active_from_next(self):
+        idle=self.view()
+        self.assertIsNone(idle["active_session"])
+        self.assertEqual(idle["next_session"]["id"],"2026-12-07:0:0")
+        self.now=self.now.replace(hour=6,minute=10)
+        active=self.view()
+        self.assertEqual(active["active_session"]["id"],"2026-12-07:0:0")
+        self.assertEqual(active["next_session"]["id"],"2026-12-07:0:1")
+    def test_active_overnight_session(self):
+        self.now=datetime(2026,12,8,0,10,tzinfo=timezone.utc)
+        self.settings["overrides"]["2026-12-07"]={"1":{
+            "start":"23:50","end":"00:20","end_day_offset":1}}
+        result=self.view()
+        self.assertEqual(result["active_session"]["id"],"2026-12-07:0:1")
+        self.assertEqual(result["active_session"]["end"],"2026-12-08T00:20:00+00:00")
+        self.assertEqual(result["next_session"]["id"],"2026-12-08:1:0")
+    def test_cancelled_and_ended_are_not_active(self):
+        self.now=self.now.replace(hour=6,minute=10)
+        cancelled=self.view(State(cancelled=("2026-12-07:0:0",)))
+        self.assertIsNone(cancelled["active_session"])
+        self.assertEqual(cancelled["next_session"]["id"],"2026-12-07:0:1")
+        self.now=self.now.replace(minute=30)
+        self.assertIsNone(self.view()["active_session"])
+    def test_no_session(self):
+        for slot in self.settings["week"]:
+            slot["enabled"]=False
+        result=self.view()
+        self.assertIsNone(result["active_session"])
+        self.assertIsNone(result["next_session"])

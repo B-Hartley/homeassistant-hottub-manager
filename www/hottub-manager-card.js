@@ -5,10 +5,12 @@ class HotTubManagerCard extends HTMLElement {
     super();
     this.attachShadow({mode:"open"});
     this.plan=null; this.busy=false; this.error=""; this.lastFetch=0; this.openSections=new Set();
+    this.bookingDraft={}; this.draftInputs={};
   }
   setConfig(config) {
     this.config={...config}; this.generation=(this.generation||0)+1;
-    this.plan=null; this.busy=false; this.editing=false; this.lastFetch=0; this.render();
+    this.plan=null; this.busy=false; this.editing=false; this.lastFetch=0;
+    this.bookingDraft={}; this.draftInputs={}; this.render();
     if(this.isConnected && this._hass) this.refresh();
   }
   set hass(value) {
@@ -159,7 +161,9 @@ class HotTubManagerCard extends HTMLElement {
   }
   render(){
     if(!this.config)return;
-    const r=this.shadowRoot; r.replaceChildren();
+    const r=this.shadowRoot;
+    const focusedDraft=Object.keys(this.draftInputs).find(key=>this.draftInputs[key]===r.activeElement);
+    r.replaceChildren(); this.draftInputs={};
     const style=this.node("style",null,r);
     style.textContent="ha-card{padding:16px;display:block} h2,h3{margin:0 0 12px} .muted{color:var(--secondary-text-color)} .actions{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0} button,input{font:inherit;border:1px solid var(--divider-color);border-radius:8px;padding:8px;background:var(--card-background-color);color:var(--primary-text-color)} button:disabled{opacity:.45} button{cursor:pointer} table{width:100%;border-collapse:collapse} th,td{text-align:left;padding:9px 4px;border-bottom:1px solid var(--divider-color);vertical-align:top} .error{color:var(--error-color)} .field{display:flex;align-items:center;gap:8px;margin:8px 0} input{min-width:0;max-width:100%;box-sizing:border-box} .slot{white-space:normal} small{display:block} .telemetry{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;margin:12px 0}.metric{padding:9px;border:1px solid var(--divider-color);border-radius:8px}.metric strong{display:block;margin-top:4px;overflow-wrap:anywhere}";
     style.textContent+=" ha-card{padding:12px} .telemetry{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin:8px 0} .metric{padding:6px 8px}.metric strong{font-size:1rem}.disclosure{margin:10px 0;border-top:1px solid var(--divider-color);padding-top:8px}.disclosure summary{cursor:pointer;font-weight:600}.actions{gap:5px;margin:8px 0}button{padding:6px 9px} th,td{padding:6px 3px} .field{flex-wrap:wrap} @media(min-width:600px){.telemetry{grid-template-columns:repeat(4,minmax(0,1fr))}}";
@@ -231,26 +235,34 @@ class HotTubManagerCard extends HTMLElement {
     }
     this.node("p",p.paused?"Schedule paused":"Schedule enabled",card);
     const controls=this.node("div",null,card,"actions");
+    const active=p.active_session;
+    const upcoming=p.next_session;
     for(const [label,cmd] of [["Extend +15","extend"],["End session","end"],["Skip next","skip_next"],["Boost","boost"],[p.paused?"Resume":"Pause",p.paused?"resume":"pause"]]){
       this.button(label,controls,()=>{
         if((cmd==="end"||cmd==="skip_next")&&!window.confirm(label+"?"))return;
         this.command(cmd);
-      },p.paused && !["resume","end","skip_next"].includes(cmd));
+      },(p.paused && !["resume","end","skip_next"].includes(cmd))
+        || (["extend","end","boost"].includes(cmd) && !active)
+        || (cmd==="skip_next" && !upcoming));
     }
     this.button("Refresh",controls,()=>this.refresh());
     const form=this.node("div",null,card);
     const targetLabel=this.node("label","Target °C ",form,"field");
     const target=this.node("input",null,targetLabel);
-    target.type="number";target.min=28;target.max=40;target.step=.5;target.value=String(p.normal_target);
+    target.type="number";target.min=28;target.max=40;target.step=.5;target.value=this.bookingDraft.target??String(p.normal_target);
+    target.addEventListener("input",()=>{this.bookingDraft.target=target.value;});
     const durationLabel=this.node("label","Minutes ",form,"field");
     const duration=this.node("input",null,durationLabel);
-    duration.type="number";duration.min=5;duration.max=360;duration.step=5;duration.value="30";
+    duration.type="number";duration.min=5;duration.max=360;duration.step=5;duration.value=this.bookingDraft.minutes??"30";
+    duration.addEventListener("input",()=>{this.bookingDraft.minutes=duration.value;});
     const timeLabel=this.node("label","Ready by (browser local time) ",form,"field");
-    const time=this.node("input",null,timeLabel);time.type="datetime-local";
+    const time=this.node("input",null,timeLabel);time.type="datetime-local";time.value=this.bookingDraft.start??"";
+    time.addEventListener("input",()=>{this.bookingDraft.start=time.value;});
+    this.draftInputs={target,minutes:duration,start:time};
     const actions=this.node("div",null,form,"actions");
     const args=()=>{if(!target.checkValidity()||!duration.checkValidity()||!target.value||!duration.value)throw new Error("Check target and duration");return {target:Number(target.value),minutes:Number(duration.value)};};
     const attempt=fn=>{try{fn();}catch(e){this.error=e.message;this.render();}};
-    this.button("Use now",actions,()=>attempt(()=>this.command("use_now",args())),p.paused);
+    this.button("Use now",actions,()=>attempt(()=>this.command("use_now",args())),p.paused||Boolean(active));
     this.button("Ready by",actions,()=>attempt(()=>{
       const d=new Date(time.value);
       if(!time.value||!Number.isFinite(d.getTime())||d.getTime()<=Date.now())throw new Error("Choose a future date and time");
@@ -283,6 +295,7 @@ class HotTubManagerCard extends HTMLElement {
       this.node("span",names[slot.day]+" "+(slot.index?"PM":"AM")+" · "+(slot.enabled?slot.start+" · "+slot.target+" °C":"Off"),row);
       this.button("Edit",row,()=>this.editSlot(slot,slot.day,"week"));
     }
+    if(focusedDraft)this.draftInputs[focusedDraft]?.focus({preventScroll:true});
   }
 }
 if(!customElements.get("hottub-manager-card"))customElements.define("hottub-manager-card",HotTubManagerCard);

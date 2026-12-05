@@ -2,6 +2,8 @@
 
 This document specifies proposed behavior. The [implementation contract](implementation.md) defines interfaces; the [calibration method](calibration-method.md) explains predictions and their limits.
 
+The [5 December design/code review](design-review-2026-12-05.md) sets the first-release scope and priorities. Optional ideas below are not release requirements. Use [current status](development-status.md) to distinguish implemented behavior from proposals.
+
 ## 1. Planner and session experience
 
 The main view shows today and the next six local dates. Every date has two rows with an enabled checkbox, start, finish and independent target temperature. A separate **Usual week** view edits the repeating Monday–Sunday template. The screen labels whether an edit affects a date or future recurring slots. Disabled slots remain editable.
