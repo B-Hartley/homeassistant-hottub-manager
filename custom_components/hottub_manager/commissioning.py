@@ -16,7 +16,7 @@ def readiness(validation,audit,physical,grid,feed,event_down,native_down,tariff_
         blockers.append("grid_clearance")
     if tariff_status not in ("advisory","active_session","no_booking"):
         blockers.append("tariff_forecast")
-    if hysteresis.get("hysteresis_status")!="learned":
+    if hysteresis.get("hysteresis_status")!="provisional":
         blockers.append("thermostat_switching")
     # No combination of diagnostics can enable an actuator.
     return {"commissioning_status":"review_required" if not blockers else "collecting_or_blocked",

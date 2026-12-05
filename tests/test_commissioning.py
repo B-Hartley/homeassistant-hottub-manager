@@ -5,10 +5,12 @@ from custom_components.hottub_manager.event_inputs import Feed
 
 class ReadinessTests(unittest.TestCase):
     def check(self,**kw):
-        args=dict(validation={"validation_status":"within_provisional_limits"},audit={"shadow_audit_minutes":800,"shadow_withheld_minutes":20},physical={"spa_status":"fresh_high_range","spa_target_agreement":"match"},grid=GridInputs(.1,.3,"clear","clear"),feed=Feed(),event_down=False,native_down=False,tariff_status="advisory",hysteresis={"hysteresis_status":"learned"})
+        args=dict(validation={"validation_status":"within_provisional_limits"},audit={"shadow_audit_minutes":800,"shadow_withheld_minutes":20},physical={"spa_status":"fresh_high_range","spa_target_agreement":"match"},grid=GridInputs(.1,.3,"clear","clear"),feed=Feed(),event_down=False,native_down=False,tariff_status="advisory",hysteresis={"hysteresis_status":"provisional"})
         return readiness(**{**args,**kw})
     def test_review_not_authorization(self):
         self.assertEqual(self.check()["commissioning_status"],"review_required")
+    def test_inconsistent_switching(self):
+        self.assertIn("thermostat_switching",self.check(hysteresis={"hysteresis_status":"inconsistent"})["commissioning_blockers"])
     def test_blocked(self):
         r=self.check(audit={"shadow_audit_minutes":20,"shadow_withheld_minutes":20},event_down=True)
         self.assertIn("shadow_coverage",r["commissioning_blockers"])
