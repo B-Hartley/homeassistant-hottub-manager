@@ -22,3 +22,12 @@ class SessionStore:
             await self.storage.async_save(encode(updated))
             self.state=updated
             return updated
+
+    async def telegram(self,recurring,event,allowed,now,zone,**preferences):
+        from .telegram_dispatch import dispatch
+        async with self.lock:
+            updated,outcome=dispatch(self.state,recurring,event,allowed,now,zone,**preferences)
+            if updated is not self.state:
+                await self.storage.async_save(encode(updated))
+                self.state=updated
+            return outcome

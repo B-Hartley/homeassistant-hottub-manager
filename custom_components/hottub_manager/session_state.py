@@ -39,6 +39,7 @@ class State:
     boost_id: str|None=None
     boost_until: float|None=None
     scheduled_pulse_consumed: tuple=()
+    telegram_receipts: tuple=()
 
 def encode(state):
     return asdict(state)
@@ -48,7 +49,10 @@ def decode(raw):
     data["bookings"]=tuple(Booking(**b) for b in data.get("bookings",()))
     data["cancelled"]=tuple(data.get("cancelled",()))
     data["scheduled_pulse_consumed"]=tuple(data.get("scheduled_pulse_consumed",()))
+    data["telegram_receipts"]=tuple(tuple(row) for row in data.get("telegram_receipts",()))
     state=State(**data)
+    if len(state.telegram_receipts)>2048 or any(len(row)!=2 or not isinstance(row[0],str) or len(row[0])!=64 or any(c not in "0123456789abcdef" for c in row[0]) or not number(row[1]) for row in state.telegram_receipts) or len(dict(state.telegram_receipts))!=len(state.telegram_receipts):
+        raise ValueError("Invalid Telegram receipt ledger")
     if len(state.scheduled_pulse_consumed)>512 or len(set(state.scheduled_pulse_consumed))!=len(state.scheduled_pulse_consumed) or any(not isinstance(k,str) or not k or len(k)>128 for k in state.scheduled_pulse_consumed):
         raise ValueError("Invalid consumed pulse history")
     if type(state.revision) is not int or state.revision<0 or type(state.paused) is not bool:
