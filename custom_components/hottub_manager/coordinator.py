@@ -19,7 +19,7 @@ from .grid_inputs import read_grid
 from .octopus_rates import read_octopus,repeating_rates
 from .event_inputs import read_events,active_down
 from .policy import Context, decide
-from .shadow_control import shadow
+from .shadow_control import shadow,ShadowStability
 from .shadow_audit import ShadowAudit
 from .version import VERSION
 from .hysteresis_store import HysteresisStore
@@ -57,6 +57,7 @@ class Observer(DataUpdateCoordinator):
         self.usage_store=UsageStore(hass,entry.entry_id)
         self.collector=Collector()
         self.shadow_audit=ShadowAudit()
+        self.shadow_stability=ShadowStability()
         self.validator=ValidationStore(hass,entry.entry_id)
         self.session_store=SessionStore(hass,entry.entry_id)
         self.calibration=Calibration(hass,entry.entry_id)
@@ -243,6 +244,7 @@ class Observer(DataUpdateCoordinator):
             advice=advice,water=water,session_target=session.target if session else None,
             occupied=activity==Activity.OCCUPIED,pulse=pulse,boost=boost,
             native_down_configured=bool(options.get("octopus_power_down_events")))
+        hypothetical=self.shadow_stability.update(now.timestamp(),hypothetical)
         self.shadow_audit.observe(now.timestamp(),hypothetical,physical)
         # Include recently ended bookings for advisory extensions only.
         all_bookings={b.id:b for b in bookings(self.recurring(now))}

@@ -1,0 +1,2 @@
+# Economic shadow decision stability
+Live replanning can alternate between immediate heat and coast on adjacent 30-second updates. A shadow suggestion for preheat or standby must now remain identical for three minutes with no observation gap over 90 seconds. During instability the suggestion is withheld, never retained as a stale heating target. Safety constraints, unavailable readback, pause and active-session decisions bypass this diagnostic filter. This does not solve duty-cycle-to-thermostat translation, nor constitute an actuator dwell policy. No physical writes.

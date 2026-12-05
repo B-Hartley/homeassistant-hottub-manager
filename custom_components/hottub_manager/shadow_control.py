@@ -49,3 +49,27 @@ def shadow(now, *, physical, grid, feed, event_down, paused, active_target,
     if abs(target*2-round(target*2))>1e-6:
         return Shadow(None,"unsupported_setpoint_increment","withheld")
     return Shadow(target,decision.reason,"match" if abs(target-current)<1e-6 else "would_change")
+
+class ShadowStability:
+    """Require sustained economic suggestions; never retain a stale heat target.
+
+    This is an observer diagnostic, not a thermostat minimum-run controller.
+    Immediate safety, pause and authorized-session decisions bypass the filter.
+    """
+    def __init__(self):
+        self.key=None
+        self.since=None
+        self.last=None
+
+    def update(self,now,proposal):
+        if proposal.reason not in ("planned_preheat","standby") or proposal.target is None:
+            self.key=self.since=self.last=None
+            return proposal
+        key=(proposal.reason,proposal.target)
+        if self.key!=key or self.last is None or not 0<now-self.last<=90:
+            self.key=key
+            self.since=now
+        self.last=now
+        if now-self.since<180:
+            return Shadow(None,"economic_plan_stabilizing","withheld")
+        return proposal
