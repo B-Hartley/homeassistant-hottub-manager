@@ -17,6 +17,7 @@ class Interval:
     allowed: bool=True
     required_end: float|None=None
     loss: float|None=None
+    maximum_end: float|None=None
 
 @dataclass(frozen=True)
 class Plan:
@@ -40,6 +41,9 @@ def optimize(model, water, intervals, *, standby=28, cap=40, step=.1):
             raise ValueError("Invalid interval")
         if i.required_end is not None and (not isfinite(i.required_end) or not standby<=i.required_end<=cap):
             raise ValueError("Invalid checkpoint")
+        if i.maximum_end is not None and (not isfinite(i.maximum_end) or not standby<=i.maximum_end<=cap
+                or (i.required_end is not None and i.maximum_end<i.required_end)):
+            raise ValueError("Invalid upper checkpoint")
         thermal=model if i.loss is None else ThermalModel(i.loss,model.gain,model.power)
         next_states={}
         for b,p in states.items():
@@ -52,6 +56,8 @@ def optimize(model, water, intervals, *, standby=28, cap=40, step=.1):
                     continue
                 key=bucket(end)
                 if i.required_end is not None and end<i.required_end-1e-8:
+                    continue
+                if i.maximum_end is not None and end>i.maximum_end+1e-8:
                     continue
                 cost=p.cost+duration*model.power*i.price
                 old=next_states.get(key)

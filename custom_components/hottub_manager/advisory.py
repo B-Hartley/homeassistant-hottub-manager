@@ -50,7 +50,8 @@ def forecast(model, water, ambient, now, sessions, zone, cheap, standard,
                          native if native is not None else standard,bookings,events,active is not None)
         loss=(profile_losses or {}).get(active.id) if active else None
         intervals.append(Interval((b-a).total_seconds()/3600,ambient,tariff.price,
-                         tariff.allowed and tariff.preheat_eligible,checkpoints.get(b),loss))
+                         tariff.allowed and tariff.preheat_eligible,checkpoints.get(b),loss,
+                         min(40,checkpoints[b]+.5) if b in checkpoints else None))
     plan=optimize(model,water,intervals,standby=standby)
     if plan is None:
         return {"status":"infeasible","target":None,"cost":None,"heat_start":None}
@@ -60,7 +61,7 @@ def forecast(model, water, ambient, now, sessions, zone, cheap, standard,
     # Only expose a suggestion when the first interval calls for immediate heating.
     timeline=[{"start":a.isoformat(),"end":b.isoformat(),"temperature":round(temp,2),
                "price":interval.price,"projected":any(r.projected and r.start<=a<r.end for r in native_rates),"heating_minutes":round(hours*60,2),"allowed":interval.allowed,
-               "required_end":interval.required_end}
+               "required_end":interval.required_end,"maximum_end":interval.maximum_end}
               for a,b,temp,interval,hours in zip(points,points[1:],plan.temperatures,intervals,plan.heating_hours)]
     return {"status":"advisory","target":None,"cost":round(plan.cost,4),"heat_start":start,
             "timeline":timeline}
