@@ -23,6 +23,7 @@ from .event_inputs import read_events,active_down
 from .policy import Context, decide
 from .shadow_control import shadow,ShadowStability
 from .economic_blocks import EconomicBlocks
+from .pulse_shadow import PulseShadow
 from .shadow_audit_store import ShadowAuditStore
 from .commissioning import readiness
 from .version import VERSION
@@ -63,6 +64,7 @@ class Observer(DataUpdateCoordinator):
         self.shadow_audit=ShadowAuditStore(hass,entry.entry_id)
         self.shadow_stability=ShadowStability()
         self.economic_blocks=EconomicBlocks()
+        self.pulse_shadow=PulseShadow()
         self.gesture_observation=GestureObservation()
         self.validator=ValidationStore(hass,entry.entry_id)
         self.session_store=SessionStore(hass,entry.entry_id)
@@ -252,11 +254,15 @@ class Observer(DataUpdateCoordinator):
             and not active and signals.people is False and signals.jets is False and signals.lid=="closed"
             and physical.get("spa_status")=="fresh_high_range" and physical.get("spa_target_agreement")=="match"
             and grid.outage=="clear" and (grid.power_down=="clear" or native_clear))
+        scheduled_pulse=self.pulse_shadow.update(now,session,active=active is not None,paused=session_state.paused,
+            eligible=not grid_blocked and grid.outage=="clear" and (grid.power_down=="clear" or native_clear)
+            and signals.people is False and signals.jets is False and signals.lid=="closed"
+            and physical.get("spa_status")=="fresh_high_range" and physical.get("spa_target_agreement")=="match")
         hypothetical=shadow(now,physical=physical,grid=grid,feed=feed,event_down=event_down,
             paused=session_state.paused,active_target=active.target if active else None,
             advice=advice,water=water,session_target=session.target if session else None,
             occupied=activity==Activity.OCCUPIED,pulse=pulse,boost=boost,
-            native_down_configured=bool(options.get("octopus_power_down_events")),economic_target=economic_target,use_blocks=True)
+            native_down_configured=bool(options.get("octopus_power_down_events")),economic_target=economic_target,use_blocks=True,scheduled_pulse=scheduled_pulse)
         # Fixed-boundary intent already stabilizes economic decisions; do not delay safety or session decisions.
         await self.shadow_audit.observe(now.timestamp(),hypothetical,physical)
         audit=self.shadow_audit.summary(now.timestamp())
@@ -275,7 +281,7 @@ class Observer(DataUpdateCoordinator):
             self.previously_occupied=True
         elif activity == Activity.POSSIBLY_FINISHED:
             self.previously_occupied=False
-        return {**physical,"gesture_observation":gesture_status,**self.hysteresis.summary(),**self.validator.summary(),**audit,**commissioning,"integration_version":VERSION,"expected_card_version":VERSION,"shadow_target":hypothetical.target,"shadow_reason":hypothetical.reason,"shadow_comparison":hypothetical.comparison,"forecast_blocking_reason":blocking_reason,"stored_calibration_count":len(self.calibration.episodes),"calibration_profile":profile,"event_feed_status":feed.status,"confirmed_event_count":len(feed.events),"usage_count":usage_summary["count"],"usage_total_minutes":usage_summary["minutes"],"usage_advice":usage.status,"observed_minutes":usage.duration_minutes,"lid_warning":"check_lid" if usage.lid_warning else "none","extension_until":usage.extension_until,"observed_at":now,"session_revision":session_state.revision,"session_status":"paused" if session_state.paused else "active" if active else "scheduled" if session else "idle","cheap_rate":cheap,"standard_rate":standard,"power_down":grid.power_down,"outage":grid.outage,"rate_source":rate_source,"tariff_status":advice["status"],"forecast_timeline":advice.get("timeline",[]),"forecast_cost":advice["cost"],"forecast_heat_start":advice["heat_start"],"policy_target":decision.target,"policy_reason":decision.reason,"loss":model["loss"],"gain":model["gain"],"cooling_count":model["cooling_count"],"heating_count":model["heating_count"],"activity":activity.value,"usage_profile":observed_profile(signals).value,
+        return {**physical,"scheduled_pulse_shadow":"active" if scheduled_pulse else "inactive","gesture_observation":gesture_status,**self.hysteresis.summary(),**self.validator.summary(),**audit,**commissioning,"integration_version":VERSION,"expected_card_version":VERSION,"shadow_target":hypothetical.target,"shadow_reason":hypothetical.reason,"shadow_comparison":hypothetical.comparison,"forecast_blocking_reason":blocking_reason,"stored_calibration_count":len(self.calibration.episodes),"calibration_profile":profile,"event_feed_status":feed.status,"confirmed_event_count":len(feed.events),"usage_count":usage_summary["count"],"usage_total_minutes":usage_summary["minutes"],"usage_advice":usage.status,"observed_minutes":usage.duration_minutes,"lid_warning":"check_lid" if usage.lid_warning else "none","extension_until":usage.extension_until,"observed_at":now,"session_revision":session_state.revision,"session_status":"paused" if session_state.paused else "active" if active else "scheduled" if session else "idle","cheap_rate":cheap,"standard_rate":standard,"power_down":grid.power_down,"outage":grid.outage,"rate_source":rate_source,"tariff_status":advice["status"],"forecast_timeline":advice.get("timeline",[]),"forecast_cost":advice["cost"],"forecast_heat_start":advice["heat_start"],"policy_target":decision.target,"policy_reason":decision.reason,"loss":model["loss"],"gain":model["gain"],"cooling_count":model["cooling_count"],"heating_count":model["heating_count"],"activity":activity.value,"usage_profile":observed_profile(signals).value,
                 "lid":signals.lid,"water":water,"requested":requested,"outside":ambient,
                 "heating":source.state=="heat" if available else None,
                 "next_session":session.start if session else None,
