@@ -2,9 +2,13 @@
 
 A Home Assistant custom integration in development for booking hot-tub sessions and managing thermostat demand through **Spa Client**.
 
-**Status: observation-only development preview, reviewed 5 December 2026.** The `development/planner-core` branch contains the observer integration, planner card, scheduling services and pure control components. It does not yet connect those components into a commissioned thermostat controller. The `main` branch remains the original design specification.
+**Status: observation-only development preview, reviewed 5 December 2026.** The integration includes the observer, planner and control primitives but is not a commissioned thermostat controller.
 
 Start with the [current implementation status](docs/development-status.md) and [design/code review and first-release scope](docs/design-review-2026-12-05.md). They distinguish connected behavior, test evidence and remaining release blockers. Older preview notes describe intermediate milestones and are not a cumulative list of completed features.
+
+## Installation
+
+Install this repository as a custom integration in Home Assistant Marketplace. Restart Home Assistant and configure Hot Tub Manager in Devices & services if not already configured. An administrator-only **Hot Tub Manager** page appears automatically in the sidebar. The JavaScript is bundled and updated with the integration; no manual file copies, Lovelace resources or dashboard YAML are required. Existing dashboards are not modified. The manually installed Lovelace card remains an optional legacy alternative.
 
 ## Purpose
 

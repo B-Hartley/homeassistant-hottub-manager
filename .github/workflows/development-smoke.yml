@@ -22,5 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 -m compileall -q custom_components/hottub_manager tests scripts
+      - run: cmp www/hottub-manager-card.js custom_components/hottub_manager/frontend/hottub-manager-card.js
       - run: node --check www/hottub-manager-card.js
+      - run: node --input-type=module --check < custom_components/hottub_manager/frontend/hottub-manager-panel.js
       - run: node --test tests/test_card.js

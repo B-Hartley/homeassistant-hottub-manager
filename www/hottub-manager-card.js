@@ -1,5 +1,5 @@
 /* Hot Tub Manager advisory Lovelace card. No physical thermostat calls. */
-const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.16";
+const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.17";
 class HotTubManagerCard extends HTMLElement {
   constructor() {
     super();
@@ -296,5 +296,6 @@ class HotTubManagerCard extends HTMLElement {
   }
 }
 if(!customElements.get("hottub-manager-card"))customElements.define("hottub-manager-card",HotTubManagerCard);
+if(!customElements.get("hottub-manager-bundled-card"))customElements.define("hottub-manager-bundled-card",class extends HotTubManagerCard {});
 window.customCards=window.customCards||[];
 if(!window.customCards.some(c=>c.type==="hottub-manager-card"))window.customCards.push({type:"hottub-manager-card",name:"Hot Tub Manager",description:"Read-only heating and session planning preview"});
