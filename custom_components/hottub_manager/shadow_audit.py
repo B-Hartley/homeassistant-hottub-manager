@@ -63,6 +63,7 @@ class ShadowAudit:
     def summary(self,now):
         totals={"match":0.0,"would_change":0.0,"withheld":0.0}
         reasons={}
+        withheld_reasons={}
         weighted=0.0
         largest=0.0
         for row in self.intervals:
@@ -70,6 +71,8 @@ class ShadowAudit:
             totals[row.comparison]+=seconds
             if row.comparison!="match":
                 reasons[row.reason]=reasons.get(row.reason,0)+seconds
+            if row.comparison=="withheld" and seconds:
+                withheld_reasons[row.reason]=withheld_reasons.get(row.reason,0)+seconds
             if row.difference is not None and seconds:
                 weighted+=abs(row.difference)*seconds
                 largest=max(largest,abs(row.difference))
@@ -80,4 +83,5 @@ class ShadowAudit:
                 "shadow_withheld_minutes":round(totals["withheld"]/60,1),
                 "shadow_mean_difference":round(weighted/comparable,2) if comparable else None,
                 "shadow_max_difference":largest if comparable else None,
+                "shadow_withheld_reasons":{k:round(v/60,2) for k,v in sorted(withheld_reasons.items(),key=lambda pair:(-pair[1],pair[0]))},
                 "shadow_top_reason":max(reasons,key=reasons.get) if reasons else None}

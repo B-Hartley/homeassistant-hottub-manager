@@ -34,3 +34,13 @@ class AuditTests(unittest.TestCase):
         a.observe(0,Shadow(35,"match","match"),{})
         a.observe(30,Shadow(35,"match","match"),{})
         self.assertEqual(a.summary(30)["shadow_withheld_minutes"],.5)
+
+    def test_withheld_reason_breakdown(self):
+        a=ShadowAudit()
+        p={"spa_physical_target":35}
+        a.observe(0,Shadow(37,"preheat","would_change"),p)
+        a.observe(30,Shadow(None,"physical_readback_unverified","withheld"),p)
+        a.observe(60,Shadow(None,"grid_evidence_unknown","withheld"),p)
+        a.observe(120,Shadow(35,"match","match"),p)
+        self.assertEqual(a.summary(120)["shadow_withheld_reasons"],{"grid_evidence_unknown":1.0,"physical_readback_unverified":0.5})
+        self.assertEqual(a.summary(86520)["shadow_withheld_reasons"],{})
