@@ -25,7 +25,7 @@ async def async_register_resource(resources):
         resources.loaded = True
     url = f"{CARD_PATH}?v={VERSION}"
     items = [item for item in resources.async_items()
-             if urlsplit(item["url"]).path == CARD_PATH]
+             if urlsplit(item["url"]).path in (CARD_PATH, LEGACY_PATH)]
     if items:
         first = items[0]
         if first["url"] != url or first.get("type") != "module":
@@ -60,6 +60,8 @@ async def async_setup_frontend(hass):
     """Register static path once and defer storage work until HA is ready."""
     if hass.data.get("hottub_manager_frontend_started"):
         return
+    if not hasattr(hass, "http") or hass.http is None:
+        return
     await hass.http.async_register_static_paths([
         StaticPathConfig(CARD_PATH, str(Path(__file__).parent / "www" / "hottub-manager-card.js"), False)
     ])
@@ -71,16 +73,6 @@ async def async_setup_frontend(hass):
             resources = getattr(lovelace, "resources", None)
             if resources is None or not hasattr(resources, "async_create_item"):
                 _LOGGER.warning("Lovelace storage resources unavailable; add %s manually", CARD_PATH)
-                return
-            # Avoid importing two implementations of the same custom element.
-            # Existing manually installed resources remain in place until the
-            # administrator removes them; do not register a competing copy.
-            if not resources.loaded:
-                await resources.async_load()
-                resources.loaded = True
-            if any(urlsplit(item["url"]).path == LEGACY_PATH
-                   for item in resources.async_items()):
-                _LOGGER.warning("Legacy Hot Tub Manager card resource found; remove it and restart to use the bundled card")
                 return
             await async_register_resource(resources)
             register_dashboard(hass, lovelace)
