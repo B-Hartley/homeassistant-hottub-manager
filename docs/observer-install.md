@@ -1,10 +1,10 @@
 # Observation-mode preview installation
 This package is a development preview, not a released or commissioned controller. Back up Home Assistant first. Keep all existing hot tub automations enabled.
-1. Extract custom_components/hottub_manager into the HA configuration directory. Copy www/hottub-manager-card.js into config/www.
+1. Extract custom_components/hottub_manager into the HA configuration directory. The card and dashboard are bundled; no separate copy is required.
 2. Restart HA, add Hot Tub Manager in Devices & services, select the existing Spa Client climate entity and outdoor Celsius sensor. Set desired normal target and finish threshold. Only enable mode-based learning after verifying the source mode reflects actual heating.
 3. In Configure map lid, jets, people and optional motion/doors, rate and grid protection entities. Keep automatic adjustments disabled initially. Verify units are currency/kWh, not pence/kWh.
 4. If desired, run hottub_manager.history_import with entry_id and days: 3 before live learning accumulates. An empty import is not proof of missing history; conservative freshness filtering may exclude stable values.
-5. Find your config entry ID in Settings > Devices & services > Hot Tub Manager (or inspect the entry ID in the integration diagnostics/config-entry listing). Add /local/hottub-manager-card.js as a JavaScript module resource. Add a manual card with type: custom:hottub-manager-card and entry_id: YOUR_ENTRY_ID.
+5. Open the Hot Tub Manager sidebar dashboard. Storage-mode resources are migrated automatically; after verifying the new card loads, the obsolete config/www/hottub-manager-card.js file can be removed. For YAML resource mode, configure the module URL /hottub_manager_static/hottub-manager-card.js manually and use a custom:hottub-manager-card card. Preserve unrelated resources.
 6. Check integration logs and sensor values, compare estimates and schedules to existing behaviour. No spa commands, pumps, lights or notifications are registered by the observer.
 7. For rollback remove the card and integration, restart if removing component files. Existing automations should remain untouched.
 ## Octopus mapping

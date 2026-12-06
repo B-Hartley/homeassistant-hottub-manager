@@ -12,6 +12,7 @@
   "requirements": [],
   "after_dependencies": [
     "spaclient",
-    "octopus_energy"
+    "octopus_energy",
+    "lovelace"
   ]
 }
