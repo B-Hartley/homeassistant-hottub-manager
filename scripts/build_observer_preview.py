@@ -12,7 +12,10 @@ def build(root=ROOT):
     version=manifest["version"]
     assert f'VERSION = "{version}"' in (component/"version.py").read_text(), "Python version mismatch"
     assert f'const HOTTUB_MANAGER_CARD_VERSION = "{version}";' in (root/"www"/"hottub-manager-card.js").read_text(), "Card version mismatch"
+    bundled=component/"www"/"hottub-manager-card.js"
+    assert bundled.read_bytes()==(root/"www"/"hottub-manager-card.js").read_bytes(), "Bundled card differs from legacy copy"
     paths=[p for p in component.rglob("*") if p.is_file() and (p.suffix in (".py",".json",".yaml") or (p.parent==component/"brand" and p.name in ("icon.png","icon@2x.png"))) and "__pycache__" not in p.parts]
+    paths.append(bundled)
     paths.extend([root/"www"/"hottub-manager-card.js",root/"docs"/"observer-install.md"])
     out=root/"dist"/"hottub-manager-observer-preview.zip"
     out.parent.mkdir(exist_ok=True)
