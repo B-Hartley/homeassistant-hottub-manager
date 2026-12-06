@@ -30,3 +30,8 @@ class TelemetryTests(unittest.TestCase):
             self.assertEqual(r[key],value)
         for key in data:
             self.assertIsNone(telemetry(data,False)[key])
+
+    def test_withheld_reasons_are_sanitized(self):
+        data={"shadow_withheld_reasons":{"grid":2.5,"bad":float("nan"),"negative":-1,"flag":True}}
+        self.assertEqual(telemetry(data,True)["shadow_withheld_reasons"],{"grid":2.5})
+        self.assertEqual(telemetry(data,False)["shadow_withheld_reasons"],{})
