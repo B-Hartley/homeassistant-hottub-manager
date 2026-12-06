@@ -42,6 +42,7 @@ class EconomicBlocks:
         except (KeyError,IndexError,TypeError,ValueError,OverflowError):
             self.reset()
             return None
+        key=(booking_id,session_target,end.timestamp(),price,advice.get("method","ideal_duty"))
         if advice.get("method")=="thermostat":
             # A physical setpoint plan already models switching behaviour.
             # Do not translate its predicted heating minutes into a late start.
@@ -51,9 +52,17 @@ class EconomicBlocks:
                     or target!=advice.get("target")):
                 self.reset()
                 return None
-            self.block=None
+            if self.block is not None and self.block[0]==key:
+                return self.block[2]
+            if duration<=30:
+                self.block=None
+                self.boundary_pending=True
+                return None
+            # Commit the exact simulated setpoint until the interval ends.
+            # Replanning cannot oscillate it within that interval. A hard
+            # safety/eligibility change above always discards the commitment.
+            self.block=(key,stamp,target)
             return target
-        key=(booking_id,session_target,end.timestamp(),price)
         # At a boundary, a tiny residual interval is not a useful command
         # window. Withhold the suggestion instead of commanding standby.
         # Caller must distinguish this from an affirmative standby intent.
