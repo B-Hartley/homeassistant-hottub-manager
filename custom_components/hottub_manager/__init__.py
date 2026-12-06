@@ -4,6 +4,8 @@ DOMAIN = "hottub_manager"
 async def async_setup(hass, config):
     from .services import register
     register(hass)
+    from .frontend import async_setup_frontend
+    await async_setup_frontend(hass)
     return True
 
 async def async_setup_entry(hass, entry):
