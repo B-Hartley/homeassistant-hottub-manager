@@ -1,5 +1,5 @@
 # Lovelace card preview
-Copy www/hottub-manager-card.js from this repository into the Home Assistant config/www folder. Register /local/hottub-manager-card.js as a JavaScript module resource. Add a manual card:
+The integration bundles the card and registers its versioned module resource in storage-mode Lovelace. On restart it migrates the exact old /local/hottub-manager-card.js resource and preserves unrelated resources. The managed Hot Tub Manager sidebar dashboard is provided unless its path is already in use. YAML resource mode requires manual configuration. Existing custom dashboards may continue to use the same card type. To add a manual card:
 
 ```yaml
 type: custom:hottub-manager-card
@@ -10,4 +10,4 @@ The administrator-only card retrieves the planner snapshot through HA's service-
 
 Ready By still uses browser-local time and sends an explicit UTC instant; the plan displays the configured HA timezone. This inconsistency is a first-release UI issue, not the intended final behavior. Direct visible slot checkboxes, complete one-off/undo flows, a simpler main status and actual browser/mobile testing also remain outstanding. The Node card tests cover input/service behavior with a small DOM harness, not visual layout.
 
-The card does not issue climate commands. It is manually installed for this preview. See [current status](development-status.md) and the [UI review](design-review-2026-12-05.md) before interpreting planning actions as physical heater controls.
+The card does not issue climate commands. The bundled card is automatically registered in storage mode. See [current status](development-status.md) and the [UI review](design-review-2026-12-05.md) before interpreting planning actions as physical heater controls.
