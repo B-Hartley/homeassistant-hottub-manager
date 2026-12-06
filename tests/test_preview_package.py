@@ -17,6 +17,8 @@ class PackageTests(unittest.TestCase):
         (c/"brand"/"private.png").write_bytes(b"excluded")
         (root/"www").mkdir()
         (root/"www"/"hottub-manager-card.js").write_text('const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-test";\n')
+        (c/"www").mkdir()
+        (c/"www"/"hottub-manager-card.js").write_bytes((root/"www"/"hottub-manager-card.js").read_bytes())
         (root/"docs").mkdir()
         (root/"docs"/"observer-install.md").write_text("")
         return c
@@ -29,6 +31,7 @@ class PackageTests(unittest.TestCase):
                 self.assertIn("custom_components/hottub_manager/manifest.json",z.namelist())
                 self.assertIn("custom_components/hottub_manager/version.py",z.namelist())
                 self.assertIn("www/hottub-manager-card.js",z.namelist())
+                self.assertIn("custom_components/hottub_manager/www/hottub-manager-card.js",z.namelist())
                 self.assertIn("custom_components/hottub_manager/brand/icon.png",z.namelist())
                 self.assertIn("custom_components/hottub_manager/brand/icon@2x.png",z.namelist())
                 self.assertNotIn("custom_components/hottub_manager/brand/private.png",z.namelist())
@@ -48,4 +51,12 @@ class PackageTests(unittest.TestCase):
             self.fixture(root)
             (root/"www"/"hottub-manager-card.js").write_text('const HOTTUB_MANAGER_CARD_VERSION = "different";\n')
             with self.assertRaisesRegex(AssertionError,"Card version mismatch"):
+                build(root)
+
+    def test_reject_bundled_card_drift(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            c=self.fixture(root)
+            (c/"www"/"hottub-manager-card.js").write_text("different")
+            with self.assertRaisesRegex(AssertionError,"Bundled card differs"):
                 build(root)
