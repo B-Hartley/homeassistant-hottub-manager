@@ -1,0 +1,8 @@
+title: Hot Tub Manager
+views:
+  - title: Planner
+    path: planner
+    icon: mdi:hot-tub
+    type: panel
+    cards:
+      - type: custom:hottub-manager-card
