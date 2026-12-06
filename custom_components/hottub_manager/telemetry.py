@@ -19,6 +19,10 @@ def telemetry(data,successful,currency="GBP"):
     for k in LABELS:
         v=data.get(k)
         result[k]=v[:200] if successful and isinstance(v,str) else None
+    reasons=data.get("shadow_withheld_reasons")
+    result["shadow_withheld_reasons"]={}
+    if successful and isinstance(reasons,dict):
+        result["shadow_withheld_reasons"]={k:v for k,v in reasons.items() if isinstance(k,str) and 0<len(k)<=200 and type(v) in (int,float) and isfinite(v) and 0<=v<=1440}
     result["forecast_timeline"]=[]
     if successful:
         rows=data.get("forecast_timeline",[])
