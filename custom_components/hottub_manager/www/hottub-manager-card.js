@@ -1,0 +1,300 @@
+/* Hot Tub Manager advisory Lovelace card. No physical thermostat calls. */
+const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.16";
+class HotTubManagerCard extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({mode:"open"});
+    this.plan=null; this.busy=false; this.error=""; this.lastFetch=0; this.openSections=new Set();
+    this.bookingDraft={}; this.draftInputs={};
+  }
+  setConfig(config) {
+    this.config={...config}; this.generation=(this.generation||0)+1;
+    this.plan=null; this.busy=false; this.editing=false; this.lastFetch=0;
+    this.bookingDraft={}; this.draftInputs={}; this.render();
+    if(this.isConnected && this._hass) this.refresh();
+  }
+  set hass(value) {
+    this._hass=value;
+    if(this.isConnected && this.config && !this.busy && !this.editing && Date.now()-this.lastFetch>30000) this.refresh();
+  }
+  connectedCallback() { if(this._hass && this.config) this.refresh(); }
+  disconnectedCallback() { this.generation=(this.generation||0)+1; this.busy=false; }
+  getCardSize(){return 8;}
+  async request(service,data) {
+    const response=await this._hass.callWS({type:"call_service",domain:"hottub_manager",service,
+      service_data:{...((this.config.entry_id||this.plan?.entry_id)?{entry_id:this.config.entry_id||this.plan.entry_id}:{}),...data},return_response:true});
+    if(!response || !response.response) throw new Error("No service response");
+    return response.response;
+  }
+  async refresh() {
+    if(this.busy || !this.config || !this._hass) return;
+    this.busy=true; this.lastFetch=Date.now();
+    const generation=this.generation;
+    try {
+      const result=await this.request("planner_snapshot",{});
+      if(generation!==this.generation) return;
+      this.plan=result; this.error="";
+    } catch(e) { if(generation===this.generation) this.error=String(e.message||e); }
+    finally { if(generation===this.generation){this.busy=false;this.render();} }
+  }
+  async command(command,args={}) {
+    if(this.busy || !this.plan) return;
+    this.busy=true; const generation=this.generation; this.render();
+    try {
+      await this.request("session_command",{command,revision:this.plan.session_revision,...args});
+      if(generation!==this.generation) return;
+      this.error="";
+    } catch(e) { if(generation===this.generation) this.error=String(e.message||e); }
+    finally {
+      if(generation===this.generation) {
+        this.busy=false;
+        const previous=this.error;
+        await this.refresh();
+        if(previous && generation===this.generation){this.error=previous;this.render();}
+      }
+    }
+  }
+  node(tag,text,parent,cls) {
+    const e=document.createElement(tag);
+    if(text!==null && text!==undefined)e.textContent=String(text);
+    if(cls)e.className=cls;
+    if(parent)parent.append(e);
+    return e;
+  }
+  button(label,parent,fn,disabled=false) {
+    const b=this.node("button",label,parent);
+    b.disabled=this.busy||disabled; b.addEventListener("click",fn);return b;
+  }
+  async saveSlot(scope,day,index,patch,revision){
+    if(this.busy)return;
+    this.busy=true;
+    const generation=this.generation;
+    try {
+      await this.request("schedule_edit",{scope,day,index,patch,revision});
+      this.error="";
+    } catch(e){this.error=String(e.message||e);}
+    finally {
+      if(generation===this.generation){
+        this.editing=false;this.busy=false;
+        const previous=this.error;await this.refresh();
+        if(previous){this.error=previous;this.render();}
+      }
+    }
+  }
+  editSlot(slot,day,scope){
+    if(this.busy||this.editing)return;
+    this.editing=true;
+    const revision=this.plan.schedule_revision;
+    const dialog=this.node("dialog",null,this.shadowRoot);
+    this.node("h3",scope==="week"?"Edit usual week":"Edit this date",dialog);
+    const field=(label,type,value)=>{
+      const l=this.node("label",label,dialog,"field");
+      const i=this.node("input",null,l);i.type=type;
+      if(type==="checkbox")i.checked=value;else i.value=value;
+      return i;
+    };
+    const enabled=field("Enabled","checkbox",slot.enabled);
+    const start=field("Start","time",slot.start);
+    const end=field("End","time",slot.end);
+    const overnight=field("Ends next day","checkbox",slot.end_day_offset===1);
+    const target=field("Temperature °C","number",slot.target);
+    target.min=this.plan.minimum_target??35.5;target.max=40;target.step=.5;target.required=true;
+    const error=this.node("p","",dialog,"error");
+    const actions=this.node("div",null,dialog,"actions");
+    const close=()=>{dialog.close();dialog.remove();this.editing=false;};
+    this.button("Save",actions,()=>{
+      if(!start.value||!end.value||!target.checkValidity()){error.textContent="Check time and temperature";return;}
+      const patch={enabled:enabled.checked,start:start.value,end:end.value,target:Number(target.value),end_day_offset:overnight.checked?1:0};
+      close();this.saveSlot(scope,day,slot.index,patch,revision);
+    });
+    if(scope==="date"&&slot.overridden)this.button("Restore usual slot",actions,()=>{close();this.saveSlot(scope,day,slot.index,null,revision);});
+    this.button("Cancel",actions,close);
+    dialog.addEventListener("cancel",e=>{e.preventDefault();close();});
+    dialog.showModal();
+  }
+  drawForecast(card,t,stamp,rate){
+    const rows=t.forecast_timeline||[];
+    if(!rows.length)return;
+    const start=Date.parse(rows[0].start),end=Date.parse(rows[rows.length-1].end);
+    if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start||!Number.isFinite(t.water))return;
+    if(rows.some(r=>!Number.isFinite(Date.parse(r.start))||!Number.isFinite(Date.parse(r.end))||!Number.isFinite(r.temperature)))return;
+    this.node("h3","Predicted temperature and heating",card);
+    this.node("small","Modelled plan until the final booking start within 24 hours; not actual heating.",card,"muted");
+    const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+    svg.setAttribute("viewBox","0 0 360 180");svg.setAttribute("width","100%");svg.setAttribute("role","img");
+    svg.setAttribute("aria-label","Predicted temperature, heating intervals and electricity prices");
+    card.append(svg);
+    const add=(tag,attrs,label)=>{const n=document.createElementNS(svg.namespaceURI,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));if(label)n.textContent=label;svg.append(n);return n;};
+    const x=v=>38+312*(v-start)/(end-start);
+    const low=Math.floor(Math.min(t.water,...rows.map(r=>r.temperature),38)-.5);
+    const high=Math.max(40,Math.ceil(t.water));
+    const y=v=>120-100*(v-low)/(high-low);
+    for(let i=0;i<=4;i++){const v=low+(high-low)*i/4;add("line",{x1:38,y1:y(v),x2:350,y2:y(v),stroke:"var(--divider-color)"});add("text",{x:2,y:y(v)+4,fill:"var(--secondary-text-color)","font-size":10},v.toFixed(1)+"°");}
+    const maxPrice=Math.max(.0001,...rows.map(r=>r.price));
+    let line=x(start)+","+y(t.water);
+    for(const r of rows){
+      const a=Date.parse(r.start),b=Date.parse(r.end);
+      const heat=Math.min(b-a,Math.max(0,r.heating_minutes*60000));
+      if(heat>0)add("rect",{x:x(b-heat),y:20,width:Math.max(.5,x(b)-x(b-heat)),height:100,fill:"#ef9a35",opacity:.22});
+      const bar=add("rect",{x:x(a),y:151-23*r.price/maxPrice,width:Math.max(.4,x(b)-x(a)),height:23*r.price/maxPrice,fill:"var(--secondary-text-color)",opacity:.6});
+      const tooltip=document.createElementNS(svg.namespaceURI,"title");tooltip.textContent=stamp(r.start)+" · "+rate(r.price)+(r.projected?" (projected)":"")+" · "+r.heating_minutes+" min heat";bar.append(tooltip);
+      line+=" "+x(b)+","+y(r.temperature);
+      if(Number.isFinite(r.required_end))add("circle",{cx:x(b),cy:y(r.required_end),r:3,fill:"var(--success-color,#43a047)"});
+    }
+    add("polyline",{points:line,fill:"none",stroke:"var(--primary-color,#03a9f4)","stroke-width":2.5,"stroke-linejoin":"round"});
+    add("text",{x:38,y:166,fill:"var(--secondary-text-color)","font-size":10},stamp(rows[0].start));
+    add("text",{x:350,y:166,fill:"var(--secondary-text-color)","font-size":10,"text-anchor":"end"},stamp(rows[rows.length-1].end));
+    this.node("small","Blue: temperature · Orange: planned heating · Grey: tariff · Green: booking target",card,"muted");
+  }
+  disclosure(card,key,label){
+    const d=this.node("details",null,card,"disclosure");
+    d.open=this.openSections.has(key);
+    this.node("summary",label,d);
+    d.addEventListener("toggle",()=>{if(!d.isConnected)return;if(d.open)this.openSections.add(key);else this.openSections.delete(key);});
+    return d;
+  }
+  render(){
+    if(!this.config)return;
+    const r=this.shadowRoot;
+    const focusedDraft=Object.keys(this.draftInputs).find(key=>this.draftInputs[key]===r.activeElement);
+    r.replaceChildren(); this.draftInputs={};
+    const style=this.node("style",null,r);
+    style.textContent="ha-card{padding:16px;display:block} h2,h3{margin:0 0 12px} .muted{color:var(--secondary-text-color)} .actions{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0} button,input{font:inherit;border:1px solid var(--divider-color);border-radius:8px;padding:8px;background:var(--card-background-color);color:var(--primary-text-color)} button:disabled{opacity:.45} button{cursor:pointer} table{width:100%;border-collapse:collapse} th,td{text-align:left;padding:9px 4px;border-bottom:1px solid var(--divider-color);vertical-align:top} .error{color:var(--error-color)} .field{display:flex;align-items:center;gap:8px;margin:8px 0} input{min-width:0;max-width:100%;box-sizing:border-box} .slot{white-space:normal} small{display:block} .telemetry{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;margin:12px 0}.metric{padding:9px;border:1px solid var(--divider-color);border-radius:8px}.metric strong{display:block;margin-top:4px;overflow-wrap:anywhere}";
+    style.textContent+=" ha-card{padding:12px} .telemetry{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin:8px 0} .metric{padding:6px 8px}.metric strong{font-size:1rem}.disclosure{margin:10px 0;border-top:1px solid var(--divider-color);padding-top:8px}.disclosure summary{cursor:pointer;font-weight:600}.actions{gap:5px;margin:8px 0}button{padding:6px 9px} th,td{padding:6px 3px} .field{flex-wrap:wrap} @media(min-width:600px){.telemetry{grid-template-columns:repeat(4,minmax(0,1fr))}}";
+    const card=this.node("ha-card",null,r);
+    this.node("h2",this.config.title||"Hot Tub Manager",card);
+    this.node("div","Observation mode — no physical control",card,"muted");
+    if(this.error)this.node("p",this.error,card,"error").setAttribute("role","alert");
+    if(!this.plan){this.button(this.busy?"Loading…":"Load planner",card,()=>this.refresh());return;}
+    const p=this.plan;
+    const t=p.telemetry||{};
+    const fmt=(v,unit="")=>typeof v==="number"&&Number.isFinite(v)?v.toFixed(1)+unit:"Unavailable";
+    const stamp=v=>{
+      if(!v)return "Unavailable";
+      const d=new Date(v);
+      if(!Number.isFinite(d.getTime()))return "Unavailable";
+      return new Intl.DateTimeFormat(undefined,{timeZone:p.timezone,weekday:"short",hour:"2-digit",minute:"2-digit"}).format(d);
+    };
+    const money=v=>typeof v==="number"&&Number.isFinite(v)&&t.currency?
+      new Intl.NumberFormat(undefined,{style:"currency",currency:t.currency}).format(v):"Unavailable";
+    const rate=v=>typeof v==="number"&&Number.isFinite(v)&&t.currency?
+      (t.currency==="GBP"?(100*v).toFixed(2)+"p/kWh":v.toFixed(4)+" "+t.currency+"/kWh"):"Unavailable";
+    const fresh=t.available&&t.observed_at&&Date.now()-Date.parse(t.observed_at)<120000;
+    let summary=this.node("div",null,card,"telemetry");
+    const metric=(label,value)=>{const b=this.node("div",null,summary,"metric");this.node("small",label,b,"muted");this.node("strong",fresh?value:"Unavailable",b);};
+    metric("Water",fmt(t.water," °C"));
+    metric("Current setpoint",fmt(t.requested," °C"));
+    metric("Next target",fmt(t.next_target," °C"));
+    metric("Next session",stamp(t.next_session));
+
+    metric("Predicted ready",stamp(t.estimated_ready));
+    metric("Heating status",t.heating===true?"Heating":t.heating===false?"Not heating":"Unknown");
+    const versions=this.node("div",null,card);
+    this.node("small","Integration: "+(t.integration_version||"Unknown")+" · Dashboard JS: "+HOTTUB_MANAGER_CARD_VERSION,versions,"muted");
+    this.node("small",!t.expected_card_version?"Integration version not reported":t.expected_card_version===HOTTUB_MANAGER_CARD_VERSION?"Versions match":"Dashboard version mismatch — expected "+t.expected_card_version,versions);
+    const diagnostics=this.disclosure(card,"diagnostics","Tariffs, activity and diagnostics");
+    summary=this.node("div",null,diagnostics,"telemetry");
+    metric("Outside",fmt(t.outside," °C"));
+    metric("Economical heat start",stamp(t.forecast_heat_start));
+    metric("Forecast heating cost",money(t.forecast_cost));
+    metric("Tariff source",t.rate_source==="native_repeating_projected"?"Octopus (tomorrow projected)":t.rate_source==="native"?"Octopus":t.rate_source==="not_configured"?"Configured rates":t.rate_source||"Configured rates");
+    metric("Overnight rate",rate(t.cheap_rate));
+    metric("Standard rate",rate(t.standard_rate));
+    metric("Activity",t.activity||"Unknown");
+    metric("Lid",t.lid||"Unknown");
+    if(!fresh)this.node("p","Telemetry unavailable or older than two minutes.",card,"muted");
+    else {
+      this.node("small","Updated "+stamp(t.observed_at),diagnostics,"muted");
+      this.drawForecast(card,t,stamp,rate);
+      this.node("p","Planning: "+(t.tariff_status||"Unknown")+" · "+(t.reason||"No forecast"),card);
+      this.node("small","Power Down: "+(t.power_down||"Unknown")+" · Outage: "+(t.outage||"Unknown"),diagnostics);
+      this.node("small","Event feed: "+(t.event_feed_status||"Unknown")+" · "+(t.confirmed_event_count??"—")+" joined or confirmed events",diagnostics);
+      this.node("small","Advisory target: "+fmt(t.policy_target," °C")+" · "+(t.policy_reason||"Unknown"),diagnostics);
+      this.node("small","Shadow setpoint (never sent): "+fmt(t.shadow_target," °C")+" · "+(t.shadow_comparison||"Unknown"),diagnostics);
+      this.node("small","Commissioning: "+(t.commissioning_status||"Unknown")+" · "+(t.commissioning_blockers||"—"),diagnostics);
+      this.node("small","Shadow audit (up to 24h): "+(t.shadow_match_minutes??0)+" min match / "+(t.shadow_change_minutes??0)+" min different / "+(t.shadow_withheld_minutes??0)+" min withheld",diagnostics);
+      this.node("small","Mean absolute setpoint difference: "+fmt(t.shadow_mean_difference," °C")+" · main reason: "+(t.shadow_top_reason||"—"),diagnostics,"muted");
+      this.node("small","Shadow reason: "+(t.shadow_reason||"Unknown"),diagnostics,"muted");
+      this.node("small","Usage: "+(t.usage_advice||"Unknown")+" · "+(t.observed_minutes??"—")+" minutes",diagnostics);
+      if(t.lid_warning==="check_lid")this.node("p","Check hot tub lid — left open after use",card,"error");
+      this.node("small","Last 30 days: "+(t.usage_count??"—")+" observed sessions · "+(t.usage_total_minutes??"—")+" minutes",diagnostics);
+      this.node("small","Spa communication: "+(t.spa_status||"Unknown")+" · packet age "+fmt(t.spa_packet_age,"s"),diagnostics);
+      this.node("small","Physical setpoint: "+fmt(t.spa_physical_target," °C")+" · HA agreement: "+(t.spa_target_agreement||"Unknown"),diagnostics);
+      this.node("small","Calibration: "+(t.cooling_count??"—")+" qualified cooling / "+(t.heating_count??"—")+" qualified heating · "+(t.stored_calibration_count??"—")+" stored · "+(t.calibration_profile||"unknown"),diagnostics,"muted");
+      this.node("small","Thermal validation: "+(t.validation_status||"Unknown"),diagnostics);
+      this.node("small","Live model validation (30 min): cooling "+(t.validation_cooling_count??0)+" / heating "+(t.validation_heating_count??0)+" · mean absolute error "+fmt(t.validation_cooling_mae,"°C")+" / "+fmt(t.validation_heating_mae,"°C"),diagnostics,"muted");
+      this.node("small","Prediction bias (actual − predicted): cooling "+fmt(t.validation_cooling_bias,"°C")+" / heating "+fmt(t.validation_heating_bias,"°C"),diagnostics,"muted");
+      this.node("small","Thermostat learning: "+(t.hysteresis_status||"Unknown")+" · "+(t.hysteresis_start_count??"—")+" starts / "+(t.hysteresis_stop_count??"—")+" stops",diagnostics);
+      this.node("small","Observed target minus water: start "+fmt(t.hysteresis_start_offset," °C")+" · stop "+fmt(t.hysteresis_stop_offset," °C"),diagnostics,"muted");
+      this.node("small","Forecast protection: "+(t.forecast_blocking_reason||"Unknown"),diagnostics);
+    }
+    this.node("p",p.paused?"Schedule paused":"Schedule enabled",card);
+    const controls=this.node("div",null,card,"actions");
+    const active=p.active_session;
+    const upcoming=p.next_session;
+    for(const [label,cmd] of [["Extend +15","extend"],["End session","end"],["Skip next","skip_next"],["Boost","boost"],[p.paused?"Resume":"Pause",p.paused?"resume":"pause"]]){
+      this.button(label,controls,()=>{
+        if((cmd==="end"||cmd==="skip_next")&&!window.confirm(label+"?"))return;
+        this.command(cmd);
+      },(p.paused && !["resume","end","skip_next"].includes(cmd))
+        || (["extend","end","boost"].includes(cmd) && !active)
+        || (cmd==="skip_next" && !upcoming));
+    }
+    this.button("Refresh",controls,()=>this.refresh());
+    const form=this.node("div",null,card);
+    const targetLabel=this.node("label","Target °C ",form,"field");
+    const target=this.node("input",null,targetLabel);
+    target.type="number";target.min=p.minimum_target??35.5;target.max=40;target.step=.5;target.value=this.bookingDraft.target??String(p.normal_target);
+    target.addEventListener("input",()=>{this.bookingDraft.target=target.value;});
+    const durationLabel=this.node("label","Minutes ",form,"field");
+    const duration=this.node("input",null,durationLabel);
+    duration.type="number";duration.min=5;duration.max=360;duration.step=5;duration.value=this.bookingDraft.minutes??"30";
+    duration.addEventListener("input",()=>{this.bookingDraft.minutes=duration.value;});
+    const timeLabel=this.node("label","Ready by (browser local time) ",form,"field");
+    const time=this.node("input",null,timeLabel);time.type="datetime-local";time.value=this.bookingDraft.start??"";
+    time.addEventListener("input",()=>{this.bookingDraft.start=time.value;});
+    this.draftInputs={target,minutes:duration,start:time};
+    const actions=this.node("div",null,form,"actions");
+    const args=()=>{if(!target.checkValidity()||!duration.checkValidity()||!target.value||!duration.value)throw new Error("Check target and duration");return {target:Number(target.value),minutes:Number(duration.value)};};
+    const attempt=fn=>{try{fn();}catch(e){this.error=e.message;this.render();}};
+    this.button("Use now",actions,()=>attempt(()=>this.command("use_now",args())),p.paused||Boolean(active));
+    this.button("Ready by",actions,()=>attempt(()=>{
+      const d=new Date(time.value);
+      if(!time.value||!Number.isFinite(d.getTime())||d.getTime()<=Date.now())throw new Error("Choose a future date and time");
+      this.command("ready_by",{...args(),start:d.toISOString()});
+    }),p.paused);
+    this.node("h3","Next seven days",card);
+    this.node("small","Schedule timezone: "+p.timezone,card,"muted");
+    const table=this.node("table",null,card);
+    const head=this.node("tr",null,this.node("thead",null,table));
+    for(const h of ["Date","Morning","Evening"])this.node("th",h,head);
+    const body=this.node("tbody",null,table);
+    for(const day of p.days){
+      const tr=this.node("tr",null,body);this.node("th",new Intl.DateTimeFormat(undefined,{timeZone:"UTC",weekday:"short",day:"numeric",month:"short"}).format(new Date(day.date+"T12:00:00Z")),tr);
+      for(const slot of day.slots){
+        const cell=this.node("td",null,tr,"slot");
+        const tick=this.node("input",null,cell);tick.type="checkbox";tick.checked=slot.enabled&&!slot.cancelled;tick.disabled=this.busy||slot.cancelled;tick.setAttribute("aria-label",day.date+" "+(slot.index?"evening":"morning")+" enabled");
+        tick.addEventListener("change",()=>this.saveSlot("date",day.date,slot.index,{enabled:tick.checked},p.schedule_revision));
+        this.node("div",slot.start+" – "+slot.end,cell);
+        this.node("small",slot.target+" °C"+(slot.cancelled?" · Cancelled":!slot.enabled?" · Off":slot.overridden?" · Date override":""),cell,"muted");
+        if(slot.effective_end)this.node("small","Ends "+slot.effective_end.slice(11,16),cell,"muted");
+        this.button("Edit date",cell,()=>this.editSlot(slot,day.date,"date"));
+      }
+      for(const extra of day.extra){
+        const row=this.node("tr",null,body);this.node("td","Extra",row);
+        const cell=this.node("td",extra.start.slice(11,16)+" – "+extra.end.slice(11,16)+" · "+extra.target+" °C",row);cell.colSpan=2;
+      }
+    }
+    const details=this.disclosure(card,"week","Edit usual repeating week");
+    const names=["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
+    for(const slot of p.week){
+      const row=this.node("div",null,details,"field");
+      this.node("span",names[slot.day]+" "+(slot.index?"PM":"AM")+" · "+(slot.enabled?slot.start+" · "+slot.target+" °C":"Off"),row);
+      this.button("Edit",row,()=>this.editSlot(slot,slot.day,"week"));
+    }
+    if(focusedDraft)this.draftInputs[focusedDraft]?.focus({preventScroll:true});
+  }
+}
+if(!customElements.get("hottub-manager-card"))customElements.define("hottub-manager-card",HotTubManagerCard);
+window.customCards=window.customCards||[];
+if(!window.customCards.some(c=>c.type==="hottub-manager-card"))window.customCards.push({type:"hottub-manager-card",name:"Hot Tub Manager",description:"Read-only heating and session planning preview"});
