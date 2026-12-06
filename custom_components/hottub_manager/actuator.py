@@ -104,3 +104,36 @@ class Actuator:
             except Exception:
                 self.faulted=True
                 return Result("write_uncertain",op)
+
+    async def reconcile(self,operation,actor,expected_target,review_authorize):
+        """Read-only, explicitly reviewed resolution; never send or replay a write.
+
+        The caller must authenticate the actor and independently establish that
+        no previous command is still in flight and automatic writers are stopped.
+        A successful review clears this actuator's latch but does not commission it.
+        """
+        async with self.lock:
+            if (not isinstance(operation,str) or not operation or
+                    not isinstance(actor,str) or not actor or
+                    type(expected_target) not in (int,float) or not isfinite(expected_target)):
+                return Result("invalid_review")
+            try:
+                record=await self.journal.inspect_pending()
+                if record is None or record["operation"]!=operation:
+                    return Result("review_operation_changed")
+                if await review_authorize(actor,operation) is not True:
+                    return Result("review_not_authorized")
+                reading=await asyncio.wait_for(self.transport.read(),self.timeout)
+                if not valid(reading,expected_target) or abs(reading.target-expected_target)>1e-6:
+                    return Result("physical_target_changed",operation)
+                if await review_authorize(actor,operation) is not True:
+                    return Result("review_not_authorized",operation)
+                await self.journal.reconcile(operation,reading.target,actor)
+            except asyncio.CancelledError:
+                self.faulted=True
+                raise
+            except Exception:
+                self.faulted=True
+                return Result("review_failed",operation)
+            self.faulted=False
+            return Result("manually_reconciled",operation)
