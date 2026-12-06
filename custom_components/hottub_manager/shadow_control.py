@@ -12,7 +12,7 @@ class Shadow:
 
 def shadow(now, *, physical, grid, feed, event_down, paused, active_target,
            advice, water, session_target, occupied=False, pulse=False, boost=False,
-           native_down_configured=False, economic_target=None, use_blocks=False, scheduled_pulse=False):
+           native_down_configured=False, economic_target=None, use_blocks=False, scheduled_pulse=False, boundary_pending=False):
     """Only use validated physical readback and explicit grid clearance.
     A duty-cycle plan is not a thermostat program: shadow preheat is a
     bounded hypothesis, recomputed each refresh, not a command.
@@ -42,6 +42,8 @@ def shadow(now, *, physical, grid, feed, event_down, paused, active_target,
             if start is not None and (not isinstance(start,datetime) or start.tzinfo is None or start.utcoffset() is None):
                 return Shadow(None,"invalid_plan_time","withheld")
             if use_blocks:
+                if boundary_pending is True:
+                    return Shadow(None,"awaiting_next_planning_interval","withheld")
                 planned=economic_target
             elif start is not None and start<=now:
                 if type(water) not in (int,float) or not isfinite(water) or not 28<=water<=40 or type(session_target) not in (int,float) or not isfinite(session_target) or not 28<=session_target<=40:

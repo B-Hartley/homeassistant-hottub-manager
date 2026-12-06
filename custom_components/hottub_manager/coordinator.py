@@ -279,7 +279,8 @@ class Observer(DataUpdateCoordinator):
             paused=session_state.paused,active_target=active.target if active else None,
             advice=advice,water=water,session_target=session.target if session else None,
             occupied=activity==Activity.OCCUPIED,pulse=pulse,boost=boost,
-            native_down_configured=bool(options.get("octopus_power_down_events")),economic_target=economic_target,use_blocks=True,scheduled_pulse=scheduled_pulse)
+            native_down_configured=bool(options.get("octopus_power_down_events")),economic_target=economic_target,use_blocks=True,scheduled_pulse=scheduled_pulse,
+            boundary_pending=self.economic_blocks.boundary_pending)
         # Fixed-boundary intent already stabilizes economic decisions; do not delay safety or session decisions.
         await self.shadow_audit.observe(now.timestamp(),hypothetical,physical)
         audit=self.shadow_audit.summary(now.timestamp())

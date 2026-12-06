@@ -11,11 +11,14 @@ class EconomicBlocks:
     def __init__(self):
         self.block=None
         self.last=None
+        self.boundary_pending=False
 
     def reset(self):
         self.block=self.last=None
+        self.boundary_pending=False
 
     def update(self,now,advice,water,booking_id,session_target,*,eligible):
+        self.boundary_pending=False
         stamp=now.timestamp()
         if eligible is not True or advice.get("status")!="advisory" or not booking_id or not all(
             type(v) in (int,float) and isfinite(v) and 28<=v<=40 for v in (water,session_target)):
@@ -51,6 +54,13 @@ class EconomicBlocks:
             self.block=None
             return target
         key=(booking_id,session_target,end.timestamp(),price)
+        # At a boundary, a tiny residual interval is not a useful command
+        # window. Withhold the suggestion instead of commanding standby.
+        # Caller must distinguish this from an affirmative standby intent.
+        if duration<=30 and (self.block is None or self.block[0]!=key):
+            self.block=None
+            self.boundary_pending=True
+            return None
         if self.block is not None and self.block[0]==key:
             # A committed block ends at the original boundary, or earlier if
             # the temperature ceiling is reached. No repeated starts in this block.
