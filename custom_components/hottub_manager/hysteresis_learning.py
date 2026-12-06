@@ -49,11 +49,30 @@ def learn(observations):
 
 class LiveTransitions:
     """Bounded rolling continuity, no replay of a pre-restart transition."""
-    def __init__(self): self.samples=[]
+    def __init__(self):
+        self.samples=[]
+        self.command_transition=None
+        self.pending_change=None
     def push(self,o):
+        self.command_transition=None
         if not valid(o):
             self.samples=[]
+            self.pending_change=None
             return None
+        prev=self.samples[-1] if self.samples else None
+        if prev is None or not 0<o.timestamp-prev.timestamp<=90 or abs(o.water-prev.water)>0.5:
+            self.pending_change=None
+        else:
+            if o.target!=prev.target:
+                self.pending_change=(o.timestamp, o.target>prev.target)
+            if self.pending_change is not None:
+                stamp, raised=self.pending_change
+                if o.timestamp-stamp>120:
+                    self.pending_change=None
+                elif o.heating!=prev.heating:
+                    if o.heating==raised:
+                        self.command_transition="start" if o.heating else "stop"
+                    self.pending_change=None
         self.samples=[s for s in self.samples if 0<o.timestamp-s.timestamp<=420][-30:]+[o]
         # Count only a transition ending at the latest observation.
         if len(self.samples)<2 or self.samples[-2].heating==o.heating:
