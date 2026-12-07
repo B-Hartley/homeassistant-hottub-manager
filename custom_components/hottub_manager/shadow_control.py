@@ -19,7 +19,15 @@ def shadow(now, *, physical, grid, feed, event_down, paused, active_target,
     """
     current=physical.get("spa_physical_target")
     if physical.get("spa_status")!="fresh_high_range" or physical.get("spa_target_agreement")!="match" or type(current) not in (int,float) or not isfinite(current):
-        return Shadow(None,"physical_readback_unverified","withheld")
+        status=physical.get("spa_status")
+        agreement=physical.get("spa_target_agreement")
+        if status in ("snapshot_unavailable","stale_packet","disconnected","unsupported_range_or_scale"):
+            reason="physical_"+status
+        elif status=="fresh_high_range" and agreement in ("mismatch","unknown"):
+            reason="physical_target_"+agreement
+        else:
+            reason="physical_readback_unverified"
+        return Shadow(None,reason,"withheld")
     if grid.outage=="unknown" or grid.power_down=="unknown" or feed.status not in ("fresh","not_configured"):
         return Shadow(None,"grid_evidence_unknown","withheld")
     constrained=grid.outage=="active" or grid.power_down=="active" or event_down
@@ -36,7 +44,11 @@ def shadow(now, *, physical, grid, feed, event_down, paused, active_target,
             else:
                 return Shadow(None,"fallback_requires_validated_inputs","withheld")
         elif advice.get("status") not in ("advisory","no_booking"):
-            return Shadow(None,"economic_plan_unavailable","withheld")
+            status=advice.get("status")
+            known=("infeasible","native_rates_unavailable","native_rates_incomplete",
+                   "invalid_planning_inputs","awaiting_calibration_or_tariffs","grid_blocked_or_unknown")
+            reason="economic_"+status if status in known else "economic_plan_unavailable"
+            return Shadow(None,reason,"withheld")
         elif advice.get("status")=="advisory":
             start=advice.get("heat_start")
             if start is not None and (not isinstance(start,datetime) or start.tzinfo is None or start.utcoffset() is None):
