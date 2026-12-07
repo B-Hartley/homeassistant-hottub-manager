@@ -36,3 +36,17 @@ class ShadowTests(unittest.TestCase):
         self.assertEqual(self.check(paused=True).target,28)
     def test_invalid_increment(self):
         self.assertIsNone(self.check(active_target=38.3).target)
+
+    def test_specific_physical_reasons_and_recovery(self):
+        for status in ("snapshot_unavailable","stale_packet","disconnected","unsupported_range_or_scale"):
+            result=self.check(physical={"spa_status":status})
+            self.assertEqual((result.reason,result.comparison),("physical_"+status,"withheld"))
+            self.assertIsNone(result.target)
+        p={**self.args["physical"],"spa_target_agreement":"mismatch"}
+        self.assertEqual(self.check(physical=p).reason,"physical_target_mismatch")
+        self.assertEqual(self.check().target,38.5)
+    def test_specific_economic_reasons(self):
+        for status in ("infeasible","native_rates_unavailable","native_rates_incomplete",
+                       "invalid_planning_inputs","awaiting_calibration_or_tariffs","grid_blocked_or_unknown"):
+            result=self.check(advice={"status":status})
+            self.assertEqual((result.reason,result.target),("economic_"+status,None))
