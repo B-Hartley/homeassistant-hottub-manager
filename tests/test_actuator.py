@@ -22,6 +22,12 @@ class Journal:
         return None if self.record is None else dict(zip(('operation','target'),self.record))
     async def begin(self,op,target): self.record=(op,target)
     async def complete(self,op,outcome): self.record=None
+    async def resolve_reviewed(self,op,observed,actor):
+        assert self.record[0]==op
+        outcome='reviewed_target_matches' if self.record[1]==observed else 'reviewed_target_differs'
+        self.review=(op,observed,actor,outcome)
+        self.record=None
+        return outcome
 
 async def yes(decision): return True
 async def no(decision): return False
@@ -128,4 +134,46 @@ class ActuatorTests(unittest.IsolatedAsyncioTestCase):
         self.a.faulted=True
         self.assertEqual((await self.a.inspect_recovery()).status,"fault_latched")
         self.assertTrue(self.a.faulted)
+        self.assertEqual(self.t.writes,[])
+
+    async def test_review_does_not_rearm_or_resend(self):
+        await self.j.begin("old",38.5)
+        result=await self.a.review_recovery("old",28,"admin",yes)
+        self.assertEqual(result.status,"reviewed_target_differs")
+        self.assertEqual(self.j.review,("old",28,"admin","reviewed_target_differs"))
+        self.assertFalse(await self.j.pending())
+        self.assertEqual((await self.a.apply(self.d)).status,"fault_latched")
+        self.assertEqual(self.t.writes,[])
+
+    async def test_review_rejects_stale_selection(self):
+        await self.j.begin("old",38.5)
+        self.assertEqual((await self.a.review_recovery("other",28,"admin",yes)).status,"recovery_operation_changed")
+        self.assertEqual((await self.a.review_recovery("old",29,"admin",yes)).status,"recovery_target_changed")
+        self.assertTrue(await self.j.pending())
+        self.assertEqual(self.t.writes,[])
+
+    async def test_review_permission_rechecked(self):
+        await self.j.begin("old",38.5)
+        calls=[]
+        async def auth(actor):
+            calls.append(actor)
+            return len(calls)==1
+        self.assertEqual((await self.a.review_recovery("old",28,"admin",auth)).status,"recovery_unauthorized")
+        self.assertTrue(await self.j.pending())
+        self.assertEqual(self.t.writes,[])
+
+    async def test_review_stale_reading(self):
+        await self.j.begin("old",38.5)
+        self.t.reading=replace(self.t.reading,fresh=False)
+        self.assertEqual((await self.a.review_recovery("old",28,"admin",yes)).status,"recovery_readback_unavailable")
+        self.assertTrue(await self.j.pending())
+
+    async def test_review_storage_failure_keeps_latch(self):
+        await self.j.begin("old",38.5)
+        async def broken(*args):
+            raise OSError("save failed")
+        self.j.resolve_reviewed=broken
+        self.assertEqual((await self.a.review_recovery("old",28,"admin",yes)).status,"recovery_review_uncertain")
+        self.assertTrue(self.a.faulted)
+        self.assertTrue(await self.j.pending())
         self.assertEqual(self.t.writes,[])
