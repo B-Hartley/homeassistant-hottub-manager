@@ -1,4 +1,19 @@
 # Temperature actuator preview
-A transport-independent asynchronous adapter serializes writes, requires explicit policy permission and a second authorization check before sending, validates Celsius range and increments, avoids redundant writes, journals intent before sending, and requires fresh matching device readback. Uncertain results latch a fault and leave the journal pending. Restart with unresolved intent inhibits further commands. There is deliberately no automatic retry or journal clearing procedure in this milestone.
 
-The actual Spa Client transport and HA service call are not implemented or registered. A service returning successfully or optimistic entity state is not sufficient proof of physical acknowledgement. The future transport must verify source freshness and actual readback, guard against configuration changes and distinguish its own updates from genuine external gestures. The authorization callback must re-evaluate current commissioning, grid and session constraints. There remains an unavoidable race between final authorization and device transmission; native spa safety remains authoritative. The integration is still read-only. Tests use a fake transport and journal, not real hardware or HA storage.
+The integration remains observation-only. The actuator, physical frame transport, HA service bridge and single-command supervised harness are implemented as isolated foundations, not connected to a running HA writer.
+
+## Command and recovery contract
+
+- Serialize commands and reject redundant targets. Validate current physical Celsius readback, range and increment. Check policy authorization before durable intent and again before transmission.
+- Persist one pending operation before transmission. Re-read the physical target after saving intent for every command; do not overwrite a competing change. A successful HA service return alone is not physical acknowledgement.
+- Require fresh, matching post-send device readback. Uncertain write, cancellation, journal read failure or ambiguous save inhibits subsequent commands. Never blindly retry.
+- On restart a pending record blocks writes. Read-only recovery inspection distinguishes matching, differing and unavailable physical targets without asserting causality.
+- An explicit recovery review names the pending operation and expected observed target, checks independently authenticated administrator authorization before and after fresh readback, and persists the requested and observed targets, reviewer and reviewed outcome.
+- Review does not rearm the running actuator or transmit a command. The next runtime must maintain an independently durable commissioning/arming gate across reloads and restarts. A cleared pending record is not permission to resume.
+- The latest review is stored as the journal's last outcome, not as an unlimited audit history. Storage or identity failure must remain fail-closed.
+
+## Remaining integration work
+
+Connect a single serialized runtime, pin the source config entry and physical provider identity, supply an authenticated administrator and independent writer-suspension/grid/occupancy evidence, and ensure unload/reload cancels permits and prevents concurrent writers. Keep normal observer setup free of physical service calls. Initial supervised testing is a one-off downward half-degree change only. No automated heating is authorized by these tests.
+
+A race remains between the final check and device transmission; native spa safety remains authoritative. Isolated tests use fake transport and journal objects; real HA storage, installed lifecycle and supervised physical acknowledgement require further acceptance.
