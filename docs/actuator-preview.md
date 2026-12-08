@@ -17,3 +17,7 @@ The integration remains observation-only. The actuator, physical frame transport
 Connect a single serialized runtime, pin the source config entry and physical provider identity, supply an authenticated administrator and independent writer-suspension/grid/occupancy evidence, and ensure unload/reload cancels permits and prevents concurrent writers. Keep normal observer setup free of physical service calls. Initial supervised testing is a one-off downward half-degree change only. No automated heating is authorized by these tests.
 
 A race remains between the final check and device transmission; native spa safety remains authoritative. Isolated tests use fake transport and journal objects; real HA storage, installed lifecycle and supervised physical acknowledgement require further acceptance.
+
+## HA lifecycle preview
+
+The manager owns a lazy, separate pinned control source and one runtime per entry. Ordinary setup never creates a writer. The administrator planner snapshot exposes read-only controller status; unavailable physical sources and journal errors do not prevent observation. Unload closes ownership before forwarding platform unload; a failed platform unload leaves the controller closed rather than rearming. No physical command service is registered. Independent evidence callbacks deliberately deny commissioning until the actual authorization and writer-suspension adapters are implemented.

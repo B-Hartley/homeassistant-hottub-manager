@@ -86,6 +86,8 @@ def register(hass):
         result["minimum_target"]=source_config(entry)["finish_threshold"]
         from .telemetry import telemetry
         result["telemetry"]=telemetry(observer.data,observer.last_update_success,entry.options.get("currency","GBP"))
+        owner=getattr(observer,"controller_owner",None)
+        result["controller"]=await owner.status() if owner is not None else {"state":"not_initialized","physical_commands_enabled":False}
         result["mode"]="observe_only"
         return result
     hass.services.async_register(DOMAIN,"planner_snapshot",planner_snapshot,

@@ -3,7 +3,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.config_entries import ConfigEntryState
 from .spa_frames import provider
 
-def create_frame_provider(hass,entity_id):
+def create_frame_provider(hass,entity_id,*,follow_replacements=True):
     registry=er.async_get(hass)
     source_entry_id=None
     def resolve():
@@ -28,4 +28,4 @@ def create_frame_provider(hass,entity_id):
         return client
     # The observer sends no commands. It can resume after a source reload,
     # while the default provider used by any control transport stays pinned.
-    return provider(resolve,follow_replacements=True)
+    return provider(resolve,follow_replacements=follow_replacements)
