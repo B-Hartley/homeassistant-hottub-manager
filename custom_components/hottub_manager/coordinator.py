@@ -249,9 +249,19 @@ class Observer(DataUpdateCoordinator):
                         band=Hysteresis(switching["hysteresis_start_offset"],switching["hysteresis_stop_offset"])
                     except ValueError:
                         pass
+                # Reuse only a continuous, still eligible observer commitment.
+                committed=self.economic_blocks.block if (
+                    self.economic_blocks.last is not None
+                    and 0<now.timestamp()-self.economic_blocks.last<=90
+                    and signals.people is False and signals.jets is False and signals.lid=="closed"
+                    and not session_state.paused
+                    and physical["spa_status"]=="fresh_high_range"
+                    and physical["spa_target_agreement"]=="match"
+                    and grid.outage=="clear" and (grid.power_down=="clear" or native_clear)
+                ) else None
                 advice=await self.hass.async_add_executor_job(partial(
                     forecast,thermal,water,ambient,now,upcoming,self.hass.config.time_zone,cheap if cheap is not None else 0,
-                    standard if standard is not None else 0,feed.events,None,28,native_rates,heating=heating,band=band))
+                    standard if standard is not None else 0,feed.events,None,28,native_rates,heating=heating,band=band,committed=committed))
             except ValueError:
                 advice={"status":"invalid_planning_inputs","target":None,"cost":None,"heat_start":None}
         if not grid_blocked and advice["status"] in ("awaiting_calibration_or_tariffs","native_rates_incomplete","invalid_planning_inputs"):
