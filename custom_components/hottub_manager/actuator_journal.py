@@ -41,3 +41,18 @@ class Journal:
             raise RuntimeError("Unexpected completion")
         await self.store.async_save({"pending":None,"last_operation":operation,"outcome":outcome})
         self.record=None
+
+    async def resolve_reviewed(self,operation,observed_target,actor):
+        """Archive the observed outcome, not an inferred command acknowledgement."""
+        record=await self.pending_record()
+        if (record is None or record["operation"]!=operation
+                or not isinstance(actor,str) or not actor.strip()):
+            raise ValueError("Invalid recovery review")
+        validate_record({"operation":operation,"target":observed_target})
+        outcome=("reviewed_target_matches" if abs(record["target"]-observed_target)<1e-6
+                 else "reviewed_target_differs")
+        await self.store.async_save({"pending":None,"last_operation":operation,
+            "outcome":outcome,"requested_target":record["target"],
+            "observed_target":observed_target,"reviewed_by":actor})
+        self.record=None
+        return outcome
