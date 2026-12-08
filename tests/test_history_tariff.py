@@ -66,6 +66,48 @@ class TariffTests(unittest.TestCase):
     def test_invalid_price(self):
         with self.assertRaises(ValueError): optimize(self.m,37,[Interval(1,10,-1)])
 
+    def test_short_first_interval_can_be_essential_to_deadline(self):
+        model=ThermalModel(.01,3,3)
+        intervals=[Interval(1/120,8,.1),
+                   Interval(11/60,8,.4,True,38.5,None,39)]
+        # Off and on initially share a 0.1-degree bucket. Discarding the
+        # slightly dearer warm path makes an achievable arrival look impossible.
+        p=optimize(model,38,intervals)
+        self.assertIsNotNone(p)
+        self.assertGreater(p.heating_hours[0],0)
+        self.assertGreaterEqual(p.temperatures[-1],38.5)
+        self.assertLessEqual(p.temperatures[-1],39)
+        self.assertAlmostEqual(p.temperatures[-1],
+            model.temperature(38,8,sum(i.hours for i in intervals),1))
+
+    def test_free_heat_must_preserve_cool_path_for_upper_limit(self):
+        model=ThermalModel(.01,3,3)
+        intervals=[Interval(1/120,8,0),
+                   Interval(1/120,8,.4,False,38,None,38.5)]
+        # With free heat, preferring the warmest equal-cost path erases
+        # the coast-only trajectory that respects the next comfort ceiling.
+        p=optimize(model,38.505,intervals)
+        self.assertIsNotNone(p)
+        self.assertEqual(p.heating_hours,(0,0))
+        self.assertLessEqual(p.temperatures[-1],38.5)
+        self.assertGreaterEqual(p.temperatures[-1],38)
+
+    def test_refinement_cannot_heat_during_block_to_make_arrival_feasible(self):
+        model=ThermalModel(.01,3,3)
+        intervals=[Interval(1/120,8,.1),
+                   Interval(11/60,8,.4,False,38.5,None,39)]
+        self.assertIsNone(optimize(model,38,intervals))
+
+    def test_active_comfort_cannot_dip_before_late_heat(self):
+        model=ThermalModel(.01,3,3)
+        interval=Interval(.25,8,.4,True,38,None,39,
+                          minimum_during=38,maximum_during=39)
+        p=optimize(model,38.01,[interval])
+        self.assertIsNotNone(p)
+        coast=model.temperature(38.01,8,interval.hours-p.heating_hours[0])
+        self.assertGreaterEqual(min(38.01,coast,p.temperatures[0]),38)
+        self.assertLessEqual(max(38.01,coast,p.temperatures[0]),39)
+
     def test_no_accumulated_rounding_loss(self):
         model=ThermalModel(.008,2.4,3)
         p=optimize(model,38.03,[Interval(.25,10,.3,False)]*48)

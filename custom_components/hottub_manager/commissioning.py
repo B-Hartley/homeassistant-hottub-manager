@@ -1,5 +1,5 @@
 """Advisory readiness checklist, never an authorization to write."""
-def readiness(validation,audit,physical,grid,feed,event_down,native_down,tariff_status,hysteresis):
+def readiness(validation,audit,physical,grid,feed,event_down,native_down,tariff_status,hysteresis,*,maintenance_forecast=None):
     blockers=[]
     if validation.get("validation_status")!="within_provisional_limits":
         blockers.append("thermal_validation")
@@ -14,7 +14,7 @@ def readiness(validation,audit,physical,grid,feed,event_down,native_down,tariff_
     if (grid.outage!="clear" or event_down or feed.status not in ("fresh","not_configured")
             or not (grid.power_down=="clear" or (grid.power_down=="not_configured" and native_down and feed.status=="fresh"))):
         blockers.append("grid_clearance")
-    if tariff_status not in ("advisory","active_session","no_booking"):
+    if tariff_status not in ("advisory","active_session","no_booking") or maintenance_forecast=="infeasible":
         blockers.append("tariff_forecast")
     if hysteresis.get("hysteresis_status")!="provisional":
         blockers.append("thermostat_switching")

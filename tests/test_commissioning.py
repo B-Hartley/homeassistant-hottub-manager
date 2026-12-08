@@ -11,6 +11,11 @@ class ReadinessTests(unittest.TestCase):
         self.assertEqual(self.check()["commissioning_status"],"review_required")
     def test_inconsistent_switching(self):
         self.assertIn("thermostat_switching",self.check(hysteresis={"hysteresis_status":"inconsistent"})["commissioning_blockers"])
+    def test_active_session_does_not_hide_infeasible_maintenance(self):
+        result=self.check(tariff_status="active_session",maintenance_forecast="infeasible")
+        self.assertEqual(result["commissioning_status"],"collecting_or_blocked")
+        self.assertIn("tariff_forecast",result["commissioning_blockers"])
+        self.assertEqual(self.check(tariff_status="active_session",maintenance_forecast="modeled")["commissioning_status"],"review_required")
     def test_blocked(self):
         r=self.check(audit={"shadow_audit_minutes":20,"shadow_withheld_minutes":20},event_down=True)
         self.assertIn("shadow_coverage",r["commissioning_blockers"])

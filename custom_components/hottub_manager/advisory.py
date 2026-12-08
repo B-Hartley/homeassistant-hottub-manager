@@ -63,8 +63,15 @@ def forecast(model, water, ambient, now, sessions, zone, cheap, standard,
         if active is not None and lower is None and tariff.allowed:
             lower=max(standby,active.target-.5)
             upper=min(40,active.target+.5)
+        # Active shadow policy holds the requested comfort target. Forecast
+        # that same thermostat program rather than inventing higher targets
+        # to overcome its deadband. A blocked interval still requests standby.
+        fixed=active.target if active is not None and band is not None else None
+        minimum=max(standby,active.target-.5) if active is not None and tariff.allowed else None
+        maximum=min(40,active.target+.5) if active is not None and tariff.allowed else None
         intervals.append(Interval((b-a).total_seconds()/3600,ambient,tariff.price,
-                         tariff.allowed and tariff.preheat_eligible,lower,loss,upper))
+                         tariff.allowed and tariff.preheat_eligible,lower,loss,upper,
+                         fixed,minimum,maximum))
     def solve(rows):
         if band is not None:
             return optimize_thermostat(model,water,rows,heating,band,standby=standby)
@@ -87,7 +94,8 @@ def forecast(model, water, ambient, now, sessions, zone, cheap, standard,
     if plan is None:
         return {"status":"active_session" if current else "infeasible",
                 "target":current.target if current else None,"cost":None,"heat_start":None,
-                "maintenance_forecast":"infeasible"}
+                "maintenance_forecast":"infeasible",
+                "method":"thermostat" if band is not None else "ideal_duty"}
     first=next((i for i,h in enumerate(plan.heating_hours) if h>0),None)
     start=(points[first] if plan.targets else points[first+1]-timedelta(hours=plan.heating_hours[first])) if first is not None else None
     # Model duty cannot be translated safely into a physical thermostat target.

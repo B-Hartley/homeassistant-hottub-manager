@@ -22,6 +22,16 @@ class TelemetryTests(unittest.TestCase):
     def test_allowlist(self):
         self.assertNotIn("private_entity",telemetry({"private_entity":"secret"},True))
 
+    def test_heating_preserves_boolean_evidence_and_unknown(self):
+        for value in (True,False):
+            with self.subTest(value=value):
+                self.assertIs(telemetry({"heating":value},True)["heating"],value)
+                self.assertIsNone(telemetry({"heating":value},False)["heating"])
+        for value in (None,0,1,"heat","off"):
+            with self.subTest(invalid=value):
+                self.assertIsNone(telemetry({"heating":value},True)["heating"])
+        self.assertIsNone(telemetry({},True)["heating"])
+
     def test_calibration_diagnostics(self):
         data={"stored_calibration_count":8,"calibration_profile":"closed",
               "forecast_blocking_reason":"joined_power_down_active"}
@@ -29,6 +39,13 @@ class TelemetryTests(unittest.TestCase):
         for key,value in data.items():
             self.assertEqual(r[key],value)
         for key in data:
+            self.assertIsNone(telemetry(data,False)[key])
+
+    def test_session_forecast_limits_are_not_hidden_by_active_status(self):
+        data={"tariff_status":"active_session","forecast_method":"thermostat",
+              "forecast_maintenance":"infeasible"}
+        for key,value in data.items():
+            self.assertEqual(telemetry(data,True)[key],value)
             self.assertIsNone(telemetry(data,False)[key])
 
     def test_withheld_reasons_are_sanitized(self):

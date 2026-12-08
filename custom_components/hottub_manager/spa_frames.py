@@ -26,8 +26,14 @@ def decode_frame(raw):
     except (KeyError,TypeError,ValueError):
         return None
 
-def provider(resolve):
-    """resolve returns the currently loaded upstream client, never a stale instance."""
+def provider(resolve, *, follow_replacements=False):
+    """Read the currently loaded client while preserving source continuity.
+
+    Control callers keep the default pinned identity: a replacement must never
+    acknowledge a command sent by the previous client. Read-only observation
+    may follow a replacement after returning one unavailable sample to break
+    partially collected learning and validation windows.
+    """
     identity=None
     last_sequence=None
     async def frames():
@@ -38,7 +44,11 @@ def provider(resolve):
         if identity is None:
             identity=client
         if client is not identity:
-            # A reload invalidates the transport; reconstruct after review.
+            if follow_replacements:
+                identity=client
+                last_sequence=None
+            # Even read-only callers must observe the break before accepting
+            # the replacement client, whose sequence starts a new epoch.
             return None
         getter=getattr(client,"get_control_status_snapshot",None)
         if not callable(getter):

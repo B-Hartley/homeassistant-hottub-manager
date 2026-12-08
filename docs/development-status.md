@@ -1,39 +1,38 @@
 # Current implementation status
 
-Reviewed **5 December 2026**, against `development/planner-core` at `7c7a03c2b3ea2d20768bf0882ef99f175abb9fb7`, with the narrow review corrections described below. Current packaged preview: **0.1.0-dev.13**. The review corrections are development changes, not a new commissioned release.
+Reviewed **8 December 2026**, against `main` at `cac16bf541f25f04595aafb6b46d2b3a4b4219d9` and the corrections in the [8 December review](design-review-2026-12-08.md). Current packaged preview: **0.1.0-dev.20**. The earlier [first-release scope](design-review-2026-12-05.md) remains the product boundary; its baseline findings are not a current feature inventory.
 
-**This is an observation-only integration with editable planning state. It does not yet control the thermostat, lights or messaging.** An editable booking is not proof that a physical heating command will be sent.
+**This is an observation-only integration with editable planning state. It does not control the thermostat, lights or messaging.** An accepted booking, a feasible forecast or a passing diagnostic checklist does not authorize a physical command. Existing heating automations remain responsible for operation.
 
-This page and the [design/code review](design-review-2026-12-05.md) are the current status and scope references. Earlier milestone notes remain useful implementation context, but statements that something is still missing or is already complete must be checked against this table.
+## Connected behavior and remaining limits
 
-| Area | Implemented and connected | Verification so far | Remaining acceptance work |
-| --- | --- | --- | --- |
-| Weekly planner | Fourteen slots, nine enabled defaults, independent targets, recurring edits and dated overrides; card and revision-checked services connected | Pure schedule, overlap, DST and snapshot tests | Direct visible ticks; consistent home-time input; one-off edit/cancel and undo skip; mobile/browser validation |
-| Session actions | Use Now, Ready By, Extend, End, Skip and Pause change persisted planning state | Pure reducer tests; new card behavior tests | Retention/pruning, uniform temperature validation, HA storage/service/lifecycle tests and ordinary-user permissions |
-| Heat/cooling model | Qualified episode collection, stored calibration, history import adapter and provisional learned forecasts connected to observer | Pure thermal, episode, history-normalization and prospective-validation tests | Actual HA adapter tests, robust fallback and achievable thermostat-plan validation |
-| Tariff planner | Native/fixed rates, event inputs, no-booking overnight eligibility and provisional cost timeline connected | Pure tariff/event tests; review reproductions | Upper arrival comfort limit; Power Up policy when no price is supplied; full-session constraints and setpoint-based planning |
-| Physical observation | Fresh Spa Client snapshot provider used for read-only diagnostics | Simulated frame/freshness tests | Precisely supported Spa Client version/contract and reload/reconnection acceptance |
-| Actual control | Policy, journal, actuator, transport and supervised-test components exist | Isolated simulated tests | A single connected runtime, current evidence checks, real HA tests, supervised command/readback and recovery validation |
-| Manual gestures and start pulse | Pure recognition/session rules and observer diagnostics exist | Pure threshold, expiry and interruption tests | Exclusive-controller attribution, durable command ownership/restoration and runtime wiring |
-| Telegram | Parser, authorization/replay reducer and status formatter exist | Pure tests only | Trusted HA event adapter, local allowlist, replies and exact legacy hot-tub command parity |
-| Lights and maintenance | Lighting intentions, chlorine acknowledgement and due-status calculation exist | Pure tests only | Actual light ownership/cleanup, existing maintenance-date import and required reminders |
-| Filtration | Intentionally remains with firmware and Spa Client | No manager write path | Retain native schedules in migration checklist |
+| Area | Implemented and connected | Verification and remaining acceptance work |
+| --- | --- | --- |
+| Planner | Fourteen weekly slots with visible use checkboxes, per-slot targets, dated overrides, persisted sessions, revision-checked edits and separate active/next records | Pure schedule, retention, overlap, DST and card tests. Complete ordinary household permissions, browser/home-timezone behavior and one-off/skip-undo journeys before release. |
+| Frontend package | The component includes its JavaScript and an admin sidebar dashboard. Storage-mode resources are registered/migrated automatically; unrelated resources are retained. YAML resources need the documented manual URL. | Resource, failure-isolation and package tests. Real-browser rendering and HA frontend lifecycle acceptance remain. |
+| Thermal estimates | Opted-in live collection, bounded stored calibration, explicit Recorder import, fallback estimates and prospective validation | Live collection now requires fresh matching High-range physical evidence. Isolated coordinator tests exercise real collectors/stores. Imported assumptions, temperature quantization/mixing and validation residuals still limit confidence. |
+| Economic forecast | Native/repeating/fixed rates, confirmed power events, unused-night guard, arrival limits and constraints through session ends | Ideal-duty mode remains a model estimate. With sufficient switching evidence, thermostat mode uses explicit setpoints. Bounded search can still miss a feasible or cheaper path. |
+| Ordinary session comfort | Thermostat forecasts retain the fixed session policy target; comfort bounds apply inside active intervals as well as at their ends | Infeasible maintenance is reported instead of assuming a higher occupied setpoint. Power Down remains higher priority. Pulse and boost intents are still outside this forecast. |
+| Shadow decisions | Read-only policy/economic/pulse suggestions, comparison with physical setpoint, rolling audit and precise withheld causes | Fixed ideal-duty blocks can intentionally differ from a later forecast until their current boundary. No transport is invoked. Full forecast/shadow/actuator consistency remains a commissioning requirement. |
+| Physical observation | Supported Spa Client snapshot validation, freshness/range/setpoint agreement and recovery after replacement of the same source entry | Frame and actual-coordinator regressions preserve a continuity break. Default control-provider identity remains pinned. Hardware/network outages still suppress observation. |
+| Actual control | Policy, journal, actuator, transport and supervised-test components exist as separate foundations | No connected writer. Still requires one serialized runtime, durable recovery, matching-HA lifecycle tests and supervised physical acceptance. |
+| Manual gestures and pulse | Pure ownership/session rules and observer diagnostics | Exclusive-controller attribution, durable restoration and live adapter wiring remain. A setpoint-associated transition does not satisfy natural-switching evidence. |
+| Telegram, lights, maintenance | Pure parsing, authorization/replay, status, lighting and maintenance foundations | Trusted HA adapters, local allowlists, ownership cleanup, existing record import and legacy behavior parity remain before removing old automations. |
+| Filtration | Intentionally remains with firmware and Spa Client | No manager scheduler or pump control is added. Shower control remains excluded. |
 
-## Corrections made during the review
+## Verification boundary
 
-- Booking drafts and focused input survive a card refresh.
-- End applies only to an active session. Skip next selects a future booking and preserves the current session's temporary request.
-- The snapshot supplies separate current and next sessions, including an active session that began yesterday. Card actions use those fields.
-- Clearing the optional outside-temperature mapping is handled without calling HA with a null entity ID.
-- Initial setup uses the same preference/half-degree-target validation as the options flow.
-- Card behavior tests run in the existing CI jobs as well as JavaScript syntax checks.
+The fast suite includes Python logic tests, JavaScript behavior tests with a small DOM harness, compilation/syntax checks and deterministic package construction. The new observer tests run the actual coordinator refresh, stores and collectors while replacing HA boundaries; they assert no HA service writes.
 
-The baseline suite passed **339 Python tests**. After these corrections, **349 Python tests and 7 Node card tests** pass locally. Compilation, JavaScript syntax and preview-package construction also pass. The card tests use a small DOM test harness; they do not certify visual layout. No real Home Assistant integration test suite or physical-control acceptance test was run as part of this review.
+These are integration-boundary regressions, **not a complete installed Home Assistant environment**. Full setup, service permissions, storage failure, options reload, unload and restart tests on the supported HA version remain required before commissioning. The exact target HA package was unavailable in the review environment, so an older runtime was not substituted as evidence of current compatibility. No browser-layout or physical-actuation certification is claimed.
 
-## Next work, in order
+The diagnostic checklist remains advisory. More samples cannot resolve a policy mismatch, source outage or missing runtime wiring. No threshold was weakened in this review, and existing calibration/history was not replaced.
 
-1. Complete the core planner experience and durable state: direct ticks, time/temperature validation, occurrence editing, retention and schedule updates without resetting the runtime.
-2. Connect and test one controller path: an achievable thermostat plan, comfort bands, fallback, grid/events, manual finish, pulse recovery and physical acknowledgement.
-3. Complete required legacy compatibility, produce the local disable/retain/rollback document, and perform supervised commissioning against the candidate revision.
+## Next acceptance work
 
-Defer additional occupancy automation, advanced usage-profile models, usage analytics, battery/solar strategy and extra operating modes. Do not add shower control or water-flow inference. Keep the existing safety and recovery checks; they are necessary control behavior, not optional features.
+1. Validate the corrected preview in the installed HA runtime, including frontend registration and source reload/recovery. Separate device/network outages from manager lifecycle failures.
+2. Establish credible thermal and thermostat-switching evidence during ordinary operation; distinguish changing setpoints from natural switching and fresh packets from reliable water measurements.
+3. Connect one approved target program through shadow, durable writer and physical acknowledgment, then exercise interruption, manual override, restart and uncertain-write recovery under supervision.
+4. Complete the required Telegram/light/maintenance parity and a private disable/retain/rollback inventory before making the manager the sole controller.
+
+Keep the scope on these operating requirements. Additional analytics, predictive profiles, battery dispatch, shower control or filtration management do not close the existing acceptance gaps.

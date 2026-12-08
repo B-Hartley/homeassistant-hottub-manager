@@ -18,6 +18,9 @@ class Interval:
     required_end: float|None=None
     loss: float|None=None
     maximum_end: float|None=None
+    fixed_target: float|None=None
+    minimum_during: float|None=None
+    maximum_during: float|None=None
 
 @dataclass(frozen=True)
 class Plan:
@@ -26,17 +29,62 @@ class Plan:
     temperatures: tuple
     targets: tuple=()
 
+def _retain(states,key,plan,refine,*,prefer_warm=True):
+    """Keep cost and both temperature extremes in each bounded bucket.
+
+    A slightly warmer, more expensive path can be the only one able to
+    reach a later deadline. A cooler path can be needed for an upper
+    comfort limit. Neither is dominated merely by sharing a bucket.
+    """
+    previous=states.get(key)
+    if previous is None:
+        states[key]=(plan,)
+        return
+    cheapest=previous[0]
+    if (plan.cost<cheapest.cost-1e-10 or
+            (prefer_warm and abs(plan.cost-cheapest.cost)<=1e-10 and
+             plan.temperatures[-1]>cheapest.temperatures[-1])):
+        cheapest=plan
+    if not refine:
+        states[key]=(cheapest,)
+        return
+    candidates=previous+(plan,)
+    coolest=min(candidates,key=lambda p:(p.temperatures[-1],p.cost))
+    warmest=max(candidates,key=lambda p:(p.temperatures[-1],-p.cost))
+    retained=[]
+    for candidate in (cheapest,coolest,warmest):
+        if all(candidate is not item for item in retained):
+            retained.append(candidate)
+    states[key]=tuple(retained)
+
+def _path_bounds(interval,standby,cap):
+    """Optional comfort limits apply throughout an interval, not just its end."""
+    for limit in (interval.minimum_during,interval.maximum_during):
+        if limit is not None and (type(limit) not in (int,float) or
+                not isfinite(limit) or not standby<=limit<=cap):
+            raise ValueError("Invalid interval comfort bound")
+    lower=standby if interval.minimum_during is None else interval.minimum_during
+    upper=cap if interval.maximum_during is None else interval.maximum_during
+    if lower>upper:
+        raise ValueError("Reversed interval comfort bounds")
+    return lower,upper
+
 def optimize(model, water, intervals, *, standby=28, cap=40, step=.1):
     """Approximate minimum modeled cost among off/full-on/quarter-duty actions.
     Bucket pruning may discard useful alternatives; returned paths remain feasible.
     Heating is assumed to occur at the end of each interval.
-    Returns None if constraints cannot be met, never relaxes them silently.
+    Retry an unsuccessful search with cost and temperature extremes retained.
+    None means no feasible path was found, not proof of physical impossibility.
     """
     intervals=tuple(intervals)
+    plan=_optimize(model,water,intervals,standby,cap,step,False)
+    return plan if plan is not None else _optimize(model,water,intervals,standby,cap,step,True)
+
+def _optimize(model,water,intervals,standby,cap,step,refine):
     if not 1<=len(intervals)<=576 or not all(isfinite(x) for x in (water,standby,cap,step)) or not 0<=standby<=cap<=40 or not .05<=step<=1 or not standby<=water<=cap:
         raise ValueError("Invalid planning inputs")
     def bucket(t): return floor(t/step+1e-8)
-    states={bucket(water):Plan(0,(),())}
+    states={bucket(water):(Plan(0,(),()),)}
     for i in intervals:
         if not all(isfinite(x) for x in (i.hours,i.ambient,i.price)) or not 0<i.hours<=1 or i.price<0 or type(i.allowed) is not bool:
             raise ValueError("Invalid interval")
@@ -45,15 +93,18 @@ def optimize(model, water, intervals, *, standby=28, cap=40, step=.1):
         if i.maximum_end is not None and (not isfinite(i.maximum_end) or not standby<=i.maximum_end<=cap
                 or (i.required_end is not None and i.maximum_end<i.required_end)):
             raise ValueError("Invalid upper checkpoint")
+        if i.fixed_target is not None:
+            raise ValueError("Fixed targets require a thermostat model")
+        lower,upper=_path_bounds(i,standby,cap)
         thermal=model if i.loss is None else ThermalModel(i.loss,model.gain,model.power)
         next_states={}
-        for b,p in states.items():
+        for p in (p for group in states.values() for p in group):
             temp=p.temperatures[-1] if p.temperatures else water
             for duty in ((0,.25,.5,.75,1) if i.allowed else (0,)):
                 duration=i.hours*duty
                 coast=thermal.temperature(temp,i.ambient,i.hours-duration)
                 end=thermal.temperature(coast,i.ambient,duration,1)
-                if min(temp,coast,end)<standby-1e-8 or max(temp,coast,end)>cap+1e-8:
+                if min(temp,coast,end)<lower-1e-8 or max(temp,coast,end)>upper+1e-8:
                     continue
                 key=bucket(end)
                 if i.required_end is not None and end<i.required_end-1e-8:
@@ -61,12 +112,10 @@ def optimize(model, water, intervals, *, standby=28, cap=40, step=.1):
                 if i.maximum_end is not None and end>i.maximum_end+1e-8:
                     continue
                 cost=p.cost+duration*model.power*i.price
-                old=next_states.get(key)
-                if old is None or cost<old.cost-1e-10 or (abs(cost-old.cost)<=1e-10 and end>old.temperatures[-1]):
-                    next_states[key]=Plan(cost,p.heating_hours+(duration,),p.temperatures+(end,))
+                _retain(next_states,key,Plan(cost,p.heating_hours+(duration,),p.temperatures+(end,)),refine)
         states=next_states
         if not states: return None
-    return min(states.values(),key=lambda p:p.cost)
+    return min((p for group in states.values() for p in group),key=lambda p:p.cost)
 
 
 def optimize_thermostat(model,water,intervals,heating,band,*,standby=28,cap=40,step=.2):
@@ -75,12 +124,17 @@ def optimize_thermostat(model,water,intervals,heating,band,*,standby=28,cap=40,s
     Retain temperature AND heater state in each bucket. Use the same
     simulator for cost and temperature; no fractional-duty translation.
     A blocked interval requests standby only (native protection remains).
+    An unsuccessful cheap search gets one bounded refinement retry.
     """
-    from .thermostat_model import simulate,Hysteresis
     intervals=tuple(intervals)
+    plan=_optimize_thermostat(model,water,intervals,heating,band,standby,cap,step,False)
+    return plan if plan is not None else _optimize_thermostat(model,water,intervals,heating,band,standby,cap,step,True)
+
+def _optimize_thermostat(model,water,intervals,heating,band,standby,cap,step,refine):
+    from .thermostat_model import simulate,Hysteresis
     if not isinstance(band,Hysteresis) or type(heating) is not bool or not 1<=len(intervals)<=576 or not standby<=water<=cap<=40 or not .05<=step<=1:
         raise ValueError("Invalid thermostat planning inputs")
-    states={(floor(water/step+1e-8),heating):(Plan(0,(),(),()),water,heating)}
+    states={(floor(water/step+1e-8),heating):(Plan(0,(),(),()),)}
     for i in intervals:
         if not all(isfinite(x) for x in (i.hours,i.ambient,i.price)) or not 0<i.hours<=1 or i.price<0 or type(i.allowed) is not bool:
             raise ValueError("Invalid interval")
@@ -89,10 +143,19 @@ def optimize_thermostat(model,water,intervals,heating,band,*,standby=28,cap=40,s
                 raise ValueError("Invalid checkpoint")
         if i.required_end is not None and i.maximum_end is not None and i.required_end>i.maximum_end:
             raise ValueError("Reversed checkpoint")
+        if i.fixed_target is not None and (type(i.fixed_target) not in (int,float) or
+                not isfinite(i.fixed_target) or not standby<=i.fixed_target<=cap or
+                abs(i.fixed_target*2-round(i.fixed_target*2))>1e-8):
+            raise ValueError("Invalid fixed thermostat target")
+        lower,upper=_path_bounds(i,standby,cap)
         thermal=model if i.loss is None else ThermalModel(i.loss,model.gain,model.power)
         next_states={}
-        targets=range(round(standby*2),floor(cap*2)+1) if i.allowed else (round(standby*2),)
-        for p,temp,on in states.values():
+        targets=((round(i.fixed_target*2),) if i.fixed_target is not None else
+                 range(round(standby*2),floor(cap*2)+1)) if i.allowed else (round(standby*2),)
+        for on,p in ((key[1],p) for key,group in states.items() for p in group):
+            temp=p.temperatures[-1] if p.temperatures else water
+            if not lower-1e-8<=temp<=upper+1e-8:
+                continue
             for target in targets:
                 target=target/2
                 t=temp; h=on; used=0.; remaining=i.hours*60
@@ -100,15 +163,13 @@ def optimize_thermostat(model,water,intervals,heating,band,*,standby=28,cap=40,s
                     dt=min(1.,remaining)
                     t,h,u=simulate(thermal,t,i.ambient,target,h,dt,band)
                     used+=u;remaining-=dt
-                    if not standby-1e-8<=t<=cap+1e-8: break
-                if remaining>1e-8 or not standby-1e-8<=t<=cap+1e-8: continue
+                    if not lower-1e-8<=t<=upper+1e-8: break
+                if remaining>1e-8 or not lower-1e-8<=t<=upper+1e-8: continue
                 if i.required_end is not None and t<i.required_end-1e-8: continue
                 if i.maximum_end is not None and t>i.maximum_end+1e-8: continue
                 cost=p.cost+used/60*model.power*i.price
                 key=(floor(t/step+1e-8),h)
-                old=next_states.get(key)
-                if old is None or cost<old[0].cost-1e-10:
-                    next_states[key]=(Plan(cost,p.heating_hours+(used/60,),p.temperatures+(t,),p.targets+(target,)),t,h)
+                _retain(next_states,key,Plan(cost,p.heating_hours+(used/60,),p.temperatures+(t,),p.targets+(target,)),refine,prefer_warm=False)
         states=next_states
         if not states: return None
-    return min(states.values(),key=lambda v:v[0].cost)[0]
+    return min((p for group in states.values() for p in group),key=lambda p:p.cost)

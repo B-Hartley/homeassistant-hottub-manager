@@ -57,6 +57,56 @@ class FrontendTests(unittest.IsolatedAsyncioTestCase):
         resources.async_delete_item.assert_not_awaited()
         resources.async_create_item.assert_not_awaited()
 
+    async def test_external_resources_with_matching_paths_are_preserved(self):
+        f = self.frontend
+        external = [
+            {"id": "absolute", "url": "https://other.example"+f.LEGACY_PATH, "type": "module"},
+            {"id": "relative_origin", "url": "//other.example"+f.CARD_PATH, "type": "module"},
+            {"id": "malformed_origin", "url": "//[invalid"+f.LEGACY_PATH, "type": "module"},
+        ]
+        local = {"id": "local", "url": f.LEGACY_PATH+"?v=old#card", "type": "module"}
+        resources = SimpleNamespace(loaded=True, async_items=lambda: external+[local],
+            async_update_item=AsyncMock(), async_delete_item=AsyncMock(),
+            async_create_item=AsyncMock())
+        await f.async_register_resource(resources)
+        resources.async_update_item.assert_awaited_once_with(
+            "local", {"url": f.CARD_PATH+"?v="+f.VERSION, "res_type": "module"})
+        resources.async_delete_item.assert_not_awaited()
+        resources.async_create_item.assert_not_awaited()
+
+    async def test_external_resource_does_not_replace_local_registration(self):
+        f = self.frontend
+        resources = SimpleNamespace(loaded=True,
+            async_items=lambda: [{"id": "external", "url": "https://other.example"+f.CARD_PATH, "type": "module"}],
+            async_update_item=AsyncMock(), async_delete_item=AsyncMock(),
+            async_create_item=AsyncMock())
+        await f.async_register_resource(resources)
+        resources.async_update_item.assert_not_awaited()
+        resources.async_delete_item.assert_not_awaited()
+        resources.async_create_item.assert_awaited_once_with(
+            {"url": f.CARD_PATH+"?v="+f.VERSION, "res_type": "module"})
+
+    async def test_static_route_failure_is_nonfatal_and_retryable(self):
+        f = self.frontend
+        resources = SimpleNamespace(loaded=True, async_items=lambda: [],
+            async_create_item=AsyncMock())
+        lovelace = SimpleNamespace(resources=resources, dashboards={})
+        register_static = AsyncMock(side_effect=[RuntimeError("route unavailable"), None])
+        hass = SimpleNamespace(data={"lovelace": lovelace}, state="running",
+            http=SimpleNamespace(async_register_static_paths=register_static))
+        with self.assertLogs(f.__name__, level="ERROR") as logged:
+            await f.async_setup_frontend(hass)
+        self.assertIn("advisory backend remains available", logged.output[0])
+        self.assertNotIn("hottub_manager_frontend_started", hass.data)
+        resources.async_create_item.assert_not_awaited()
+        await f.async_setup_frontend(hass)
+        self.assertTrue(hass.data["hottub_manager_frontend_started"])
+        self.assertEqual(register_static.await_count, 2)
+        resources.async_create_item.assert_awaited_once()
+        self.assertIn(f.DASHBOARD_PATH, lovelace.dashboards)
+        await f.async_setup_frontend(hass)
+        self.assertEqual(register_static.await_count, 2)
+
     def test_dashboard_preserved_and_idempotent(self):
         f = self.frontend
         existing = object()
