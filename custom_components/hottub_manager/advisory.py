@@ -8,7 +8,7 @@ from .tariff_plan import Interval,optimize,optimize_thermostat
 from .octopus_rates import price_at
 
 def forecast(model, water, ambient, now, sessions, zone, cheap, standard,
-             events=(), profile_losses=None, standby=28, native_rates=(), *, heating=None, band=None):
+             events=(), profile_losses=None, standby=28, native_rates=(), *, heating=None, band=None, committed=None):
     """Plan through session ends within the next 24 hours, using fixed ambient.
     Session starts and ends, event edges and local tariff edges split intervals.
     No comfort heating overnight without an eligible booking.
@@ -99,6 +99,17 @@ def forecast(model, water, ambient, now, sessions, zone, cheap, standard,
             choices=(standby,session.target)
             if storage or down:
                 choices=tuple(x/2 for x in range(round(standby*2),81))
+            # A verified, already-started objective is fixed for the remainder
+            # of its original phase. Reject changed booking/tariff/event keys.
+            if start_index==0 and committed is not None:
+                key,_,target,started=committed
+                down_events=tuple(sorted((e.start.timestamp(),e.end.timestamp()) for e in events
+                    if e.confirmed and e.kind=="down" and e.end>now and e.start<=session.start))
+                reason="power_down_preparation" if down else "stored_heat" if storage else "session_target"
+                expected=(session.id,session.start.timestamp(),session.target,
+                          boundary.timestamp(),first.price,down_events,reason,"thermostat")
+                if started and key==expected and target in choices and target>standby:
+                    choices=(target,)
             for index in range(start_index,stop):
                 intervals[index]=replace(intervals[index],objective_targets=choices,
                                          objective_phase=start_index)
