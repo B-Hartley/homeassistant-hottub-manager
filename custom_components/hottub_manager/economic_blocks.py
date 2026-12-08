@@ -48,9 +48,15 @@ class EconomicBlocks:
                     or target!=advice.get("target")):
                 self.reset()
                 return None
-            self.block=None
+            # Keep the explicit thermostat target until the same fixed boundary
+            # used for ideal-duty intent. Replan immediately on a changed
+            # booking, price, permission, method, or continuity break.
+            key=("thermostat",booking_id,session_target,end.timestamp(),price)
+            if self.block is not None and self.block[0]==key:
+                return self.block[2]
+            self.block=(key,stamp,target)
             return target
-        key=(booking_id,session_target,end.timestamp(),price)
+        key=("ideal_duty",booking_id,session_target,end.timestamp(),price)
         if self.block is not None and self.block[0]==key:
             # A committed block ends at the original boundary, or earlier if
             # the temperature ceiling is reached. No repeated starts in this block.
