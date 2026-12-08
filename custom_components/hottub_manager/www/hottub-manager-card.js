@@ -232,6 +232,20 @@ class HotTubManagerCard extends HTMLElement {
       this.node("small","Observed target minus water: start "+fmt(t.hysteresis_start_offset," °C")+" · stop "+fmt(t.hysteresis_stop_offset," °C"),diagnostics,"muted");
       this.node("small","Forecast protection: "+(t.forecast_blocking_reason||"Unknown"),diagnostics);
     }
+    const controller=p.controller;
+    if(controller){
+      const section=this.disclosure(card,"controller","Controller commissioning (read-only)");
+      this.node("small","Controller: "+(controller.state||"Unknown")+" · physical commands disabled",section);
+      const checks=controller.diagnostics?.checks;
+      if(checks&&typeof checks==="object"){
+        const names={administrator:"Administrator",writers:"Competing controllers",grid:"Grid and Power Down",occupancy:"Occupancy and jets",lid:"Lid",physical:"Physical thermostat",controller:"Controller"};
+        for(const [key,issues] of Object.entries(checks)){
+          if(!Array.isArray(issues))continue;
+          this.node("small",(names[key]||key)+": "+(issues.length?issues.join("; "):"Clear"),section,issues.length?"error":"muted");
+        }
+      }
+      this.node("small","Diagnostic checks do not grant permission to control the spa.",section,"muted");
+    }
     this.node("p",p.paused?"Schedule paused":"Schedule enabled",card);
     const controls=this.node("div",null,card,"actions");
     const active=p.active_session;

@@ -21,3 +21,7 @@ A race remains between the final check and device transmission; native spa safet
 ## HA lifecycle preview
 
 The manager owns a lazy, separate pinned control source and one runtime per entry. Ordinary setup never creates a writer. The administrator planner snapshot exposes read-only controller status; unavailable physical sources and journal errors do not prevent observation. Unload closes ownership before forwarding platform unload; a failed platform unload leaves the controller closed rather than rearming. No physical command service is registered. Independent evidence callbacks deliberately deny commissioning until the actual authorization and writer-suspension adapters are implemented.
+
+## Supervised evidence diagnostics
+
+The admin planner snapshot now reports the same six evidence checks used by the supervised authorization adapter, with individual writer and grid blockers. Physical readback uses a separate read-only diagnostic frame provider, which follows source reloads after a continuity break. No transport is constructed by the diagnostics. Passing diagnostics is not permission to send a command. Writer inventory remains explicitly reviewed; normal HA state publication time is not a source heartbeat. Existing source sensors lacking trusted timestamps must be verified before a supervised test. The installation must not disable competing automations or change source configuration automatically.
