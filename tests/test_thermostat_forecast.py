@@ -13,7 +13,7 @@ class ThermostatForecastTests(unittest.TestCase):
     def test_forecast_exposes_simulated_setpoints(self):
         now=datetime(2026,12,8,17,0,tzinfo=timezone.utc)
         model=ThermalModel(.01,2.5,3)
-        band=Hysteresis(1,-.5)
+        band=Hysteresis(.5,-.5)
         session=Occurrence("a",now+timedelta(hours=1),now+timedelta(hours=1.5),38.5)
         r=forecast(model,37,10,now,[session],"Europe/London",.07,.35,heating=False,band=band)
         self.assertEqual(r["status"],"advisory")
@@ -86,7 +86,7 @@ class ThermostatForecastTests(unittest.TestCase):
     def test_ordinary_preheat_uses_only_booked_target_or_standby(self):
         now=datetime(2026,1,1,18,tzinfo=timezone.utc)
         session=Occurrence("a",now+timedelta(hours=1),now+timedelta(hours=1.5),38.5)
-        r=forecast(ThermalModel(.01,3,3),36.5,8,now,[session],
+        r=forecast(ThermalModel(.01,3,3),37.5,8,now,[session],
                    "Europe/London",.1,.4,heating=False,band=Hysteresis(.5,-.5))
         self.assertEqual(r["status"],"advisory")
         targets=[row["setpoint"] for row in r["timeline"]]
@@ -94,3 +94,11 @@ class ThermostatForecastTests(unittest.TestCase):
         self.assertTrue(all(t in (28,38.5) for t in targets))
         start=targets.index(38.5)
         self.assertTrue(all(t==38.5 for t in targets[start:]))
+
+    def test_sustained_target_does_not_hide_infeasible_arrival(self):
+        now=datetime(2026,1,1,18,tzinfo=timezone.utc)
+        session=Occurrence("a",now+timedelta(hours=1),now+timedelta(hours=1.5),38.5)
+        r=forecast(ThermalModel(.01,3,3),36.5,8,now,[session],
+                   "Europe/London",.1,.4,heating=False,band=Hysteresis(.5,-.5))
+        self.assertEqual(r["status"],"infeasible")
+        self.assertIsNone(r["cost"])
