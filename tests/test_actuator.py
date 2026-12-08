@@ -18,6 +18,8 @@ class Transport:
 class Journal:
     def __init__(self): self.record=None
     async def pending(self): return self.record is not None
+    async def pending_record(self):
+        return None if self.record is None else dict(zip(('operation','target'),self.record))
     async def begin(self,op,target): self.record=(op,target)
     async def complete(self,op,outcome): self.record=None
 
@@ -97,3 +99,33 @@ class ActuatorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.a.apply(self.d)).status,"physical_target_changed")
         self.assertEqual(self.t.writes,[])
         self.assertFalse(await self.j.pending())
+
+    async def test_recovery_matching_target_does_not_unlock_or_resend(self):
+        await self.j.begin("interrupted",38.5)
+        self.t.reading=replace(self.t.reading,target=38.5)
+        result=await self.a.inspect_recovery()
+        self.assertEqual((result.status,result.operation),("recovery_target_matches","interrupted"))
+        self.assertTrue(await self.j.pending())
+        self.assertEqual((await self.a.apply(self.d)).status,"fault_latched")
+        self.assertEqual(self.t.writes,[])
+
+    async def test_recovery_different_target_remains_uncertain(self):
+        await self.j.begin("interrupted",38.5)
+        result=await self.a.inspect_recovery()
+        self.assertEqual(result.status,"recovery_target_differs")
+        self.assertTrue(await self.j.pending())
+        self.assertTrue(self.a.faulted)
+        self.assertEqual(self.t.writes,[])
+
+    async def test_recovery_stale_readback_does_not_unlock(self):
+        await self.j.begin("interrupted",38.5)
+        self.t.reading=replace(self.t.reading,target=38.5,fresh=False)
+        self.assertEqual((await self.a.inspect_recovery()).status,"recovery_readback_unavailable")
+        self.assertTrue(await self.j.pending())
+        self.assertEqual(self.t.writes,[])
+
+    async def test_recovery_missing_record_does_not_clear_existing_fault(self):
+        self.a.faulted=True
+        self.assertEqual((await self.a.inspect_recovery()).status,"fault_latched")
+        self.assertTrue(self.a.faulted)
+        self.assertEqual(self.t.writes,[])
