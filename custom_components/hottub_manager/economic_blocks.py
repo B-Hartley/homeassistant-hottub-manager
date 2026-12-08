@@ -44,8 +44,12 @@ class EconomicBlocks:
             booking_deadline=instant(session_start) if session_start is not None else instant(rows[-1]["end"])
             if booking_deadline<=stamp:
                 raise ValueError("Expired booking")
-            down=min((instant(e.start) for e in events if e.confirmed and e.kind=="down"
-                      and stamp<instant(e.start)<=booking_deadline),default=None)
+            down_events=tuple(sorted((instant(e.start),instant(e.end)) for e in events
+                        if e.confirmed and e.kind=="down" and instant(e.end)>stamp
+                        and instant(e.start)<=booking_deadline))
+            if any(a<=stamp<b for a,b in down_events):
+                raise ValueError("Active Power Down")
+            down=down_events[0][0] if down_events else None
             first=rows[0]
             price=first["price"]
             if type(price) not in (int,float) or not isfinite(price) or price<0 or first["allowed"] is not True:
@@ -98,7 +102,7 @@ class EconomicBlocks:
                 if not temperature(endpoint):
                     raise ValueError("Missing storage temperature")
                 target=min(40,ceil(endpoint*2-1e-8)/2)
-            key=(booking_id,booking_deadline,session_target,phase_end,price,down,reason)
+            key=(booking_id,booking_deadline,session_target,phase_end,price,down_events,reason,advice.get("method"))
             if self.block is not None and self.block[0]==key and stamp<phase_end:
                 # Once heating begins, maintain the objective, including after
                 # reaching it; only native thermostat regulates heater demand.
