@@ -58,7 +58,8 @@ class EconomicBlocks:
             next_price=None
             for row in rows:
                 a,b=instant(row["start"]),instant(row["end"])
-                if a>phase_end+1e-6 or b<=phase_end or b-a>900.01:
+                if (a>phase_end+1e-6 or b<=phase_end or b-a>900.01
+                        or (phase_end>stamp and abs(a-phase_end)>1e-6)):
                     raise ValueError("Invalid forecast continuity")
                 if row["allowed"] is not True or row["price"]!=price:
                     next_price=row["price"] if row["allowed"] is True else None
@@ -92,9 +93,10 @@ class EconomicBlocks:
                     raise ValueError("Missing Power Down temperature")
                 target=min(40,ceil(endpoint*2-1e-8)/2)
             elif (phase_end<booking_deadline and type(next_price) in (int,float)
-                    and isfinite(next_price) and next_price>price and temperature(endpoint)
-                    and endpoint>session_target):
+                    and isfinite(next_price) and next_price>price):
                 reason="stored_heat"
+                if not temperature(endpoint):
+                    raise ValueError("Missing storage temperature")
                 target=min(40,ceil(endpoint*2-1e-8)/2)
             key=(booking_id,booking_deadline,session_target,phase_end,price,down,reason)
             if self.block is not None and self.block[0]==key and stamp<phase_end:
@@ -105,13 +107,17 @@ class EconomicBlocks:
                     self.block=(key,old_due,old_target,True)
                     self.reason,self.deadline=reason,phase_end
                     return old_target
-                # An unstarted objective may be replanned to a later start.
+                # Keep the original scheduled start within this phase; a
+                # later forecast cannot indefinitely defer it.
+                return None
             self.block=None
             self.reason=self.deadline=None
-            if wants_heat and stamp>=due:
-                self.block=(key,due,target,True)
-                self.reason,self.deadline=reason,phase_end
-                return target
+            if wants_heat:
+                started=stamp>=due
+                self.block=(key,due,target,started)
+                if started:
+                    self.reason,self.deadline=reason,phase_end
+                    return target
             return None
         except (KeyError,IndexError,TypeError,ValueError,OverflowError):
             self.reset()
