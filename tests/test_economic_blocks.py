@@ -39,7 +39,8 @@ class ObjectiveTests(unittest.TestCase):
         self.assertEqual(self.b.reason,"session_target")
         self.assertEqual(self.b.deadline,self.deadline.timestamp())
         self.assertEqual(self.tick(30,0,water=39),38.5)
-        self.assertEqual(self.tick(900,0,water=38.5),38.5)
+        for seconds in range(60,901,30):
+            self.assertEqual(self.tick(seconds,0,water=38.5),38.5)
 
     def test_pending_start_does_not_move_with_replanning(self):
         self.assertIsNone(self.tick(minutes=14))
