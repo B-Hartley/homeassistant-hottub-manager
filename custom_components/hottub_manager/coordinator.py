@@ -263,7 +263,8 @@ class Observer(DataUpdateCoordinator):
         if session_state.paused:
             advice={"status":"paused","target":None,"cost":None,"heat_start":None}
         economic_target=self.economic_blocks.update(now,advice,water,session.id if session else None,
-            session.target if session else None,eligible=not grid_blocked and not session_state.paused
+            session.target if session else None,session_start=session.start if session else None,
+            events=feed.events,eligible=not grid_blocked and not session_state.paused
             and not active and signals.people is False and signals.jets is False and signals.lid=="closed"
             and physical.get("spa_status")=="fresh_high_range" and physical.get("spa_target_agreement")=="match"
             and grid.outage=="clear" and (grid.power_down=="clear" or native_clear))
