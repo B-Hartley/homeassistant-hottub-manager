@@ -102,6 +102,11 @@ class EconomicBlocks:
                 if not temperature(endpoint):
                     raise ValueError("Missing storage temperature")
                 target=min(40,ceil(endpoint*2-1e-8)/2)
+            # For a sustained thermostat forecast, the simulated setpoint is
+            # the objective, not the predicted water temperature rounded up.
+            # Ordinary heating still uses the actual booked target.
+            if advice.get("method")=="thermostat" and reason!="session_target" and wants_heat:
+                target=first["setpoint"]
             key=(booking_id,booking_deadline,session_target,phase_end,price,down_events,reason,advice.get("method"))
             if self.block is not None and self.block[0]==key and stamp<phase_end:
                 # Once heating begins, maintain the objective, including after
