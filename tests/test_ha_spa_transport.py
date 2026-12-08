@@ -1,7 +1,10 @@
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch,AsyncMock
-from custom_components.hottub_manager.ha_spa_transport import create_transport
+import sys
+import importlib
+from types import ModuleType
+
 from custom_components.hottub_manager.spa_transport import Frame
 
 class BridgeTests(unittest.IsolatedAsyncioTestCase):
@@ -16,12 +19,26 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         async def frames():
             return self.frame
         self.frames=frames
-        self.patch=patch("custom_components.hottub_manager.ha_spa_transport.er.async_get",return_value=registry)
-        self.patch.start()
-        self.addCleanup(self.patch.stop)
+        ha=ModuleType("homeassistant")
+        helpers=ModuleType("homeassistant.helpers")
+        er=ModuleType("homeassistant.helpers.entity_registry")
+        er.async_get=lambda _:registry
+        helpers.entity_registry=er
+        ha.helpers=helpers
+        name="custom_components.hottub_manager.ha_spa_transport"
+        # Isolate the bridge import from the real HA dependency and other tests.
+        with patch.dict(sys.modules,{"homeassistant":ha,"homeassistant.helpers":helpers,
+                                     "homeassistant.helpers.entity_registry":er}):
+            previous=sys.modules.pop(name,None)
+            try:
+                self.create_transport=importlib.import_module(name).create_transport
+            finally:
+                sys.modules.pop(name,None)
+                if previous is not None:
+                    sys.modules[name]=previous
 
     def transport(self):
-        return create_transport(self.hass,"climate.hot_tub",self.frames,lambda:100)
+        return self.create_transport(self.hass,"climate.hot_tub",self.frames,lambda:100)
 
     async def test_same_identity_allowed(self):
         t=self.transport()
