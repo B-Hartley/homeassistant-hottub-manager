@@ -46,7 +46,12 @@ class Actuator:
                 return Result("observation_or_inhibited")
             if self.faulted:
                 return Result("fault_latched")
-            if await self.journal.pending():
+            try:
+                pending=await self.journal.pending()
+            except Exception:
+                self.faulted=True
+                return Result("journal_unavailable")
+            if pending:
                 self.faulted=True
                 return Result("unresolved_operation")
             if not await self.authorize(decision):
@@ -64,19 +69,29 @@ class Actuator:
                 return Result("already_set")
             op=uuid4().hex
             # Durable intent must exist before a possible physical write.
-            await self.journal.begin(op,target)
+            try:
+                await self.journal.begin(op,target)
+            except asyncio.CancelledError:
+                self.faulted=True
+                raise
+            except Exception:
+                # Storage may have accepted the intent before failing. Never
+                # proceed or retry from this instance without reconciliation.
+                self.faulted=True
+                return Result("journal_uncertain",op)
             try:
                 if not await self.authorize(decision):
                     await self.journal.complete(op,"not_sent")
                     return Result("authorization_changed",op)
-                if expected_before is not None:
-                    latest=await asyncio.wait_for(self.transport.read(),self.timeout)
-                    if not valid(latest,target) or abs(latest.target-expected_before)>1e-6:
-                        await self.journal.complete(op,"not_sent")
-                        return Result("physical_target_changed",op)
-                    if not await self.authorize(decision):
-                        await self.journal.complete(op,"not_sent")
-                        return Result("authorization_changed",op)
+                # Even an ordinary controller decision must not overwrite a
+                # competing physical change during the durable intent save.
+                latest=await asyncio.wait_for(self.transport.read(),self.timeout)
+                if not valid(latest,target) or abs(latest.target-before.target)>1e-6:
+                    await self.journal.complete(op,"not_sent")
+                    return Result("physical_target_changed",op)
+                if not await self.authorize(decision):
+                    await self.journal.complete(op,"not_sent")
+                    return Result("authorization_changed",op)
                 await asyncio.wait_for(self.transport.set_temperature(target),self.timeout)
                 after=await asyncio.wait_for(self.transport.wait_readback(op,target),self.timeout)
                 if not valid(after,target) or abs(after.target-target)>1e-6:
