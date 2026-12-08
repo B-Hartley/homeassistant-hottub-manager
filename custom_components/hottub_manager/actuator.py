@@ -130,3 +130,35 @@ class Actuator:
                               else "recovery_target_differs",op)
             except Exception:
                 return Result("recovery_readback_unavailable",op)
+
+    async def review_recovery(self,operation,expected_target,actor,authorize_review):
+        """Explicit review of a specific pending operation and observed target.
+
+        The caller supplies an independent authenticated authorization check.
+        Resolution does not rearm this actuator or send a device command.
+        """
+        async with self.lock:
+            self.faulted=True
+            if (not isinstance(actor,str) or not actor.strip()
+                    or type(expected_target) not in (int,float)
+                    or not isfinite(expected_target)):
+                return Result("invalid_recovery_review")
+            try:
+                record=await self.journal.pending_record()
+                if record is None or record["operation"]!=operation:
+                    return Result("recovery_operation_changed")
+                if await authorize_review(actor) is not True:
+                    return Result("recovery_unauthorized",operation)
+                actual=await asyncio.wait_for(self.transport.read(),self.timeout)
+                if not valid(actual,record["target"]) or not valid(actual,actual.target):
+                    return Result("recovery_readback_unavailable",operation)
+                if abs(actual.target-expected_target)>1e-6:
+                    return Result("recovery_target_changed",operation)
+                if await authorize_review(actor) is not True:
+                    return Result("recovery_unauthorized",operation)
+                outcome=await self.journal.resolve_reviewed(operation,actual.target,actor)
+                return Result(outcome,operation)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                return Result("recovery_review_uncertain",operation)
