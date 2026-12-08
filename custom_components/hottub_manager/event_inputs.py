@@ -3,7 +3,7 @@
 The feed must state confirmation and a source-generated validity deadline.
 Never infer free power from event names or a generic EV dispatch.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from .tariff_windows import Event, aware
 from .grid_inputs import rate
@@ -61,7 +61,18 @@ def read_normalized(states,options,now):
         return Feed(status="invalid")
 
 def active_down(feed,now):
-    return any(e.kind=="down" and e.start.timestamp()<=now.timestamp()<e.end.timestamp() for e in feed.events)
+    return any(e.confirmed and e.kind=="down" and e.start.timestamp()<=now.timestamp()<e.end.timestamp() for e in feed.events)
+
+def control_events(events, lead_minutes=5):
+    """Advance confirmed Power Down boundaries for advisory control only.
+
+    Preserve the original feed for reporting. Zero disables the margin.
+    UTC arithmetic avoids daylight-saving wall-clock ambiguity.
+    """
+    if type(lead_minutes) is not int or not 0<=lead_minutes<=60:
+        raise ValueError("Invalid Power Down lead time")
+    return tuple(replace(e,start=e.start.astimezone(timezone.utc)-timedelta(minutes=lead_minutes))
+                 if e.confirmed and e.kind=="down" else e for e in events)
 
 def read_octoplus(states,options,now):
     """Only joined sessions count; free electricity is not assumed."""
