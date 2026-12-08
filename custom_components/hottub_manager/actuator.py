@@ -105,3 +105,28 @@ class Actuator:
             except Exception:
                 self.faulted=True
                 return Result("write_uncertain",op)
+
+    async def inspect_recovery(self):
+        """Read-only reconciliation; never clear a latch or send a command.
+
+        A matching setpoint is evidence of current state, not proof that
+        our earlier write succeeded. A mismatch does not prove it failed.
+        """
+        async with self.lock:
+            try:
+                record=await self.journal.pending_record()
+            except Exception:
+                self.faulted=True
+                return Result("journal_unavailable")
+            if record is None:
+                return Result("fault_latched" if self.faulted else "no_pending_operation")
+            self.faulted=True
+            op,target=record["operation"],record["target"]
+            try:
+                actual=await asyncio.wait_for(self.transport.read(),self.timeout)
+                if not valid(actual,target):
+                    return Result("recovery_readback_unavailable",op)
+                return Result("recovery_target_matches" if abs(actual.target-target)<1e-6
+                              else "recovery_target_differs",op)
+            except Exception:
+                return Result("recovery_readback_unavailable",op)
