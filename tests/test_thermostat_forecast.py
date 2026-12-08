@@ -82,3 +82,15 @@ class ThermostatForecastTests(unittest.TestCase):
                    "Europe/London",.1,.4,[event],heating=False,band=Hysteresis(1,-.5))
         self.assertEqual([row["setpoint"] for row in r["timeline"]],[28,38.5])
         self.assertEqual(r["timeline"][0]["heating_minutes"],0)
+
+    def test_ordinary_preheat_uses_only_booked_target_or_standby(self):
+        now=datetime(2026,1,1,18,tzinfo=timezone.utc)
+        session=Occurrence("a",now+timedelta(hours=1),now+timedelta(hours=1.5),38.5)
+        r=forecast(ThermalModel(.01,3,3),36.5,8,now,[session],
+                   "Europe/London",.1,.4,heating=False,band=Hysteresis(.5,-.5))
+        self.assertEqual(r["status"],"advisory")
+        targets=[row["setpoint"] for row in r["timeline"]]
+        self.assertIn(38.5,targets)
+        self.assertTrue(all(t in (28,38.5) for t in targets))
+        start=targets.index(38.5)
+        self.assertTrue(all(t==38.5 for t in targets[start:]))
