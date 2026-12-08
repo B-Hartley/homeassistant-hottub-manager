@@ -102,3 +102,38 @@ class ThermostatForecastTests(unittest.TestCase):
                    "Europe/London",.1,.4,heating=False,band=Hysteresis(.5,-.5))
         self.assertEqual(r["status"],"infeasible")
         self.assertIsNone(r["cost"])
+
+    def test_started_commitment_is_included_in_reforecast(self):
+        now=datetime(2026,1,1,18,tzinfo=timezone.utc)
+        session=Occurrence("a",now+timedelta(hours=1),now+timedelta(hours=1.5),38.5)
+        key=("a",session.start.timestamp(),38.5,session.start.timestamp(),
+             .4,(),"session_target","thermostat")
+        commitment=(key,now.timestamp()-30,38.5,True)
+        r=forecast(ThermalModel(.01,3,3),37.5,8,now,[session],
+                   "Europe/London",.1,.4,heating=False,band=Hysteresis(.5,-.5),
+                   committed=commitment)
+        self.assertEqual(r["status"],"advisory")
+        self.assertTrue(all(row["setpoint"]==38.5 for row in r["timeline"]))
+
+    def test_changed_tariff_does_not_constrain_new_forecast(self):
+        now=datetime(2026,1,1,18,tzinfo=timezone.utc)
+        session=Occurrence("a",now+timedelta(hours=1),now+timedelta(hours=1.5),38.5)
+        key=("a",session.start.timestamp(),38.5,session.start.timestamp(),
+             .35,(),"session_target","thermostat")
+        commitment=(key,now.timestamp()-30,38.5,True)
+        args=(ThermalModel(.01,3,3),37.5,8,now,[session],"Europe/London",.1,.4)
+        kwargs={"heating":False,"band":Hysteresis(.5,-.5)}
+        self.assertEqual(forecast(*args,**kwargs,committed=commitment),
+                         forecast(*args,**kwargs))
+
+    def test_new_power_down_invalidates_existing_commitment(self):
+        now=datetime(2026,1,1,18,tzinfo=timezone.utc)
+        session=Occurrence("a",now+timedelta(hours=1),now+timedelta(hours=1.5),38.5)
+        key=("a",session.start.timestamp(),38.5,session.start.timestamp(),
+             .4,(),"session_target","thermostat")
+        commitment=(key,now.timestamp()-30,38.5,True)
+        event=Event(now+timedelta(minutes=30),now+timedelta(minutes=45),"down",True)
+        args=(ThermalModel(.01,3,3),37.5,8,now,[session],"Europe/London",.1,.4,[event])
+        kwargs={"heating":False,"band":Hysteresis(.5,-.5)}
+        self.assertEqual(forecast(*args,**kwargs,committed=commitment),
+                         forecast(*args,**kwargs))
