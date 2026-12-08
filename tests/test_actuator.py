@@ -69,3 +69,31 @@ class ActuatorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.a.apply(self.d)).status,"authorization_changed")
         self.assertFalse(await self.j.pending())
         self.assertEqual(self.t.writes,[])
+
+    async def test_journal_read_failure_latches_without_write(self):
+        async def broken():
+            raise OSError("storage unavailable")
+        self.j.pending=broken
+        self.assertEqual((await self.a.apply(self.d)).status,"journal_unavailable")
+        self.assertEqual((await self.a.apply(self.d)).status,"fault_latched")
+        self.assertEqual(self.t.writes,[])
+
+    async def test_ambiguous_intent_save_latches_without_write(self):
+        async def broken(op,target):
+            self.j.record=(op,target)
+            raise OSError("uncertain save")
+        self.j.begin=broken
+        self.assertEqual((await self.a.apply(self.d)).status,"journal_uncertain")
+        self.assertTrue(await self.j.pending())
+        self.assertEqual((await self.a.apply(self.d)).status,"fault_latched")
+        self.assertEqual(self.t.writes,[])
+
+    async def test_competing_change_before_send_is_not_overwritten(self):
+        original=self.j.begin
+        async def begin(op,target):
+            await original(op,target)
+            self.t.reading=replace(self.t.reading,target=30)
+        self.j.begin=begin
+        self.assertEqual((await self.a.apply(self.d)).status,"physical_target_changed")
+        self.assertEqual(self.t.writes,[])
+        self.assertFalse(await self.j.pending())
