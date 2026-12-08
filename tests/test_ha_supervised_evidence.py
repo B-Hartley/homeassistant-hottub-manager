@@ -2,7 +2,7 @@ import unittest
 from datetime import datetime,timedelta,timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-from custom_components.hottub_manager.ha_supervised_evidence import writers_suspended,grid_clear,supervised_evidence
+from custom_components.hottub_manager.ha_supervised_evidence import writers_suspended,grid_clear,supervised_evidence,evidence_report
 from custom_components.hottub_manager.actuator import Reading
 
 class EvidenceTests(unittest.IsolatedAsyncioTestCase):
@@ -74,3 +74,22 @@ class EvidenceTests(unittest.IsolatedAsyncioTestCase):
     async def test_read_failure(self):
         self.transport.read.side_effect=OSError("offline")
         self.assertFalse((await self.evidence()).clear)
+
+    async def test_report_matches_authorization_but_never_grants_permission(self):
+        evidence,report=evidence_report(self.states,self.options,"climate.spa",
+            self.transport.read.return_value,True,self.now)
+        self.assertEqual(evidence,await self.evidence())
+        self.assertTrue(report["all_checks_clear"])
+        self.assertFalse(report["physical_commands_enabled"])
+        self.assertTrue(all(not issues for issues in report["checks"].values()))
+
+    async def test_report_identifies_independent_blockers(self):
+        self.states["automation.writer"].state="on"
+        self.states["binary_sensor.down"].state="on"
+        del self.states["sensor.lid"].attributes["source_updated_at"]
+        self.states["binary_sensor.people"].state="on"
+        evidence,report=evidence_report(self.states,self.options,"climate.spa",None,True,self.now)
+        self.assertFalse(evidence.clear)
+        for key in ("writers","grid","lid","occupancy","physical"):
+            self.assertTrue(report["checks"][key],key)
+        self.assertIn("automation.writer: enabled or running",report["checks"]["writers"])

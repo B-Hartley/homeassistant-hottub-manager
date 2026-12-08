@@ -88,6 +88,8 @@ def register(hass):
         result["telemetry"]=telemetry(observer.data,observer.last_update_success,entry.options.get("currency","GBP"))
         owner=getattr(observer,"controller_owner",None)
         result["controller"]=await owner.status() if owner is not None else {"state":"not_initialized","physical_commands_enabled":False}
+        if owner is not None:
+            result["controller"]["diagnostics"]=await owner.diagnostics(call.context.user_id,dt_util.now)
         result["mode"]="observe_only"
         return result
     hass.services.async_register(DOMAIN,"planner_snapshot",planner_snapshot,

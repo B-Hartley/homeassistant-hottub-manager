@@ -12,6 +12,8 @@ from .controller_runtime import ControllerRuntime
 from .ha_spa_frames import create_frame_provider
 from .ha_spa_transport import create_transport
 from .source_config import source_config
+from .ha_supervised_evidence import administrator,evidence_report
+from .spa_transport import reading
 
 async def deny(_actor):
     return None
@@ -24,6 +26,7 @@ class ControllerOwner:
         self.lock=asyncio.Lock()
         self.closed=False
         self.runtime=None
+        self.diagnostic_frames=None
 
     async def status(self):
         async with self.lock:
@@ -35,6 +38,35 @@ class ControllerOwner:
                 return {"state":"journal_unavailable","physical_commands_enabled":False}
             return {"state":"recovery_required" if pending else "disarmed",
                     "physical_commands_enabled":False}
+
+    async def diagnostics(self,actor,now):
+        """Read packets via a separate provider; never create a transport/writer."""
+        async with self.lock:
+            if self.closed:
+                return {"checks":{"controller":["Controller closed"]},"all_checks_clear":False,
+                        "physical_commands_enabled":False}
+            try:
+                admin=await administrator(self.hass,actor)
+                if not admin:
+                    return {"checks":{"administrator":["Active administrator required"]},
+                            "all_checks_clear":False,"physical_commands_enabled":False}
+                entity=source_config(self.entry)["thermostat"]
+                if self.diagnostic_frames is None:
+                    self.diagnostic_frames=create_frame_provider(self.hass,entity,follow_replacements=True)
+                physical=None
+                try:
+                    frame=await asyncio.wait_for(self.diagnostic_frames(),5)
+                    physical=reading(frame,monotonic())
+                except Exception:
+                    pass
+                _,report=evidence_report(self.hass.states,self.entry.options,entity,physical,admin,now())
+                if self.closed:
+                    report["checks"]["controller"]=["Controller closed"]
+                    report["all_checks_clear"]=False
+                return report
+            except Exception:
+                return {"checks":{"controller":["Diagnostic evidence unavailable"]},
+                        "all_checks_clear":False,"physical_commands_enabled":False}
 
     async def initialize(self):
         """Construct one dormant runtime; never called by observer setup."""

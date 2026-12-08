@@ -100,3 +100,23 @@ class OwnerTests(unittest.IsolatedAsyncioTestCase):
             await self.owner.initialize()
         self.assertIsNone(self.owner.runtime)
         self.assertEqual((await self.owner.status())["state"],"disarmed")
+
+    async def test_diagnostics_never_constructs_transport(self):
+        from datetime import datetime,timezone
+        from time import monotonic
+        from custom_components.hottub_manager.spa_transport import Frame
+        self.owner.hass=SimpleNamespace(states={"climate.spa":SimpleNamespace(
+            state="off",attributes={"temperature":36})},auth=SimpleNamespace(
+            async_get_user=AsyncMock(return_value=SimpleNamespace(is_admin=True,is_active=True))))
+        frames=AsyncMock(return_value=Frame(1,monotonic(),36,26.5,40,True,"Celsius","High"))
+        self.frame_factory.return_value=frames
+        result=await self.owner.diagnostics("admin",lambda:datetime.now(timezone.utc))
+        self.assertEqual(result["checks"]["physical"],[])
+        self.assertTrue(result["checks"]["writers"])
+        self.assertFalse(result["all_checks_clear"])
+        self.assertFalse(result["physical_commands_enabled"])
+        self.transport_factory.assert_not_called()
+        self.assertIsNone(self.owner.runtime)
+        await self.owner.close()
+        result=await self.owner.diagnostics("admin",lambda:datetime.now(timezone.utc))
+        self.assertIn("Controller closed",result["checks"]["controller"])
