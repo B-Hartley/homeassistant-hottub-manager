@@ -1,5 +1,14 @@
 """Local durable single-operation journal; unresolved writes require review."""
 from homeassistant.helpers.storage import Store
+from math import isfinite
+
+def validate_record(record):
+    if (not isinstance(record,dict) or not isinstance(record.get('operation'),str)
+            or not record['operation'] or type(record.get('target')) not in (int,float)
+            or not isfinite(record['target']) or not 28<=record['target']<=40
+            or abs(record['target']*2-round(record['target']*2))>1e-6):
+        raise ValueError('Invalid pending actuator record')
+    return dict(record)
 
 class Journal:
     def __init__(self,hass,entry_id):
@@ -13,14 +22,17 @@ class Journal:
             if raw is not None:
                 if not isinstance(raw,dict) or "pending" not in raw:
                     raise ValueError("Invalid actuator journal")
-                self.record=raw["pending"]
+                self.record=None if raw["pending"] is None else validate_record(raw["pending"])
             self.loaded=True
         return self.record is not None
+
+    async def pending_record(self):
+        return dict(self.record) if await self.pending() else None
 
     async def begin(self,operation,target):
         if await self.pending():
             raise RuntimeError("Unresolved operation")
-        record={"operation":operation,"target":target}
+        record=validate_record({"operation":operation,"target":target})
         await self.store.async_save({"pending":record})
         self.record=record
 
