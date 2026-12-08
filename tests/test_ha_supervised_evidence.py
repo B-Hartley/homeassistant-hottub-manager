@@ -1,0 +1,76 @@
+import unittest
+from datetime import datetime,timedelta,timezone
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from custom_components.hottub_manager.ha_supervised_evidence import writers_suspended,grid_clear,supervised_evidence
+from custom_components.hottub_manager.actuator import Reading
+
+class EvidenceTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.now=datetime(2026,12,8,12,tzinfo=timezone.utc)
+        def state(value,**attrs):
+            return SimpleNamespace(state=value,attributes={"source_updated_at":self.now.isoformat(),**attrs})
+        self.states={"automation.writer":state("off",current=0),
+                     "script.writer":state("off",current=0),
+                     "binary_sensor.outage":state("off"),
+                     "binary_sensor.down":state("off"),
+                     "binary_sensor.people":state("off"),
+                     "switch.jets":state("off"),
+                     "sensor.lid":state("closed"),
+                     "climate.spa":state("off",temperature=36)}
+        self.options={"commissioning_writers":["automation.writer","script.writer"],
+            "commissioning_inventory_reviewed":True,"outage_entity":"binary_sensor.outage",
+            "power_down_entity":"binary_sensor.down","activity_bindings":{
+                "people":"binary_sensor.people","jets":"switch.jets","lid":"sensor.lid"}}
+        self.entry=SimpleNamespace(data={"thermostat":"climate.spa"},options=self.options)
+        self.hass=SimpleNamespace(states=self.states,auth=SimpleNamespace(
+            async_get_user=AsyncMock(return_value=SimpleNamespace(is_admin=True,is_active=True))))
+        self.transport=SimpleNamespace(read=AsyncMock(return_value=Reading(36,26.5,40,.5,True,True,True)))
+
+    async def evidence(self):
+        return await supervised_evidence(self.hass,self.entry,self.transport,"admin",lambda:self.now)
+
+    async def test_all_evidence_clear(self):
+        self.assertTrue((await self.evidence()).clear)
+
+    async def test_inventory_review_and_nonempty_automation(self):
+        for writers in ([],["script.writer"],["automation.writer","automation.writer"],["climate.spa"]):
+            self.options["commissioning_writers"]=writers
+            self.assertFalse(writers_suspended(self.states,self.options))
+        self.options["commissioning_writers"]=["automation.writer"]
+        self.options["commissioning_inventory_reviewed"]=False
+        self.assertFalse(writers_suspended(self.states,self.options))
+
+    async def test_running_or_missing_writer(self):
+        for value in (1,None,False):
+            self.states["script.writer"].attributes["current"]=value
+            self.assertFalse(writers_suspended(self.states,self.options))
+        self.states["script.writer"].attributes["current"]=0
+        self.states["automation.writer"].state="on"
+        self.assertFalse(writers_suspended(self.states,self.options))
+        del self.states["automation.writer"]
+        self.assertFalse(writers_suspended(self.states,self.options))
+
+    async def test_stale_grid_and_active_down(self):
+        self.states["binary_sensor.outage"].attributes["source_updated_at"]=(self.now-timedelta(seconds=91)).isoformat()
+        self.assertFalse(grid_clear(self.states,self.options,self.now))
+        self.states["binary_sensor.outage"].attributes["source_updated_at"]=self.now.isoformat()
+        self.states["binary_sensor.down"].state="on"
+        self.assertFalse(grid_clear(self.states,self.options,self.now))
+
+    async def test_missing_activity_heartbeat(self):
+        del self.states["sensor.lid"].attributes["source_updated_at"]
+        self.assertFalse((await self.evidence()).clear)
+
+    async def test_physical_mismatch(self):
+        self.states["climate.spa"].attributes["temperature"]=35.5
+        self.assertFalse((await self.evidence()).clear)
+
+    async def test_inactive_admin(self):
+        self.hass.auth.async_get_user.return_value.is_active=False
+        self.assertFalse((await self.evidence()).clear)
+        self.transport.read.assert_not_awaited()
+
+    async def test_read_failure(self):
+        self.transport.read.side_effect=OSError("offline")
+        self.assertFalse((await self.evidence()).clear)
