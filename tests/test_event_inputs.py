@@ -1,8 +1,8 @@
 import unittest
 from datetime import datetime,timedelta,timezone
 from types import SimpleNamespace
-from custom_components.hottub_manager.event_inputs import read_events,active_down
-from custom_components.hottub_manager.tariff_windows import tariff_at
+from custom_components.hottub_manager.event_inputs import read_events,active_down,control_events,Feed
+from custom_components.hottub_manager.tariff_windows import tariff_at,Event
 
 class EventTests(unittest.TestCase):
     def setUp(self):
@@ -38,3 +38,38 @@ class EventTests(unittest.TestCase):
         self.row.update(start=self.now.isoformat(),end=(self.now+timedelta(hours=1)).isoformat())
         self.attrs.update(source_updated_at=self.now.isoformat(),valid_until=(self.now+timedelta(hours=2)).isoformat())
         self.assertFalse(tariff_at(self.now,.07,.35,[],self.read().events).preheat_eligible)
+
+    def test_advance_margin_exact_boundaries(self):
+        start=self.now+timedelta(hours=1)
+        end=start+timedelta(hours=1)
+        original=Event(start,end,"down",True)
+        planned=Feed(control_events((original,)),"fresh")
+        self.assertEqual(original.start,start)
+        self.assertEqual(planned.events[0].start,start-timedelta(minutes=5))
+        self.assertFalse(active_down(planned,start-timedelta(minutes=5,seconds=1)))
+        self.assertTrue(active_down(planned,start-timedelta(minutes=5)))
+        self.assertFalse(tariff_at(start-timedelta(minutes=5),.07,.35,[],planned.events).allowed)
+        self.assertTrue(active_down(planned,end-timedelta(seconds=1)))
+        self.assertFalse(active_down(planned,end))
+
+    def test_overlapping_margins_and_discount(self):
+        first=Event(self.now,self.now+timedelta(minutes=30),"down",True)
+        second=Event(self.now+timedelta(minutes=34),self.now+timedelta(minutes=60),"down",True)
+        discount=Event(self.now,self.now+timedelta(hours=2),"up",True,0)
+        events=control_events((first,second,discount))
+        self.assertEqual(events[2],discount)
+        self.assertTrue(active_down(Feed(events,"fresh"),first.end))
+        self.assertFalse(tariff_at(first.end,.07,.35,[],events).allowed)
+        self.assertTrue(tariff_at(second.end,.07,.35,[],events).allowed)
+
+    def test_unconfirmed_and_zero_margin(self):
+        event=Event(self.now,self.now+timedelta(hours=1),"down",False)
+        self.assertEqual(control_events((event,)),(event,))
+        self.assertFalse(active_down(Feed((event,),"fresh"),self.now))
+        confirmed=Event(event.start,event.end,"down",True)
+        self.assertEqual(control_events((confirmed,),0),(confirmed,))
+
+    def test_invalid_margin(self):
+        for margin in (-1,61,True,2.5):
+            with self.assertRaises(ValueError):
+                control_events((),margin)

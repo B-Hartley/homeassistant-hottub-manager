@@ -21,6 +21,8 @@ class Interval:
     fixed_target: float|None=None
     minimum_during: float|None=None
     maximum_during: float|None=None
+    objective_targets: tuple=()
+    objective_phase: int|None=None
 
 @dataclass(frozen=True)
 class Plan:
@@ -134,7 +136,8 @@ def _optimize_thermostat(model,water,intervals,heating,band,standby,cap,step,ref
     from .thermostat_model import simulate,Hysteresis
     if not isinstance(band,Hysteresis) or type(heating) is not bool or not 1<=len(intervals)<=576 or not standby<=water<=cap<=40 or not .05<=step<=1:
         raise ValueError("Invalid thermostat planning inputs")
-    states={(floor(water/step+1e-8),heating):(Plan(0,(),(),()),)}
+    states={(floor(water/step+1e-8),heating,None):(Plan(0,(),(),()),)}
+    previous_phase=None
     for i in intervals:
         if not all(isfinite(x) for x in (i.hours,i.ambient,i.price)) or not 0<i.hours<=1 or i.price<0 or type(i.allowed) is not bool:
             raise ValueError("Invalid interval")
@@ -152,12 +155,20 @@ def _optimize_thermostat(model,water,intervals,heating,band,standby,cap,step,ref
         next_states={}
         targets=((round(i.fixed_target*2),) if i.fixed_target is not None else
                  range(round(standby*2),floor(cap*2)+1)) if i.allowed else (round(standby*2),)
-        for on,p in ((key[1],p) for key,group in states.items() for p in group):
+        if i.objective_targets and i.allowed and i.fixed_target is None:
+            if any(type(t) not in (int,float) or not isfinite(t) or not standby<=t<=cap
+                   or abs(t*2-round(t*2))>1e-8 for t in i.objective_targets):
+                raise ValueError("Invalid objective target")
+            targets=tuple(round(t*2) for t in i.objective_targets)
+        for on,committed,p in ((key[1],key[2],p) for key,group in states.items() for p in group):
             temp=p.temperatures[-1] if p.temperatures else water
             if not lower-1e-8<=temp<=upper+1e-8:
                 continue
             for target in targets:
                 target=target/2
+                if (i.objective_phase is not None and i.objective_phase==previous_phase
+                        and committed is not None and committed>standby and target!=committed):
+                    continue
                 t=temp; h=on; used=0.; remaining=i.hours*60
                 while remaining>1e-8:
                     dt=min(1.,remaining)
@@ -168,8 +179,9 @@ def _optimize_thermostat(model,water,intervals,heating,band,standby,cap,step,ref
                 if i.required_end is not None and t<i.required_end-1e-8: continue
                 if i.maximum_end is not None and t>i.maximum_end+1e-8: continue
                 cost=p.cost+used/60*model.power*i.price
-                key=(floor(t/step+1e-8),h)
+                key=(floor(t/step+1e-8),h,target if i.objective_phase is not None else None)
                 _retain(next_states,key,Plan(cost,p.heating_hours+(used/60,),p.temperatures+(t,),p.targets+(target,)),refine,prefer_warm=False)
+        previous_phase=i.objective_phase
         states=next_states
         if not states: return None
     return min((p for group in states.values() for p in group),key=lambda p:p.cost)

@@ -8,7 +8,7 @@ from .tariff_plan import Interval,optimize,optimize_thermostat
 from .octopus_rates import price_at
 
 def forecast(model, water, ambient, now, sessions, zone, cheap, standard,
-             events=(), profile_losses=None, standby=28, native_rates=(), *, heating=None, band=None):
+             events=(), profile_losses=None, standby=28, native_rates=(), *, heating=None, band=None, committed=None):
     """Plan through session ends within the next 24 hours, using fixed ambient.
     Session starts and ends, event edges and local tariff edges split intervals.
     No comfort heating overnight without an eligible booking.
@@ -72,6 +72,48 @@ def forecast(model, water, ambient, now, sessions, zone, cheap, standard,
         intervals.append(Interval((b-a).total_seconds()/3600,ambient,tariff.price,
                          tariff.allowed and tariff.preheat_eligible,lower,loss,upper,
                          fixed,minimum,maximum))
+    # A phase ends at a booking, price or heating-permission boundary.
+    # Ordinary preheat uses the booked temperature; storage and preparation
+    # before a confirmed Power Down may choose a different half-degree target.
+    if band is not None:
+        start_index=0
+        while start_index<len(intervals):
+            first=intervals[start_index]
+            if not first.allowed or first.fixed_target is not None:
+                start_index+=1
+                continue
+            session=next((s for s in sessions if s.start>=points[start_index+1]),None)
+            if session is None:
+                start_index+=1
+                continue
+            stop=start_index+1
+            while (stop<len(intervals) and points[stop]<session.start
+                   and intervals[stop].allowed and intervals[stop].fixed_target is None
+                   and intervals[stop].price==first.price):
+                stop+=1
+            boundary=points[stop]
+            storage=(boundary<session.start and stop<len(intervals)
+                     and intervals[stop].allowed and intervals[stop].price>first.price)
+            down=any(e.confirmed and e.kind=="down" and e.start==boundary
+                     and boundary<=session.start for e in events)
+            choices=(standby,session.target)
+            if storage or down:
+                choices=tuple(x/2 for x in range(round(standby*2),81))
+            # A verified, already-started objective is fixed for the remainder
+            # of its original phase. Reject changed booking/tariff/event keys.
+            if start_index==0 and committed is not None:
+                key,_,target,started=committed
+                down_events=tuple(sorted((e.start.timestamp(),e.end.timestamp()) for e in events
+                    if e.confirmed and e.kind=="down" and e.end>now and e.start<=session.start))
+                reason="power_down_preparation" if down else "stored_heat" if storage else "session_target"
+                expected=(session.id,session.start.timestamp(),session.target,
+                          boundary.timestamp(),first.price,down_events,reason,"thermostat")
+                if started and key==expected and target in choices and target>standby:
+                    choices=(target,)
+            for index in range(start_index,stop):
+                intervals[index]=replace(intervals[index],objective_targets=choices,
+                                         objective_phase=start_index)
+            start_index=stop
     def solve(rows):
         if band is not None:
             return optimize_thermostat(model,water,rows,heating,band,standby=standby)
