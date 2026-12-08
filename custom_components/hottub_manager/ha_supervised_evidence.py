@@ -12,15 +12,14 @@ from .event_inputs import read_events,active_down,control_events,Feed
 from .actuator import valid
 from .supervised_test import Evidence
 from .source_config import source_config
+from .writer_inventory import valid_inventory
 
 def writer_blockers(states,options):
     writers=options.get("commissioning_writers")
     blockers=[]
     if options.get("commissioning_inventory_reviewed") is not True:
         blockers.append("Writer inventory not reviewed")
-    if (not isinstance(writers,(list,tuple)) or not writers or len(writers)>100
-            or not all(isinstance(e,str) and e.startswith(("automation.","script.")) for e in writers)
-            or len(set(writers))!=len(writers) or not any(e.startswith("automation.") for e in writers)):
+    if not valid_inventory(writers):
         return blockers+["Configure a valid list of competing automations and scripts"]
     for entity in writers:
         state=states.get(entity)

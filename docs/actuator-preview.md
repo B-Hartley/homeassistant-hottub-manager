@@ -25,3 +25,7 @@ The manager owns a lazy, separate pinned control source and one runtime per entr
 ## Supervised evidence diagnostics
 
 The admin planner snapshot now reports the same six evidence checks used by the supervised authorization adapter, with individual writer and grid blockers. Physical readback uses a separate read-only diagnostic frame provider, which follows source reloads after a continuity break. No transport is constructed by the diagnostics. Passing diagnostics is not permission to send a command. Writer inventory remains explicitly reviewed; normal HA state publication time is not a source heartbeat. Existing source sensors lacking trusted timestamps must be verified before a supervised test. The installation must not disable competing automations or change source configuration automatically.
+
+## Writer inventory configuration
+
+Use the integration options to select all direct and indirect automation/script thermostat writers. An explicit inventory review checkbox defaults to false on each options edit; saving unrelated options cannot silently reaffirm the inventory. A reviewed list requires at least one automation; unknown entities and duplicates are rejected. Configuration does not suspend, trigger or modify the selected entities. The list cannot prove that manually invoked scripts, direct thermostat actions or external writers are absent. Keep the preview disarmed.
