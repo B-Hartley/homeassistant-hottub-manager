@@ -5,8 +5,9 @@ from math import isfinite
 NUMBERS=("shadow_audit_minutes","shadow_match_minutes","shadow_change_minutes","shadow_withheld_minutes","shadow_mean_difference","shadow_max_difference","validation_cooling_count","validation_heating_count","validation_cooling_mae","validation_heating_mae","validation_cooling_bias","validation_heating_bias","hysteresis_start_count","hysteresis_stop_count","hysteresis_command_start_count","hysteresis_command_stop_count","hysteresis_start_offset","hysteresis_stop_offset","shadow_target","stored_calibration_count","spa_packet_age","spa_physical_target","confirmed_event_count","water","requested","outside","next_target","policy_target","forecast_cost",
          "usage_count","usage_total_minutes","observed_minutes","cheap_rate","standard_rate","loss","gain","cooling_count","heating_count")
 TIMES=("next_session","estimated_heat_start","estimated_ready","forecast_heat_start","observed_at")
+BOOLEANS=("heating",)
 LABELS=("scheduled_pulse_shadow","gesture_observation","commissioning_status","commissioning_blockers","shadow_top_reason","validation_status","hysteresis_status","integration_version","expected_card_version","shadow_reason","shadow_comparison","forecast_blocking_reason","calibration_profile","spa_status","spa_target_agreement","event_feed_status","usage_advice","lid_warning","activity","usage_profile","lid","reason","policy_reason","tariff_status","rate_source",
-        "power_down","outage","session_status")
+        "power_down","outage","session_status","forecast_method","forecast_maintenance")
 def telemetry(data,successful,currency="GBP"):
     data=data or {}
     result={"available":bool(successful),"currency":currency if currency in ("GBP","EUR","USD") else None}
@@ -16,6 +17,9 @@ def telemetry(data,successful,currency="GBP"):
     for k in TIMES:
         v=data.get(k)
         result[k]=v.astimezone(timezone.utc).isoformat() if successful and isinstance(v,datetime) and v.tzinfo is not None and v.utcoffset() is not None else None
+    for k in BOOLEANS:
+        v=data.get(k)
+        result[k]=v if successful and type(v) is bool else None
     for k in LABELS:
         v=data.get(k)
         result[k]=v[:200] if successful and isinstance(v,str) else None

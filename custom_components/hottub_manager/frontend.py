@@ -18,6 +18,17 @@ LEGACY_PATH = "/local/hottub-manager-card.js"
 DASHBOARD_PATH = "hot-tub-manager"
 
 
+def _is_card_resource(url):
+    """Own only the two known root-relative URLs, never another origin."""
+    if not isinstance(url, str) or not url.startswith("/"):
+        return False
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return False
+    return not parsed.scheme and not parsed.netloc and parsed.path in (CARD_PATH, LEGACY_PATH)
+
+
 async def async_register_resource(resources):
     """Keep one managed resource, without modifying unrelated resources."""
     if not resources.loaded:
@@ -25,7 +36,7 @@ async def async_register_resource(resources):
         resources.loaded = True
     url = f"{CARD_PATH}?v={VERSION}"
     items = [item for item in resources.async_items()
-             if urlsplit(item["url"]).path in (CARD_PATH, LEGACY_PATH)]
+             if _is_card_resource(item["url"])]
     if items:
         first = items[0]
         if first["url"] != url or first.get("type") != "module":
@@ -62,9 +73,15 @@ async def async_setup_frontend(hass):
         return
     if not hasattr(hass, "http") or hass.http is None:
         return
-    await hass.http.async_register_static_paths([
-        StaticPathConfig(CARD_PATH, str(Path(__file__).parent / "www" / "hottub-manager-card.js"), False)
-    ])
+    try:
+        await hass.http.async_register_static_paths([
+            StaticPathConfig(CARD_PATH, str(Path(__file__).parent / "www" / "hottub-manager-card.js"), False)
+        ])
+    except Exception:
+        # Frontend availability must not prevent observation or learning. Leave
+        # the flag unset so a later setup attempt can retry the static route.
+        _LOGGER.exception("Could not serve Hot Tub Manager card; advisory backend remains available")
+        return
     hass.data["hottub_manager_frontend_started"] = True
 
     async def register(_event=None):

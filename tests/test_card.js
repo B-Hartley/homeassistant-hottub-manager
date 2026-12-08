@@ -40,7 +40,7 @@ function createCard(overrides = {}) {
   const registry = new Map();
   const context = vm.createContext({
     HTMLElement: Element,
-    document: {createElement: tag => new Element(tag)},
+    document: {createElement: tag => new Element(tag),createElementNS: (namespace,tag) => new Element(tag)},
     customElements: {get:key => registry.get(key), define:(key,value) => registry.set(key,value)},
     window: {confirm:() => true},
     Intl, Date,
@@ -155,4 +155,25 @@ test("dated slot tick edits only enabled and preserves disabled slot details", (
   assert.equal(req.service_data.day,"2030-06-12");
   assert.equal(req.service_data.patch.enabled,true);
   assert.equal(Object.keys(req.service_data.patch).length,1);
+});
+
+test("an active session exposes infeasible comfort with otherwise valid telemetry", () => {
+  const {card}=createCard({active_session:{id:"current"},telemetry:{
+    available:true,observed_at:new Date().toISOString(),tariff_status:"active_session",
+    forecast_method:"thermostat",forecast_maintenance:"infeasible",heating:false,
+  }});
+  const nodes=descendants(card.shadowRoot);
+  assert.ok(nodes.some(n=>n.textContent==="No feasible session comfort forecast under the current thermostat and grid policy."));
+  assert.ok(nodes.some(n=>n.textContent==="Not heating"));
+});
+
+test("thermostat chart shows interval heat amount without inventing late switch times", () => {
+  const row={start:"2030-06-12T12:00:00Z",end:"2030-06-12T12:15:00Z",temperature:38,
+    price:.3,heating_minutes:5,allowed:true};
+  const {card}=createCard({telemetry:{available:true,observed_at:new Date().toISOString(),
+    water:37.5,forecast_method:"thermostat",forecast_timeline:[row]}});
+  const heat=descendants(card.shadowRoot).find(n=>n.tagName==="rect"&&n.fill==="#ef9a35");
+  assert.equal(Number(heat.x),38);
+  assert.equal(Number(heat.width),312);
+  assert.ok(descendants(card.shadowRoot).some(n=>n.textContent.includes("not exact switch times")));
 });

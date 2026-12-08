@@ -1,5 +1,5 @@
 /* Hot Tub Manager advisory Lovelace card. No physical thermostat calls. */
-const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.19";
+const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.20";
 class HotTubManagerCard extends HTMLElement {
   constructor() {
     super();
@@ -119,7 +119,10 @@ class HotTubManagerCard extends HTMLElement {
     if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start||!Number.isFinite(t.water))return;
     if(rows.some(r=>!Number.isFinite(Date.parse(r.start))||!Number.isFinite(Date.parse(r.end))||!Number.isFinite(r.temperature)))return;
     this.node("h3","Predicted temperature and heating",card);
-    this.node("small","Modelled plan until the final booking start within 24 hours; not actual heating.",card,"muted");
+    const thermostat=t.forecast_method==="thermostat";
+    this.node("small","Modelled plan through session ends within the next 24 hours; not actual heating.",card,"muted");
+    if(t.forecast_method==="ideal_duty")this.node("small","Ideal heater-duty estimate; thermostat switching is not yet established.",card,"muted");
+    if(thermostat)this.node("small","Thermostat response model; orange shading shows heating amount per interval, not exact switch times.",card,"muted");
     const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
     svg.setAttribute("viewBox","0 0 360 180");svg.setAttribute("width","100%");svg.setAttribute("role","img");
     svg.setAttribute("aria-label","Predicted temperature, heating intervals and electricity prices");
@@ -135,7 +138,7 @@ class HotTubManagerCard extends HTMLElement {
     for(const r of rows){
       const a=Date.parse(r.start),b=Date.parse(r.end);
       const heat=Math.min(b-a,Math.max(0,r.heating_minutes*60000));
-      if(heat>0)add("rect",{x:x(b-heat),y:20,width:Math.max(.5,x(b)-x(b-heat)),height:100,fill:"#ef9a35",opacity:.22});
+      if(heat>0)add("rect",{x:x(thermostat?a:b-heat),y:20,width:Math.max(.5,x(b)-x(thermostat?a:b-heat)),height:100,fill:"#ef9a35",opacity:thermostat?.1+.3*heat/(b-a):.22});
       const bar=add("rect",{x:x(a),y:151-23*r.price/maxPrice,width:Math.max(.4,x(b)-x(a)),height:23*r.price/maxPrice,fill:"var(--secondary-text-color)",opacity:.6});
       const tooltip=document.createElementNS(svg.namespaceURI,"title");tooltip.textContent=stamp(r.start)+" · "+rate(r.price)+(r.projected?" (projected)":"")+" · "+r.heating_minutes+" min heat";bar.append(tooltip);
       line+=" "+x(b)+","+y(r.temperature);
@@ -207,6 +210,7 @@ class HotTubManagerCard extends HTMLElement {
       this.node("small","Updated "+stamp(t.observed_at),diagnostics,"muted");
       this.drawForecast(card,t,stamp,rate);
       this.node("p","Planning: "+(t.tariff_status||"Unknown")+" · "+(t.reason||"No forecast"),card);
+      if(t.forecast_maintenance==="infeasible")this.node("p","No feasible session comfort forecast under the current thermostat and grid policy.",card,"error");
       this.node("small","Power Down: "+(t.power_down||"Unknown")+" · Outage: "+(t.outage||"Unknown"),diagnostics);
       this.node("small","Event feed: "+(t.event_feed_status||"Unknown")+" · "+(t.confirmed_event_count??"—")+" joined or confirmed events",diagnostics);
       this.node("small","Advisory target: "+fmt(t.policy_target," °C")+" · "+(t.policy_reason||"Unknown"),diagnostics);

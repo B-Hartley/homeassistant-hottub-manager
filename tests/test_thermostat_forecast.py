@@ -4,6 +4,10 @@ from custom_components.hottub_manager.advisory import forecast
 from custom_components.hottub_manager.schedule import Occurrence
 from custom_components.hottub_manager.thermal import ThermalModel
 from custom_components.hottub_manager.thermostat_model import Hysteresis,simulate
+from custom_components.hottub_manager.shadow_control import shadow
+from custom_components.hottub_manager.grid_inputs import GridInputs
+from custom_components.hottub_manager.event_inputs import Feed
+from custom_components.hottub_manager.tariff_windows import Event
 
 class ThermostatForecastTests(unittest.TestCase):
     def test_forecast_exposes_simulated_setpoints(self):
@@ -26,3 +30,55 @@ class ThermostatForecastTests(unittest.TestCase):
             self.assertAlmostEqual(minutes,row["heating_minutes"],delta=.006)
             cost+=minutes/60*3*row["price"]
         self.assertAlmostEqual(cost,r["cost"],delta=.000051)
+
+    def test_active_deadband_shortfall_is_not_hidden_by_other_setpoints(self):
+        now=datetime(2026,1,1,18,tzinfo=timezone.utc)
+        model=ThermalModel(.01,3,3)
+        band=Hysteresis(1,-.5)
+        session=Occurrence("active",now-timedelta(minutes=5),now+timedelta(hours=1),38.5)
+        r=forecast(model,38.2,8,now,[session],"Europe/London",.1,.4,
+                   heating=False,band=band)
+        # An unconstrained target program previously claimed success by
+        # raising to39 C, which the active shadow policy never requests.
+        water,_,_=simulate(model,38.2,8,38.5,False,60,band)
+        self.assertLess(water,38)
+        self.assertEqual(r["status"],"active_session")
+        self.assertEqual(r["target"],38.5)
+        self.assertEqual(r["maintenance_forecast"],"infeasible")
+        self.assertEqual(r["method"],"thermostat")
+        self.assertIsNone(r["cost"])
+
+    def test_active_forecast_replays_the_same_targets_as_shadow(self):
+        now=datetime(2026,1,1,18,tzinfo=timezone.utc)
+        model=ThermalModel(.01,3,3)
+        band=Hysteresis(1,-.5)
+        session=Occurrence("active",now-timedelta(minutes=5),now+timedelta(minutes=30),38.5)
+        r=forecast(model,38.5,8,now,[session],"Europe/London",.1,.4,
+                   heating=False,band=band)
+        self.assertEqual(r["maintenance_forecast"],"modeled")
+        water=38.5
+        heating=False
+        cost=0
+        for row in r["timeline"]:
+            a=datetime.fromisoformat(row["start"])
+            b=datetime.fromisoformat(row["end"])
+            suggestion=shadow(a,physical={"spa_status":"fresh_high_range",
+                "spa_target_agreement":"match","spa_physical_target":38.5},
+                grid=GridInputs(.1,.4,"clear","clear"),feed=Feed(status="fresh"),
+                event_down=False,paused=False,active_target=38.5,advice=r,
+                water=water,session_target=38.5,use_blocks=True)
+            self.assertEqual(row["setpoint"],suggestion.target)
+            water,heating,minutes=simulate(model,water,8,suggestion.target,
+                                           heating,(b-a).total_seconds()/60,band)
+            self.assertAlmostEqual(water,row["temperature"],delta=.006)
+            cost+=minutes/60*model.power*row["price"]
+        self.assertAlmostEqual(cost,r["cost"],delta=.000051)
+
+    def test_power_down_overrides_fixed_active_target(self):
+        now=datetime(2026,1,1,18,tzinfo=timezone.utc)
+        session=Occurrence("active",now-timedelta(minutes=5),now+timedelta(minutes=30),38.5)
+        event=Event(now,now+timedelta(minutes=15),"down",True)
+        r=forecast(ThermalModel(.01,3,3),38.5,8,now,[session],
+                   "Europe/London",.1,.4,[event],heating=False,band=Hysteresis(1,-.5))
+        self.assertEqual([row["setpoint"] for row in r["timeline"]],[28,38.5])
+        self.assertEqual(r["timeline"][0]["heating_minutes"],0)

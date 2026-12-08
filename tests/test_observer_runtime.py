@@ -1,0 +1,166 @@
+"""Exercise the actual observer refresh with isolated HA boundary doubles.
+
+This deliberately runs the coordinator and its real stores/collectors, but does
+not claim to replace setup/unload tests inside an installed Home Assistant.
+"""
+import importlib
+import sys
+import unittest
+from copy import deepcopy
+from datetime import datetime, timedelta, timezone
+from types import ModuleType, SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+from custom_components.hottub_manager.learning import Episode
+from custom_components.hottub_manager.schedule_settings import default_settings
+
+
+class MemoryStore:
+    def __init__(self, hass, version, key):
+        self.hass, self.key = hass, key
+
+    async def async_load(self):
+        return deepcopy(self.hass.storage.get(self.key))
+
+    async def async_save(self, data):
+        self.hass.storage[self.key] = deepcopy(data)
+
+
+class CoordinatorBoundary:
+    def __init__(self, hass, logger, **kwargs):
+        self.hass = hass
+
+
+class Client:
+    def __init__(self):
+        self.raw = {"sequence": 1, "received": 100, "target": 38.5,
+                    "minimum": 26.5, "maximum": 40, "connected": True,
+                    "scale": "Celsius", "range_name": "High"}
+
+    def get_control_status_snapshot(self):
+        return self.raw
+
+
+class ObserverRuntimeTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        names = ("homeassistant", "homeassistant.helpers",
+                 "homeassistant.helpers.storage", "homeassistant.helpers.entity_registry",
+                 "homeassistant.helpers.update_coordinator", "homeassistant.config_entries",
+                 "homeassistant.util", "homeassistant.util.dt",
+                 "custom_components.spaclient", "custom_components.spaclient.const")
+        modules = {name: ModuleType(name) for name in names}
+        for name, module in modules.items():
+            parent, _, child = name.rpartition(".")
+            if parent in modules:
+                setattr(modules[parent], child, module)
+        modules["homeassistant.helpers.storage"].Store = MemoryStore
+        modules["homeassistant.helpers.entity_registry"].async_get = lambda hass: hass.registry
+        modules["homeassistant.helpers.update_coordinator"].DataUpdateCoordinator = CoordinatorBoundary
+        modules["homeassistant.config_entries"].ConfigEntryState = SimpleNamespace(LOADED="loaded")
+        modules["custom_components.spaclient.const"].SPA = "spa"
+        self.now = datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
+        self.mono = 100.0
+        modules["homeassistant.util.dt"].now = lambda: self.now
+        self.modules = patch.dict(sys.modules, modules)
+        self.modules.start()
+        self.addCleanup(self.modules.stop)
+        self.module = importlib.import_module("custom_components.hottub_manager.coordinator")
+        self.clock = patch.object(self.module, "monotonic", side_effect=lambda: self.mono)
+        self.clock.start()
+        self.addCleanup(self.clock.stop)
+        self.client = Client()
+        self.source_entry = SimpleNamespace(entry_id="source", state="loaded")
+        self.entity = SimpleNamespace(platform="spaclient", config_entry_id="source")
+        self.climate = SimpleNamespace(state="heat", attributes={"current_temperature": 36, "temperature": 38.5})
+        states = {"climate.spa": self.climate,
+                  "sensor.outside": SimpleNamespace(state="10", attributes={"unit_of_measurement": "°C"}),
+                  "sensor.lid": SimpleNamespace(state="closed", attributes={}),
+                  "switch.jets": SimpleNamespace(state="off", attributes={}),
+                  "binary_sensor.people": SimpleNamespace(state="off", attributes={}),
+                  "binary_sensor.down": SimpleNamespace(state="off", attributes={}),
+                  "binary_sensor.outage": SimpleNamespace(state="off", attributes={})}
+        self.hass = SimpleNamespace(
+            states=states, config=SimpleNamespace(time_zone="UTC"), storage={},
+            registry=SimpleNamespace(async_get=lambda entity_id: self.entity),
+            config_entries=SimpleNamespace(async_get_entry=lambda entry_id: self.source_entry),
+            data={"spaclient": {"source": {"spa": self.client}}},
+            services=SimpleNamespace(async_call=AsyncMock()),
+            async_add_executor_job=AsyncMock(side_effect=lambda f: f()))
+        settings = default_settings(38.5)
+        for row in settings["week"]:
+            row["enabled"] = False
+        self.entry = SimpleNamespace(entry_id="manager",
+            data={"thermostat": "climate.spa", "outside": "sensor.outside", "normal_target": 38.5,
+                  "finish_threshold": 35.5, "net_rate": 2, "learn_from_mode": True},
+            options={"schedule": settings, "activity_bindings": {
+                "lid": "sensor.lid", "jets": "switch.jets", "people": "binary_sensor.people"},
+                "power_down_entity": "binary_sensor.down", "outage_entity": "binary_sensor.outage"})
+        self.observer = self.module.Observer(self.hass, self.entry)
+        self.saved_episode = Episode(38, 37, 10, 4, False, "closed")
+        self.observer.calibration.episodes = [self.saved_episode]
+
+    async def refresh(self, seconds=0, water=36, fault=None):
+        self.now = datetime(2026, 1, 1, 12, tzinfo=timezone.utc) + timedelta(seconds=seconds)
+        self.mono = 100 + seconds
+        self.climate.attributes["current_temperature"] = water
+        self.client.raw.update(sequence=seconds+1, received=self.mono, target=38.5, range_name="High")
+        if fault == "stale":
+            self.client.raw["received"] -= 11
+        elif fault == "mismatch":
+            self.client.raw["target"] = 38
+        elif fault == "low":
+            self.client.raw["range_name"] = "Low"
+        elif fault == "missing":
+            self.hass.data["spaclient"]["source"].pop("spa", None)
+        result = await self.observer._async_update_data()
+        self.hass.services.async_call.assert_not_awaited()
+        return result
+
+    async def test_verified_heating_episode_is_still_collected(self):
+        for seconds in range(0, 1801, 30):
+            result = await self.refresh(seconds, 36 + .5*(seconds//900))
+        self.assertEqual(result["spa_status"], "fresh_high_range")
+        self.assertEqual(len(self.observer.calibration.episodes), 2)
+        self.assertEqual(self.observer.calibration.episodes[0], self.saved_episode)
+        self.assertEqual(self.observer.calibration.episodes[1].hours, .5)
+
+    async def test_unverified_readback_cannot_collect_calibration(self):
+        for fault in ("missing", "stale", "mismatch", "low"):
+            with self.subTest(fault=fault):
+                self.observer.collector.reset()
+                self.observer.calibration.episodes = [self.saved_episode]
+                self.hass.data["spaclient"]["source"]["spa"] = self.client
+                for seconds in range(0, 1801, 30):
+                    await self.refresh(seconds, 36 + .5*(seconds//900), fault)
+                self.assertEqual(self.observer.calibration.episodes, [self.saved_episode])
+                self.assertEqual(self.observer.collector.samples, [])
+
+    async def test_same_source_reload_breaks_learning_then_recovers(self):
+        await self.refresh(0)
+        await self.refresh(30)
+        self.assertEqual(len(self.observer.collector.samples), 2)
+        self.client = Client()
+        self.hass.data["spaclient"]["source"]["spa"] = self.client
+        result = await self.refresh(60)
+        self.assertEqual(result["spa_status"], "snapshot_unavailable")
+        self.assertEqual(self.observer.collector.samples, [])
+        result = await self.refresh(90)
+        self.assertEqual(result["spa_status"], "fresh_high_range")
+        self.assertEqual(len(self.observer.collector.samples), 1)
+        self.assertEqual(self.observer.calibration.episodes, [self.saved_episode])
+
+    async def test_different_source_entry_remains_unavailable(self):
+        await self.refresh(0)
+        self.source_entry = SimpleNamespace(entry_id="different", state="loaded")
+        self.entity.config_entry_id = "different"
+        self.hass.data["spaclient"]["different"] = {"spa": Client()}
+        for seconds in (30, 60, 90):
+            result = await self.refresh(seconds)
+            self.assertEqual(result["spa_status"], "snapshot_unavailable")
+            self.assertEqual(self.observer.collector.samples, [])
+
+    async def test_heating_unknown_for_unsupported_climate_mode(self):
+        self.climate.state = "auto"
+        result = await self.refresh()
+        self.assertIsNone(result["heating"])
+        self.assertEqual(self.observer.collector.samples, [])

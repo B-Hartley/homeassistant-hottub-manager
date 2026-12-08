@@ -2,9 +2,9 @@
 
 A Home Assistant custom integration in development for booking hot-tub sessions and managing thermostat demand through **Spa Client**.
 
-**Status: observation-only development preview, reviewed 5 December 2026.** The `development/planner-core` branch contains the observer integration, planner card, scheduling services and pure control components. It does not yet connect those components into a commissioned thermostat controller. The `main` branch remains the original design specification.
+**Status: observation-only development preview, reviewed 8 December 2026.** The `main` branch contains the observer integration, bundled planner card/dashboard, scheduling services and pure control components. It does not yet connect those components into a commissioned thermostat controller. Current packaged preview: **0.1.0-dev.20**.
 
-Start with the [current implementation status](docs/development-status.md) and [design/code review and first-release scope](docs/design-review-2026-12-05.md). They distinguish connected behavior, test evidence and remaining release blockers. Older preview notes describe intermediate milestones and are not a cumulative list of completed features.
+Start with the [current implementation status](docs/development-status.md), [8 December bug review](docs/design-review-2026-12-08.md) and [first-release scope](docs/design-review-2026-12-05.md). They distinguish connected behavior, test evidence and remaining release blockers. Older preview notes describe intermediate milestones and are not a cumulative list of completed features.
 
 ## Purpose
 
@@ -40,6 +40,7 @@ This template has **14 visible slots and 9 enabled sessions**. Unticking a slot 
 | Document | Contents |
 | --- | --- |
 | [Current implementation status](docs/development-status.md) | What is connected, what is tested, and what remains before live control |
+| [8 December bug review](docs/design-review-2026-12-08.md) | Reproduced planning, recovery, calibration and frontend defects; corrections and remaining design limits |
 | [Design and code review](docs/design-review-2026-12-05.md) | Reproduced defects, intuitive UI requirements, first-release scope and acceptance gates |
 | [Product and control design](docs/design.md) | Planner behavior, electricity policy, manual actions and operational priorities |
 | [Implementation contract](docs/implementation.md) | Modules, data validation, APIs, persistence, lifecycle and acceptance gates |

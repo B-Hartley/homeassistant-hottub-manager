@@ -18,6 +18,45 @@ class FrameTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(await p())
         c=Client()
         self.assertIsNone(await p())
+    async def test_control_provider_remains_invalid_after_replacement(self):
+        c=Client()
+        p=provider(lambda:c)
+        self.assertIsNotNone(await p())
+        c=Client()
+        for sequence in (1,2,100):
+            c.raw["sequence"]=sequence
+            self.assertIsNone(await p())
+
+    async def test_observer_resumes_after_replacement_with_continuity_break(self):
+        c=Client()
+        c.raw["sequence"]=100
+        p=provider(lambda:c,follow_replacements=True)
+        self.assertEqual((await p()).sequence,100)
+        c=Client()
+        self.assertIsNone(await p())
+        self.assertEqual((await p()).sequence,1)
+
+    async def test_observer_unavailable_then_replacement(self):
+        c=Client()
+        p=provider(lambda:c,follow_replacements=True)
+        self.assertIsNotNone(await p())
+        c=None
+        self.assertIsNone(await p())
+        c=Client()
+        self.assertIsNone(await p())
+        self.assertIsNotNone(await p())
+
+    async def test_observer_does_not_accept_old_or_invalid_replacement_frames(self):
+        from custom_components.hottub_manager.physical_observation import observe
+        c=Client()
+        p=provider(lambda:c,follow_replacements=True)
+        self.assertIsNotNone(await p())
+        c=Client()
+        self.assertIsNone(await p())
+        self.assertEqual(observe(await p(),111,38.5)["spa_status"],"stale_packet")
+        c.raw["maximum"]=45
+        self.assertIsNone(await p())
+
     async def test_sequence_regression(self):
         c=Client()
         p=provider(lambda:c)

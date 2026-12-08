@@ -175,7 +175,8 @@ class Observer(DataUpdateCoordinator):
         # Collect only when the user explicitly opts in and has mapped the cover and jets.
         # The source must report actual heater activity via its mode (Spa Client semantics).
         sample=None
-        if config.get("learn_from_mode",False) and water is not None and ambient is not None and heating is not None:
+        if (config.get("learn_from_mode",False) and water is not None and ambient is not None and heating is not None
+                and physical["spa_status"]=="fresh_high_range" and physical["spa_target_agreement"]=="match"):
             sample=Sample(now.timestamp(),water,ambient,heating,profile)
         prior_model=self.calibration.model()
         validation_reading=None
@@ -284,7 +285,8 @@ class Observer(DataUpdateCoordinator):
         await self.shadow_audit.observe(now.timestamp(),hypothetical,physical)
         audit=self.shadow_audit.summary(now.timestamp())
         commissioning=readiness(self.validator.summary(),audit,physical,grid,feed,event_down,
-            bool(options.get('octopus_power_down_events')),advice['status'],self.hysteresis.summary())
+            bool(options.get('octopus_power_down_events')),advice['status'],self.hysteresis.summary(),
+            maintenance_forecast=advice.get('maintenance_forecast'))
         # Include recently ended bookings for advisory extensions only.
         all_bookings={b.id:b for b in bookings(self.recurring(now))}
         all_bookings.update({b.id:b for b in session_state.bookings})
@@ -298,9 +300,9 @@ class Observer(DataUpdateCoordinator):
             self.previously_occupied=True
         elif activity == Activity.POSSIBLY_FINISHED:
             self.previously_occupied=False
-        return {**physical,"scheduled_pulse_shadow":"active" if scheduled_pulse else "inactive","gesture_observation":gesture_status,**self.hysteresis.summary(),**self.validator.summary(),**audit,**commissioning,"integration_version":VERSION,"expected_card_version":VERSION,"shadow_target":hypothetical.target,"shadow_reason":hypothetical.reason,"shadow_comparison":hypothetical.comparison,"forecast_blocking_reason":blocking_reason,"stored_calibration_count":len(self.calibration.episodes),"calibration_profile":profile,"event_feed_status":feed.status,"confirmed_event_count":len(feed.events),"usage_count":usage_summary["count"],"usage_total_minutes":usage_summary["minutes"],"usage_advice":usage.status,"observed_minutes":usage.duration_minutes,"lid_warning":"check_lid" if usage.lid_warning else "none","extension_until":usage.extension_until,"observed_at":now,"session_revision":session_state.revision,"session_status":"paused" if session_state.paused else "active" if active else "scheduled" if session else "idle","cheap_rate":cheap,"standard_rate":standard,"power_down":grid.power_down,"outage":grid.outage,"rate_source":rate_source,"tariff_status":advice["status"],"forecast_timeline":advice.get("timeline",[]),"forecast_cost":advice["cost"],"forecast_heat_start":advice["heat_start"],"policy_target":decision.target,"policy_reason":decision.reason,"loss":model["loss"],"gain":model["gain"],"cooling_count":model["cooling_count"],"heating_count":model["heating_count"],"activity":activity.value,"usage_profile":observed_profile(signals).value,
+        return {**physical,"scheduled_pulse_shadow":"active" if scheduled_pulse else "inactive","gesture_observation":gesture_status,**self.hysteresis.summary(),**self.validator.summary(),**audit,**commissioning,"integration_version":VERSION,"expected_card_version":VERSION,"shadow_target":hypothetical.target,"shadow_reason":hypothetical.reason,"shadow_comparison":hypothetical.comparison,"forecast_blocking_reason":blocking_reason,"stored_calibration_count":len(self.calibration.episodes),"calibration_profile":profile,"event_feed_status":feed.status,"confirmed_event_count":len(feed.events),"usage_count":usage_summary["count"],"usage_total_minutes":usage_summary["minutes"],"usage_advice":usage.status,"observed_minutes":usage.duration_minutes,"lid_warning":"check_lid" if usage.lid_warning else "none","extension_until":usage.extension_until,"observed_at":now,"session_revision":session_state.revision,"session_status":"paused" if session_state.paused else "active" if active else "scheduled" if session else "idle","cheap_rate":cheap,"standard_rate":standard,"power_down":grid.power_down,"outage":grid.outage,"rate_source":rate_source,"tariff_status":advice["status"],"forecast_method":advice.get("method"),"forecast_maintenance":advice.get("maintenance_forecast"),"forecast_timeline":advice.get("timeline",[]),"forecast_cost":advice["cost"],"forecast_heat_start":advice["heat_start"],"policy_target":decision.target,"policy_reason":decision.reason,"loss":model["loss"],"gain":model["gain"],"cooling_count":model["cooling_count"],"heating_count":model["heating_count"],"activity":activity.value,"usage_profile":observed_profile(signals).value,
                 "lid":signals.lid,"water":water,"requested":requested,"outside":ambient,
-                "heating":source.state=="heat" if available else None,
+                "heating":heating,
                 "next_session":session.start if session else None,
                 "next_target":session.target if session else None,
                 "estimated_heat_start":heat_at,"estimated_ready":ready_by,
