@@ -72,6 +72,37 @@ def forecast(model, water, ambient, now, sessions, zone, cheap, standard,
         intervals.append(Interval((b-a).total_seconds()/3600,ambient,tariff.price,
                          tariff.allowed and tariff.preheat_eligible,lower,loss,upper,
                          fixed,minimum,maximum))
+    # A phase ends at a booking, price or heating-permission boundary.
+    # Ordinary preheat uses the booked temperature; storage and preparation
+    # before a confirmed Power Down may choose a different half-degree target.
+    if band is not None:
+        start_index=0
+        while start_index<len(intervals):
+            first=intervals[start_index]
+            if not first.allowed or first.fixed_target is not None:
+                start_index+=1
+                continue
+            session=next((s for s in sessions if s.start>=points[start_index+1]),None)
+            if session is None:
+                start_index+=1
+                continue
+            stop=start_index+1
+            while (stop<len(intervals) and points[stop]<session.start
+                   and intervals[stop].allowed and intervals[stop].fixed_target is None
+                   and intervals[stop].price==first.price):
+                stop+=1
+            boundary=points[stop]
+            storage=(boundary<session.start and stop<len(intervals)
+                     and intervals[stop].allowed and intervals[stop].price>first.price)
+            down=any(e.confirmed and e.kind=="down" and e.start==boundary
+                     and boundary<=session.start for e in events)
+            choices=(standby,session.target)
+            if storage or down:
+                choices=tuple(x/2 for x in range(round(standby*2),81))
+            for index in range(start_index,stop):
+                intervals[index]=replace(intervals[index],objective_targets=choices,
+                                         objective_phase=start_index)
+            start_index=stop
     def solve(rows):
         if band is not None:
             return optimize_thermostat(model,water,rows,heating,band,standby=standby)
