@@ -177,3 +177,16 @@ test("thermostat chart shows interval heat amount without inventing late switch 
   assert.equal(Number(heat.width),312);
   assert.ok(descendants(card.shadowRoot).some(n=>n.textContent.includes("not exact switch times")));
 });
+
+test("commissioning diagnostics are read-only and show separate blockers", () => {
+  const {card,requests}=createCard({controller:{state:"disarmed",diagnostics:{
+    all_checks_clear:false,physical_commands_enabled:false,
+    checks:{writers:["automation.writer: enabled or running"],physical:[],lid:["Lid not confirmed closed"]}
+  }}});
+  const nodes=descendants(card.shadowRoot);
+  assert.ok(nodes.some(n=>n.textContent==="Controller commissioning (read-only)"));
+  assert.ok(nodes.some(n=>n.textContent.includes("physical commands disabled")));
+  assert.ok(nodes.some(n=>n.textContent.includes("automation.writer: enabled or running")));
+  assert.ok(nodes.some(n=>n.textContent==="Physical thermostat: Clear"));
+  assert.equal(requests.length,0);
+});
