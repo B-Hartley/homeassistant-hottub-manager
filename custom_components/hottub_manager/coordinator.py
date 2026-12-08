@@ -22,7 +22,7 @@ from .thermostat_model import Hysteresis
 from functools import partial
 from .grid_inputs import read_grid
 from .octopus_rates import read_octopus,repeating_rates
-from .event_inputs import read_events,active_down
+from .event_inputs import read_events,active_down,control_events,Feed
 from .policy import Context, decide
 from .shadow_control import shadow,ShadowStability
 from .economic_blocks import EconomicBlocks
@@ -129,7 +129,7 @@ class Observer(DataUpdateCoordinator):
             feed=read_events(self.hass.states,options,now)
             # Do not treat unmapped grid protection as evidence of clearance.
             blocked=(state.paused or grid.power_down!="clear" or grid.outage!="clear"
-                     or feed.status not in ("fresh","not_configured") or active_down(feed,now))
+                     or feed.status not in ("fresh","not_configured") or active_down(Feed(control_events(feed.events),feed.status),now))
             evidence=read_evidence(self.hass.states,options.get("activity_bindings",{}),now)
             command=self.automatic_evidence.update(now,active,evidence,blocked)
             if not command or options.get(command) is not True:
@@ -208,7 +208,9 @@ class Observer(DataUpdateCoordinator):
         advice={"status":"awaiting_calibration_or_tariffs","target":None,"cost":None,"heat_start":None}
         grid=read_grid(self.hass.states,options)
         feed=read_events(self.hass.states,options,now)
-        event_down=active_down(feed,now)
+        actual_down=active_down(feed,now)
+        planning_events=control_events(feed.events)
+        event_down=active_down(Feed(planning_events,feed.status),now)
         feed_unknown=feed.status not in ('fresh','not_configured')
         grid_blocked=grid.blocked or event_down or feed_unknown
         # Learn only during opted-in, closed-cover, verified readback and clear grid.
@@ -223,7 +225,7 @@ class Observer(DataUpdateCoordinator):
         blockers=[]
         if grid.outage in ("active","unknown"): blockers.append("outage_"+grid.outage)
         if grid.power_down in ("active","unknown"): blockers.append("power_down_"+grid.power_down)
-        if event_down: blockers.append("joined_power_down_active")
+        if event_down: blockers.append("joined_power_down_active" if actual_down else "power_down_advance_margin")
         if feed_unknown: blockers.append("event_feed_"+feed.status)
         blocking_reason=", ".join(blockers) or "clear"
         cheap,standard=grid.cheap,grid.standard
@@ -261,11 +263,11 @@ class Observer(DataUpdateCoordinator):
                 ) else None
                 advice=await self.hass.async_add_executor_job(partial(
                     forecast,thermal,water,ambient,now,upcoming,self.hass.config.time_zone,cheap if cheap is not None else 0,
-                    standard if standard is not None else 0,feed.events,None,28,native_rates,heating=heating,band=band,committed=committed))
+                    standard if standard is not None else 0,planning_events,None,28,native_rates,heating=heating,band=band,committed=committed))
             except ValueError:
                 advice={"status":"invalid_planning_inputs","target":None,"cost":None,"heat_start":None}
         if not grid_blocked and advice["status"] in ("awaiting_calibration_or_tariffs","native_rates_incomplete","invalid_planning_inputs"):
-            advice=fallback(now,session,water,config["net_rate"],self.hass.config.time_zone,feed.events)
+            advice=fallback(now,session,water,config["net_rate"],self.hass.config.time_zone,planning_events)
         active=next((s for s in upcoming if s.start<=now<s.end),None)
         active_booking=bookings([active])[0] if active else None
         pulse,boost=temporary_flags(session_state,active_booking,now.timestamp(),occupied=activity==Activity.OCCUPIED,blocked=grid_blocked)
@@ -274,7 +276,7 @@ class Observer(DataUpdateCoordinator):
             advice={"status":"paused","target":None,"cost":None,"heat_start":None}
         economic_target=self.economic_blocks.update(now,advice,water,session.id if session else None,
             session.target if session else None,session_start=session.start if session else None,
-            events=feed.events,eligible=not grid_blocked and not session_state.paused
+            events=planning_events,eligible=not grid_blocked and not session_state.paused
             and not active and signals.people is False and signals.jets is False and signals.lid=="closed"
             and physical.get("spa_status")=="fresh_high_range" and physical.get("spa_target_agreement")=="match"
             and grid.outage=="clear" and (grid.power_down=="clear" or native_clear))
