@@ -80,7 +80,61 @@ def optimize(model, water, intervals, *, standby=28, cap=40, step=.1):
     """
     intervals=tuple(intervals)
     plan=_optimize(model,water,intervals,standby,cap,step,False)
-    return plan if plan is not None else _optimize(model,water,intervals,standby,cap,step,True)
+    if plan is None:
+        plan=_optimize(model,water,intervals,standby,cap,step,True)
+    exact=flat_rate_candidate(model,water,intervals,standby=standby,cap=cap)
+    if exact is not None and (plan is None or exact.cost<=plan.cost+1e-10):
+        return exact
+    return plan
+
+def flat_rate_candidate(model,water,intervals,*,standby=28,cap=40):
+    """Analytic latest-heat candidate between successive temperature deadlines.
+
+    Only homogeneous, fully permitted periods qualify. Replay every original
+    interval and comfort bound; otherwise defer to the general optimizer.
+    """
+    if not intervals:
+        return None
+    first=intervals[0]
+    if any(i.price!=first.price or i.ambient!=first.ambient or
+           i.loss!=first.loss or not i.allowed or i.fixed_target is not None
+           or i.objective_targets or i.objective_phase is not None
+           for i in intervals):
+        return None
+    thermal=model if first.loss is None else ThermalModel(first.loss,model.gain,model.power)
+    temperatures=[]
+    durations=[]
+    temp=water
+    start=0
+    cost=0.
+    while start<len(intervals):
+        stop=next((j+1 for j in range(start,len(intervals))
+                   if intervals[j].required_end is not None),len(intervals))
+        phase=intervals[start:stop]
+        total=sum(i.hours for i in phase)
+        target=phase[-1].required_end
+        try:
+            duration=0. if target is None else thermal.late_heat(temp,first.ambient,total,target)[0]
+        except ValueError:
+            return None
+        remaining=total
+        for i in phase:
+            # The final duration hours of the phase are continuously heated.
+            heat=max(0.,min(i.hours,duration-(remaining-i.hours)))
+            coast=thermal.temperature(temp,i.ambient,i.hours-heat)
+            end=thermal.temperature(coast,i.ambient,heat,1)
+            lower,upper=_path_bounds(i,standby,cap)
+            if (min(temp,coast,end)<lower-1e-8 or max(temp,coast,end)>upper+1e-8
+                or (i.required_end is not None and end<i.required_end-1e-8)
+                or (i.maximum_end is not None and end>i.maximum_end+1e-8)):
+                return None
+            durations.append(heat)
+            temperatures.append(end)
+            cost+=heat*model.power*i.price
+            temp=end
+            remaining-=i.hours
+        start=stop
+    return Plan(cost,tuple(durations),tuple(temperatures))
 
 def _optimize(model,water,intervals,standby,cap,step,refine):
     if not 1<=len(intervals)<=576 or not all(isfinite(x) for x in (water,standby,cap,step)) or not 0<=standby<=cap<=40 or not .05<=step<=1 or not standby<=water<=cap:

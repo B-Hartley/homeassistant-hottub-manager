@@ -3,3 +3,6 @@ The fractional optimizer predicts a late heating start for each interval. The ob
 The block identity also includes session target. Explicit people-off and both mapped jet pumps off are required. A zero-duty block stays off until its boundary unless a booking, tariff, or safety condition changes; this trades responsiveness for stability.
 ### Checkpoint fractional-duty refinement
 The ideal-duty fallback now includes an exact (bounded bisection) duty candidate at each required temperature checkpoint, in addition to the quarter-duty grid. This removes a source of unnecessary early heating caused by quantized duty and a short initial interval. This remains an approximate advisory optimizer; no device commands are issued.
+
+### Flat-rate analytical comparison
+The ideal-duty planner also considers the analytical latest continuous heating schedule between checkpoints when the entire forecast has identical price, ambient and loss and all intervals permit heating. Each original interval is replayed with its original comfort and temperature limits. The candidate replaces the discrete result only if feasible and no more costly. Variable tariffs, Power Down and heterogeneous profiles remain on the existing optimizer. This is an advisory ideal-duty result, not a calibrated thermostat command schedule.
