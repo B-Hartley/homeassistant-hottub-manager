@@ -102,8 +102,26 @@ def _optimize(model,water,intervals,standby,cap,step,refine):
         next_states={}
         for p in (p for group in states.values() for p in group):
             temp=p.temperatures[-1] if p.temperatures else water
-            for duty in ((0,.25,.5,.75,1) if i.allowed else (0,)):
-                duration=i.hours*duty
+            # Fixed quarter-duty steps make a partial first interval an
+            # artificially cheap source of fractional heat. Include exact
+            # checkpoint-reaching durations to avoid buying a whole extra
+            # quarter-step merely to meet a temperature constraint.
+            durations={i.hours*d for d in ((0,.25,.5,.75,1) if i.allowed else (0,))}
+            if i.allowed and i.required_end is not None:
+                cold=thermal.temperature(temp,i.ambient,i.hours)
+                hot=thermal.temperature(temp,i.ambient,i.hours,1)
+                if cold<i.required_end<=hot:
+                    lo,hi=0.,i.hours
+                    for _ in range(24):
+                        mid=(lo+hi)/2
+                        coast=thermal.temperature(temp,i.ambient,i.hours-mid)
+                        end=thermal.temperature(coast,i.ambient,mid,1)
+                        if end<i.required_end:
+                            lo=mid
+                        else:
+                            hi=mid
+                    durations.add(hi)
+            for duration in sorted(durations):
                 coast=thermal.temperature(temp,i.ambient,i.hours-duration)
                 end=thermal.temperature(coast,i.ambient,duration,1)
                 if min(temp,coast,end)<lower-1e-8 or max(temp,coast,end)>upper+1e-8:

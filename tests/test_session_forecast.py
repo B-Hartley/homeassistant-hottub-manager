@@ -33,3 +33,17 @@ class SessionForecastTests(unittest.TestCase):
         self.assertEqual(r["status"],"active_session")
         self.assertEqual(r["target"],38.5)
         self.assertEqual(r["maintenance_forecast"],"infeasible")
+
+    def test_partial_first_interval_not_needed_to_hit_exact_checkpoint(self):
+        from custom_components.hottub_manager.tariff_plan import Interval,optimize
+        model=ThermalModel(.01,2.5,3)
+        water=37
+        first=Interval(.07,10,.35)
+        second=Interval(.25,10,.35)
+        cold=model.temperature(water,10,.32)
+        target=model.temperature(cold,10,0) + .2
+        plan=optimize(model,water,[first,Interval(second.hours,10,.35,required_end=target)])
+        self.assertIsNotNone(plan)
+        self.assertAlmostEqual(plan.heating_hours[0],0)
+        self.assertGreaterEqual(plan.temperatures[-1],target-1e-8)
+        self.assertLess(plan.temperatures[-1]-target,.00001)
