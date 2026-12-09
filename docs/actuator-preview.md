@@ -33,3 +33,7 @@ Use the integration options to select all direct and indirect automation/script 
 ## Physical pump evidence
 
 The optional pump1/pump2 fields are decoded from the same accepted physical status packet as the thermostat target. Legacy snapshots remain valid for observation, but cannot authorize supervised commands. Both pumps must explicitly report Off in a fresh, connected, Celsius High-range snapshot; stale, missing, malformed or active pump fields block commissioning. No HA cached pump state is substituted. Lid and occupancy continue to require independently fresh evidence.
+
+## Final pre-transmission validation
+
+The actuator passes its original verified target into the transport. The transport re-reads the pinned physical provider immediately before starting the HA service call and rejects a changed target, stale packet, disconnect or source replacement. A validation failure before entering send is explicitly not sent and can clear the pending intent; a failure after entering send remains uncertain and latches recovery. The HA service bridge checks registry identity synchronously at service entry. The external device/service dispatch is not atomic with our last check, so the remaining race cannot be eliminated by this adapter alone.

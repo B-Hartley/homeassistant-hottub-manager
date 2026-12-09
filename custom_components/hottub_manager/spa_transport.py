@@ -7,7 +7,7 @@ or last_reported, which may reflect a poll of cached data.
 import asyncio
 from dataclasses import dataclass
 from math import isfinite
-from .actuator import Reading,valid
+from .actuator import Reading,valid,PreTransmissionRejected
 
 @dataclass(frozen=True)
 class Frame:
@@ -44,11 +44,20 @@ class SpaTransport:
     async def read(self):
         return reading(await self.frames(),self.clock(),self.max_age)
 
-    async def set_temperature(self,target):
-        frame=await self.frames()
-        now=self.clock()
-        if not valid(reading(frame,now,self.max_age),target):
-            raise ValueError("Spa status unavailable, stale or incompatible")
+    async def set_temperature(self,target,*,expected_before=None):
+        self.sent=None
+        try:
+            frame=await self.frames()
+            now=self.clock()
+            current=reading(frame,now,self.max_age)
+            if not valid(current,target):
+                raise ValueError("Spa status unavailable, stale or incompatible")
+            if expected_before is not None and abs(current.target-expected_before)>1e-6:
+                raise ValueError("Physical target changed before transmission")
+        except Exception as err:
+            raise PreTransmissionRejected(str(err)) from err
+        # No intervening await between the pinned frame check and starting send.
+        # Failures within send itself remain uncertain, never declared not sent.
         self.sent=(frame.sequence,now)
         await self.send(target)
 
