@@ -1,7 +1,7 @@
 {
   "domain": "hottub_manager",
   "name": "Hot Tub Manager",
-  "version": "0.1.0-dev.22",
+  "version": "0.1.0-dev.23",
   "config_flow": true,
   "documentation": "https://github.com/B-Hartley/homeassistant-hottub-manager",
   "issue_tracker": "https://github.com/B-Hartley/homeassistant-hottub-manager/issues",
