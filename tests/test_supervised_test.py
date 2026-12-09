@@ -8,7 +8,7 @@ class Transport:
         self.sent=[]
     async def read(self):
         return Reading(self.target,26.5,40,.5,True,True,True)
-    async def set_temperature(self,target):
+    async def set_temperature(self,target,*,expected_before=None):
         self.sent.append(target)
         self.target=target
     async def wait_readback(self,operation,target):

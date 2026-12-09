@@ -10,7 +10,7 @@ class Transport:
         self.writes=[]
         self.ack=True
     async def read(self): return self.reading
-    async def set_temperature(self,target):
+    async def set_temperature(self,target,*,expected_before=None):
         self.writes.append(target)
         if self.ack: self.reading=replace(self.reading,target=target)
     async def wait_readback(self,op,target): return self.reading

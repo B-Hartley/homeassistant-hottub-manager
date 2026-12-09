@@ -33,6 +33,9 @@ def valid(r,target):
             and r.minimum<=target<=min(r.maximum,40)
             and abs((target-r.minimum)/r.step-round((target-r.minimum)/r.step))<1e-6)
 
+class PreTransmissionRejected(ValueError):
+    """Transport guarantees no command was transmitted."""
+
 class Actuator:
     def __init__(self,transport,journal,authorize,timeout=15):
         self.transport=transport
@@ -94,7 +97,12 @@ class Actuator:
                 if not await self.authorize(decision):
                     await self.journal.complete(op,"not_sent")
                     return Result("authorization_changed",op)
-                await asyncio.wait_for(self.transport.set_temperature(target),self.timeout)
+                try:
+                    await asyncio.wait_for(self.transport.set_temperature(
+                        target,expected_before=before.target),self.timeout)
+                except PreTransmissionRejected:
+                    await self.journal.complete(op,"not_sent")
+                    return Result("pre_transmission_rejected",op)
                 after=await asyncio.wait_for(self.transport.wait_readback(op,target),self.timeout)
                 if not valid(after,target) or abs(after.target-target)>1e-6:
                     self.faulted=True

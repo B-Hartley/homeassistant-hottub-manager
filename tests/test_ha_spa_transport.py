@@ -78,3 +78,38 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             await t.set_temperature(35.5)
         self.hass.services.async_call.assert_not_awaited()
+
+    async def test_target_changes_after_authorization(self):
+        from dataclasses import replace
+        t=self.transport()
+        self.frame=replace(self.frame,target=37)
+        with self.assertRaisesRegex(ValueError,"Physical target changed"):
+            await t.set_temperature(35.5,expected_before=36)
+        self.hass.services.async_call.assert_not_awaited()
+        self.assertIsNone(t.sent)
+
+    async def test_stale_or_disconnected_final_packet(self):
+        from dataclasses import replace
+        original=self.frame
+        t=self.transport()
+        for frame in (replace(original,received=80),replace(original,connected=False),None):
+            self.frame=frame
+            with self.assertRaises(ValueError):
+                await t.set_temperature(35.5,expected_before=36)
+            self.assertIsNone(t.sent)
+        self.hass.services.async_call.assert_not_awaited()
+
+    async def test_client_replacement_same_entity_id(self):
+        from custom_components.hottub_manager.spa_frames import provider
+        def client():
+            return SimpleNamespace(get_control_status_snapshot=lambda:{
+                "sequence":1,"received":99,"target":36,"minimum":26.5,"maximum":40,
+                "connected":True,"scale":"Celsius","range_name":"High"})
+        current=[client()]
+        self.frames=provider(lambda:current[0],follow_replacements=False)
+        t=self.transport()
+        self.assertTrue((await t.read()).fresh)
+        current[0]=client()
+        with self.assertRaises(ValueError):
+            await t.set_temperature(35.5,expected_before=36)
+        self.hass.services.async_call.assert_not_awaited()
