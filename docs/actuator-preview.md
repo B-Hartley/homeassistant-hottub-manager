@@ -29,3 +29,7 @@ The admin planner snapshot now reports the same six evidence checks used by the 
 ## Writer inventory configuration
 
 Use the integration options to select all direct and indirect automation/script thermostat writers. An explicit inventory review checkbox defaults to false on each options edit; saving unrelated options cannot silently reaffirm the inventory. A reviewed list requires at least one automation; unknown entities and duplicates are rejected. Configuration does not suspend, trigger or modify the selected entities. The list cannot prove that manually invoked scripts, direct thermostat actions or external writers are absent. Keep the preview disarmed.
+
+## Physical pump evidence
+
+The optional pump1/pump2 fields are decoded from the same accepted physical status packet as the thermostat target. Legacy snapshots remain valid for observation, but cannot authorize supervised commands. Both pumps must explicitly report Off in a fresh, connected, Celsius High-range snapshot; stale, missing, malformed or active pump fields block commissioning. No HA cached pump state is substituted. Lid and occupancy continue to require independently fresh evidence.

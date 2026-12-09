@@ -17,6 +17,8 @@ class Reading:
     available: bool
     fresh: bool
     celsius: bool
+    pump1: str|None=None
+    pump2: str|None=None
 
 @dataclass(frozen=True)
 class Result:
