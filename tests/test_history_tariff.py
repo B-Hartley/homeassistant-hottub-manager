@@ -137,3 +137,31 @@ class TariffTests(unittest.TestCase):
             self.assertGreaterEqual(min(coast,temp),28-1e-8)
             self.assertLessEqual(max(coast,temp),40+1e-8)
         self.assertGreaterEqual(temp,38-1e-8)
+
+    def test_flat_rate_analytical_latest_start(self):
+        model=ThermalModel(.0105,2.944,3)
+        intervals=[Interval(.12,11.21,.358828)]+[Interval(.25,11.21,.358828)]*9
+        intervals[-1]=Interval(.25,11.21,.358828,required_end=38.5)
+        plan=optimize(model,36,intervals)
+        duration,_=model.late_heat(36,11.21,sum(i.hours for i in intervals),38.5)
+        self.assertIsNotNone(plan)
+        self.assertAlmostEqual(sum(plan.heating_hours),duration,places=8)
+        self.assertEqual(plan.heating_hours[0],0)
+        first=next(i for i,h in enumerate(plan.heating_hours) if h>1e-8)
+        self.assertTrue(all(abs(h-i.hours)<1e-8 for h,i in
+                            zip(plan.heating_hours[first+1:],intervals[first+1:])))
+        self.assertAlmostEqual(plan.temperatures[-1],38.5,places=8)
+
+    def test_analytical_candidate_rejects_heterogeneous_or_blocked_phases(self):
+        from custom_components.hottub_manager.tariff_plan import flat_rate_candidate
+        for second in (Interval(.25,10,.4,required_end=38),
+                       Interval(.25,10,.1,False,38),
+                       Interval(.25,9,.1,required_end=38),
+                       Interval(.25,10,.1,required_end=38,loss=.02)):
+            self.assertIsNone(flat_rate_candidate(self.m,38,
+                (Interval(.25,10,.1),second)))
+
+    def test_analytical_candidate_rejects_comfort_violation(self):
+        from custom_components.hottub_manager.tariff_plan import flat_rate_candidate
+        self.assertIsNone(flat_rate_candidate(self.m,38.01,
+            (Interval(.25,10,.1,required_end=38,minimum_during=38),)))
