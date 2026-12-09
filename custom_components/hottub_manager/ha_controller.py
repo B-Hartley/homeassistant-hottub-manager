@@ -27,6 +27,7 @@ class ControllerOwner:
         self.closed=False
         self.runtime=None
         self.diagnostic_frames=None
+        self.powerwall_evidence=None
 
     async def status(self):
         async with self.lock:
@@ -59,7 +60,18 @@ class ControllerOwner:
                     physical=reading(frame,monotonic())
                 except Exception:
                     pass
-                _,report=evidence_report(self.hass.states,self.entry.options,entity,physical,admin,now())
+                grid_sample=None
+                # Only the explicit ON-means-connected configuration is supported.
+                if self.entry.options.get("outage_inverted") is True:
+                    try:
+                        if self.powerwall_evidence is None:
+                            from .powerwall_evidence import create_powerwall_evidence
+                            self.powerwall_evidence=create_powerwall_evidence(self.hass)
+                        grid_sample=await self.powerwall_evidence.read(
+                            self.entry.options.get("outage_entity"),self.hass.states)
+                    except Exception:
+                        pass
+                _,report=evidence_report(self.hass.states,self.entry.options,entity,physical,admin,now(),grid_sample=grid_sample)
                 if self.closed:
                     report["checks"]["controller"]=["Controller closed"]
                     report["all_checks_clear"]=False

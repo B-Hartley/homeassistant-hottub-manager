@@ -34,7 +34,7 @@ def writer_blockers(states,options):
 def writers_suspended(states,options):
     return not writer_blockers(states,options)
 
-def grid_blockers(states,options,now):
+def grid_blockers(states,options,now,*,grid_sample=None):
     grid=read_grid(states,options)
     feed=read_events(states,options,now)
     blockers=[]
@@ -46,7 +46,7 @@ def grid_blockers(states,options,now):
         entity=options.get(key)
         if entity:
             _,reason,_=source_evidence(states,entity,now)
-            if reason!="fresh":
+            if reason!="fresh" and not (key=="outage_entity" and verified_grid_sample(grid_sample,entity,options)):
                 blockers.append(entity+": "+reason.replace("_"," "))
     if not (grid.power_down=="clear" or
             (grid.power_down=="not_configured" and options.get("octopus_power_down_events") and feed.status=="fresh")):
@@ -55,10 +55,18 @@ def grid_blockers(states,options,now):
         blockers.append("Power Down active or starting within five minutes")
     return blockers
 
+def verified_grid_sample(sample,entity,options):
+    return (isinstance(sample,dict) and sample.get("entity")==entity
+            and sample.get("method")=="powerwall_direct_grid_status"
+            and sample.get("status")=="fresh"
+            and type(sample.get("age_seconds")) in (int,float)
+            and 0<=sample["age_seconds"]<=5
+            and options.get("outage_inverted") is True)
+
 def grid_clear(states,options,now):
     return not grid_blockers(states,options,now)
 
-def evidence_report(states,options,entity,physical,admin,now):
+def evidence_report(states,options,entity,physical,admin,now,*,grid_sample=None):
     """Shared read-only explanation of the same conditions used for authorization."""
     bindings=options.get("activity_bindings",{})
     activity=read_evidence(states,bindings,now)
@@ -67,6 +75,8 @@ def evidence_report(states,options,entity,physical,admin,now):
                        ("outage",options.get("outage_entity")),("power_down",options.get("power_down_entity"))):
         _,reason,age=source_evidence(states,source,now)
         sources[key]={"entity":source,"status":reason,"age_seconds":age}
+    if verified_grid_sample(grid_sample,options.get("outage_entity"),options):
+        sources["outage"]=dict(grid_sample)
     def explain(key,fallback):
         source=sources[key]
         if source["status"]=="fresh":
@@ -85,7 +95,7 @@ def evidence_report(states,options,entity,physical,admin,now):
     checks={
         "administrator":[] if admin is True else ["Active administrator required"],
         "writers":writer_blockers(states,options),
-        "grid":grid_blockers(states,options,now),
+        "grid":grid_blockers(states,options,now,grid_sample=grid_sample),
         "occupancy":([] if activity.people is False else
             [explain("people","Occupancy not confirmed clear by fresh source data")])+
             ([] if pumps_clear else ["Both jet pumps must be confirmed off by a fresh physical spa packet"]),
