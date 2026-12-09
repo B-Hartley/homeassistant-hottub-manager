@@ -7,21 +7,32 @@ from dataclasses import dataclass
 from datetime import datetime
 from .activity_inputs import normalize_binary,normalize_lid,combine_jets
 
-def fresh_value(states,entity,now,max_age=90):
-    state=states.get(entity) if entity else None
+def source_evidence(states,entity,now,max_age=90):
+    """Return value, reason and age using only a source-provided timestamp."""
+    if not entity:
+        return None,"not_configured",None
+    state=states.get(entity)
     if state is None or state.state in ("unknown","unavailable"):
-        return None
-    # Normalized source timestamp, not the HA state publication time.
+        return None,"unavailable",None
     stamp=state.attributes.get("source_updated_at")
+    if stamp is None:
+        return None,"missing_source_timestamp",None
     try:
         if isinstance(stamp,str):
             stamp=datetime.fromisoformat(stamp.replace("Z","+00:00"))
         if not isinstance(stamp,datetime) or stamp.tzinfo is None or stamp.utcoffset() is None:
-            return None
+            return None,"invalid_source_timestamp",None
         age=(now-stamp).total_seconds()
-        return state.state if 0<=age<=max_age else None
+        if age<0:
+            return None,"future_source_timestamp",age
+        if age>max_age:
+            return None,"stale_source_timestamp",age
+        return state.state,"fresh",age
     except (TypeError,ValueError,OverflowError):
-        return None
+        return None,"invalid_source_timestamp",None
+
+def fresh_value(states,entity,now,max_age=90):
+    return source_evidence(states,entity,now,max_age)[0]
 
 @dataclass(frozen=True)
 class Evidence:

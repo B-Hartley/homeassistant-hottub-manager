@@ -113,3 +113,14 @@ class EvidenceTests(unittest.IsolatedAsyncioTestCase):
         from dataclasses import replace
         self.transport.read.return_value=replace(self.transport.read.return_value,fresh=False)
         self.assertFalse((await self.evidence()).clear)
+
+    async def test_source_report_does_not_accept_ha_publication_time(self):
+        state=self.states["sensor.lid"]
+        state.attributes={}
+        state.last_reported=self.now
+        evidence,report=evidence_report(self.states,self.options,"climate.spa",
+            self.transport.read.return_value,True,self.now)
+        self.assertFalse(evidence.clear)
+        self.assertEqual(report["sources"]["lid"]["status"],"missing_source_timestamp")
+        self.assertEqual(report["sources"]["outage"]["status"],"fresh")
+        self.assertIsNone(report["sources"]["lid"]["age_seconds"])

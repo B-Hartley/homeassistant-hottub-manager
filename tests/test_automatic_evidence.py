@@ -1,7 +1,7 @@
 import unittest
 from datetime import datetime,timezone,timedelta
 from types import SimpleNamespace
-from custom_components.hottub_manager.automatic_evidence import AutomaticEvidence,Evidence,fresh_value
+from custom_components.hottub_manager.automatic_evidence import AutomaticEvidence,Evidence,fresh_value,source_evidence
 from custom_components.hottub_manager.session_state import Booking
 
 class EvidenceTests(unittest.TestCase):
@@ -34,3 +34,22 @@ class EvidenceTests(unittest.TestCase):
         self.assertIsNone(fresh_value({"x":s},"x",now+timedelta(seconds=91)))
         s.attributes={}
         self.assertIsNone(fresh_value({"x":s},"x",now))
+
+    def test_source_evidence_reasons(self):
+        now=datetime.now(timezone.utc)
+        state=SimpleNamespace(state="off",attributes={},last_reported=now)
+        states={"x":state}
+        self.assertEqual(source_evidence(states,None,now)[1],"not_configured")
+        self.assertEqual(source_evidence(states,"missing",now)[1],"unavailable")
+        self.assertEqual(source_evidence(states,"x",now)[1],"missing_source_timestamp")
+        for stamp,reason in (("bad","invalid_source_timestamp"),
+                             (now.replace(tzinfo=None),"invalid_source_timestamp"),
+                             (now+timedelta(seconds=1),"future_source_timestamp"),
+                             (now-timedelta(seconds=91),"stale_source_timestamp")):
+            state.attributes["source_updated_at"]=stamp
+            self.assertEqual(source_evidence(states,"x",now)[1],reason)
+            self.assertIsNone(fresh_value(states,"x",now))
+        state.attributes["source_updated_at"]=now-timedelta(seconds=90)
+        self.assertEqual(source_evidence(states,"x",now),("off","fresh",90))
+        state.state="unavailable"
+        self.assertEqual(source_evidence(states,"x",now)[1],"unavailable")

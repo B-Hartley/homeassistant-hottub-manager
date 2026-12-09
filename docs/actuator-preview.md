@@ -37,3 +37,7 @@ The optional pump1/pump2 fields are decoded from the same accepted physical stat
 ## Final pre-transmission validation
 
 The actuator passes its original verified target into the transport. The transport re-reads the pinned physical provider immediately before starting the HA service call and rejects a changed target, stale packet, disconnect or source replacement. A validation failure before entering send is explicitly not sent and can clear the pending intent; a failure after entering send remains uncertain and latches recovery. The HA service bridge checks registry identity synchronously at service entry. The external device/service dispatch is not atomic with our last check, so the remaining race cannot be eliminated by this adapter alone.
+
+## Source freshness explanations
+
+Commissioning snapshots identify each mapped occupancy, lid, outage and Power Down source and distinguish unavailable entities, missing/invalid timestamps, future timestamps and expired source evidence. These diagnostics use the same freshness function as authorization; recent HA state publication is never accepted as physical evidence. Source integrations that do not expose a trusted timestamp remain blocked. No source timestamps are fabricated.
