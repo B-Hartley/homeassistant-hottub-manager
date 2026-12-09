@@ -6,7 +6,7 @@ hardware lock. Scripts must be idle and must not be invoked during testing.
 No state changes or service calls occur here.
 """
 from math import isfinite
-from .automatic_evidence import read_evidence,fresh_value
+from .automatic_evidence import read_evidence,source_evidence
 from .grid_inputs import read_grid
 from .event_inputs import read_events,active_down,control_events,Feed
 from .actuator import valid
@@ -44,8 +44,10 @@ def grid_blockers(states,options,now):
         blockers.append("Electricity event feed: "+feed.status)
     for key in ("outage_entity","power_down_entity"):
         entity=options.get(key)
-        if entity and fresh_value(states,entity,now) is None:
-            blockers.append(entity+": missing or stale source heartbeat")
+        if entity:
+            _,reason,_=source_evidence(states,entity,now)
+            if reason!="fresh":
+                blockers.append(entity+": "+reason.replace("_"," "))
     if not (grid.power_down=="clear" or
             (grid.power_down=="not_configured" and options.get("octopus_power_down_events") and feed.status=="fresh")):
         blockers.append("Power Down clearance not confirmed")
@@ -58,7 +60,18 @@ def grid_clear(states,options,now):
 
 def evidence_report(states,options,entity,physical,admin,now):
     """Shared read-only explanation of the same conditions used for authorization."""
-    activity=read_evidence(states,options.get("activity_bindings",{}),now)
+    bindings=options.get("activity_bindings",{})
+    activity=read_evidence(states,bindings,now)
+    sources={}
+    for key,source in (("people",bindings.get("people")),("lid",bindings.get("lid")),
+                       ("outage",options.get("outage_entity")),("power_down",options.get("power_down_entity"))):
+        _,reason,age=source_evidence(states,source,now)
+        sources[key]={"entity":source,"status":reason,"age_seconds":age}
+    def explain(key,fallback):
+        source=sources[key]
+        if source["status"]=="fresh":
+            return fallback
+        return (source["entity"] or key)+": "+source["status"].replace("_"," ")
     state=states.get(entity)
     target=state.attributes.get("temperature") if state is not None else None
     agreement=(physical is not None and state is not None
@@ -74,14 +87,14 @@ def evidence_report(states,options,entity,physical,admin,now):
         "writers":writer_blockers(states,options),
         "grid":grid_blockers(states,options,now),
         "occupancy":([] if activity.people is False else
-            ["Occupancy not confirmed clear by fresh source data"])+
+            [explain("people","Occupancy not confirmed clear by fresh source data")])+
             ([] if pumps_clear else ["Both jet pumps must be confirmed off by a fresh physical spa packet"]),
-        "lid":[] if activity.lid=="closed" else ["Lid not confirmed closed by fresh source data"],
+        "lid":[] if activity.lid=="closed" else [explain("lid","Lid not confirmed closed by fresh source data")],
         "physical":[] if agreement else ["Fresh High-range physical setpoint agreement required"],
     }
     evidence=Evidence(*(not checks[k] for k in ("administrator","writers","grid","occupancy","lid","physical")))
     return evidence,{"checks":checks,"all_checks_clear":evidence.clear,
-                     "physical_commands_enabled":False}
+                     "physical_commands_enabled":False,"sources":sources}
 
 async def administrator(hass,actor):
     if not isinstance(actor,str) or not actor.strip():
