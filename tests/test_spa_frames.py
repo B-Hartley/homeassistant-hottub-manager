@@ -68,3 +68,16 @@ class FrameTests(unittest.IsolatedAsyncioTestCase):
         c=Client()
         c.raw["maximum"]=45
         self.assertIsNone(decode_frame(c.raw))
+
+    async def test_optional_physical_pump_fields(self):
+        from custom_components.hottub_manager.spa_transport import reading
+        c=Client()
+        legacy=decode_frame(c.raw)
+        self.assertIsNone(legacy.pump1)
+        self.assertIsNone(legacy.pump2)
+        c.raw.update(pump1="Off",pump2="Low")
+        r=reading(decode_frame(c.raw),100)
+        self.assertEqual((r.pump1,r.pump2),("Off","Low"))
+        c.raw.update(pump1=True,pump2="invalid")
+        r=reading(decode_frame(c.raw),100)
+        self.assertEqual((r.pump1,r.pump2),(None,None))

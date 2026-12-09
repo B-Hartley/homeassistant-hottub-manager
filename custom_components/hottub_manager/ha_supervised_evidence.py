@@ -65,13 +65,17 @@ def evidence_report(states,options,entity,physical,admin,now):
                and state.state not in ("unknown","unavailable")
                and type(target) in (int,float) and isfinite(target)
                and valid(physical,target) and abs(physical.target-target)<1e-6)
+    # Both pumps must be independently confirmed off in the same fresh
+    # physical snapshot. HA entity states alone cannot prove pump inactivity.
+    pumps_clear=(physical is not None and physical.available and physical.fresh
+                 and physical.celsius and physical.pump1=="Off" and physical.pump2=="Off")
     checks={
         "administrator":[] if admin is True else ["Active administrator required"],
         "writers":writer_blockers(states,options),
         "grid":grid_blockers(states,options,now),
         "occupancy":([] if activity.people is False else
             ["Occupancy not confirmed clear by fresh source data"])+
-            ([] if activity.jets is False else ["Jet pumps not confirmed off by fresh source data"]),
+            ([] if pumps_clear else ["Both jet pumps must be confirmed off by a fresh physical spa packet"]),
         "lid":[] if activity.lid=="closed" else ["Lid not confirmed closed by fresh source data"],
         "physical":[] if agreement else ["Fresh High-range physical setpoint agreement required"],
     }

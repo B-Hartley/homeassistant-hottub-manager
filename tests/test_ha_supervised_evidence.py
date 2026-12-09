@@ -25,7 +25,7 @@ class EvidenceTests(unittest.IsolatedAsyncioTestCase):
         self.entry=SimpleNamespace(data={"thermostat":"climate.spa"},options=self.options)
         self.hass=SimpleNamespace(states=self.states,auth=SimpleNamespace(
             async_get_user=AsyncMock(return_value=SimpleNamespace(is_admin=True,is_active=True))))
-        self.transport=SimpleNamespace(read=AsyncMock(return_value=Reading(36,26.5,40,.5,True,True,True)))
+        self.transport=SimpleNamespace(read=AsyncMock(return_value=Reading(36,26.5,40,.5,True,True,True,"Off","Off")))
 
     async def evidence(self):
         return await supervised_evidence(self.hass,self.entry,self.transport,"admin",lambda:self.now)
@@ -93,3 +93,23 @@ class EvidenceTests(unittest.IsolatedAsyncioTestCase):
         for key in ("writers","grid","lid","occupancy","physical"):
             self.assertTrue(report["checks"][key],key)
         self.assertIn("automation.writer: enabled or running",report["checks"]["writers"])
+
+    async def test_legacy_snapshot_cannot_authorize_pumps(self):
+        from dataclasses import replace
+        self.transport.read.return_value=replace(self.transport.read.return_value,pump1=None,pump2=None)
+        self.assertFalse((await self.evidence()).clear)
+
+    async def test_packet_pumps_override_cached_off(self):
+        from dataclasses import replace
+        for a,b in (("High","Off"),("Off","Low"),("Off",None)):
+            self.transport.read.return_value=replace(self.transport.read.return_value,pump1=a,pump2=b)
+            self.assertFalse((await self.evidence()).clear)
+
+    async def test_fresh_packet_pumps_do_not_require_ha_heartbeat(self):
+        del self.states["switch.jets"].attributes["source_updated_at"]
+        self.assertTrue((await self.evidence()).clear)
+
+    async def test_stale_packet_pumps_cannot_authorize(self):
+        from dataclasses import replace
+        self.transport.read.return_value=replace(self.transport.read.return_value,fresh=False)
+        self.assertFalse((await self.evidence()).clear)

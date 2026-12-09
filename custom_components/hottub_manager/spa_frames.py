@@ -22,7 +22,10 @@ def decode_frame(raw):
             return None
         if scale!="Celsius" or range_name not in ("High","Low"):
             return None
-        return Frame(seq,received,target,minimum,maximum,connected,scale,range_name)
+        # Optional for older Spa Client releases; absent/invalid is unknown.
+        pumps=tuple(raw.get(key) if raw.get(key) in ("Off","Low","High") else None
+                    for key in ("pump1","pump2"))
+        return Frame(seq,received,target,minimum,maximum,connected,scale,range_name,*pumps)
     except (KeyError,TypeError,ValueError):
         return None
 

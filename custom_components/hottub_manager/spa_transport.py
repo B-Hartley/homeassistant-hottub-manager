@@ -19,6 +19,8 @@ class Frame:
     connected: bool
     scale: str
     range_name: str
+    pump1: str|None=None
+    pump2: str|None=None
 
 def reading(frame,now,max_age=10):
     if frame is None:
@@ -28,7 +30,7 @@ def reading(frame,now,max_age=10):
            and 0<=now-frame.received<=max_age)
     return Reading(frame.target,frame.minimum,frame.maximum,.5,
                    frame.connected is True and frame.range_name=="High",
-                   fresh,frame.scale=="Celsius")
+                   fresh,frame.scale=="Celsius",frame.pump1,frame.pump2)
 
 class SpaTransport:
     def __init__(self,frames,send,clock,*,max_age=10,poll_interval=.25):
