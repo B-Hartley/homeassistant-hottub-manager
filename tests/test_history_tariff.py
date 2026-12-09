@@ -77,8 +77,19 @@ class TariffTests(unittest.TestCase):
         self.assertGreater(p.heating_hours[0],0)
         self.assertGreaterEqual(p.temperatures[-1],38.5)
         self.assertLessEqual(p.temperatures[-1],39)
-        self.assertAlmostEqual(p.temperatures[-1],
-            model.temperature(38,8,sum(i.hours for i in intervals),1))
+        # The refined final interval may stop precisely at the checkpoint.
+        # Independently establish that the first interval really is necessary.
+        cold=model.temperature(38,8,intervals[0].hours)
+        self.assertLess(model.temperature(cold,8,intervals[1].hours,1),38.5)
+        self.assertAlmostEqual(p.temperatures[-1],38.5,places=6)
+        self.assertLess(p.cost,sum(i.hours*i.price*model.power for i in intervals))
+        temp=38
+        for interval,duration,end in zip(intervals,p.heating_hours,p.temperatures):
+            self.assertGreaterEqual(duration,0)
+            self.assertLessEqual(duration,interval.hours)
+            coast=model.temperature(temp,interval.ambient,interval.hours-duration)
+            temp=model.temperature(coast,interval.ambient,duration,1)
+            self.assertAlmostEqual(temp,end,places=9)
 
     def test_free_heat_must_preserve_cool_path_for_upper_limit(self):
         model=ThermalModel(.01,3,3)
