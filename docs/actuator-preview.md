@@ -41,3 +41,7 @@ The actuator passes its original verified target into the transport. The transpo
 ## Source freshness explanations
 
 Commissioning snapshots identify each mapped occupancy, lid, outage and Power Down source and distinguish unavailable entities, missing/invalid timestamps, future timestamps and expired source evidence. These diagnostics use the same freshness function as authorization; recent HA state publication is never accepted as physical evidence. Source integrations that do not expose a trusted timestamp remain blocked. No source timestamps are fabricated.
+
+## Powerwall direct evidence preview
+
+The admin diagnostic path can make one bounded read-only grid-status request through the configured Powerwall entry's existing API instance. It validates the exact grid-status entity unique ID, loaded entry, unchanged API/coordinator identity, successful coordinator state, stable CONNECTED result and agreement with HA (ON means connected). It does not change grid settings, alter the coordinator or fabricate timestamps. Transitional statuses do not qualify. This is a diagnostic preview only: supervised authorization still requires the existing evidence path until the direct adapter is connected and verified on the installed HA release. The upstream integration implementation was inspected at 2026.10.0 and dev; live compatibility remains to be verified.
