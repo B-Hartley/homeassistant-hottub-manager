@@ -8,6 +8,7 @@ from . import DOMAIN
 from .activity_inputs import BINARY_FIELDS
 from .grid_inputs import BINDINGS
 from .source_config import source_config,preferences
+from .writer_inventory import inventory_options
 from .schedule_edit import validate_live
 from homeassistant.util import dt as dt_util
 from homeassistant.helpers import entity_registry as er
@@ -61,6 +62,13 @@ class ScheduleOptions(config_entries.OptionsFlow):
         if user_input is not None:
             try:
                 updated=preferences(user_input)
+                try:
+                    inventory=inventory_options(user_input.get("commissioning_writers",[]),
+                        user_input.get("commissioning_inventory_reviewed",False))
+                    if any(self.hass.states.get(e) is None for e in inventory["commissioning_writers"]):
+                        raise ValueError("Unknown writer")
+                except ValueError:
+                    errors["commissioning_writers"]="invalid_inventory"
                 # An entry's identity and learned history belong to one physical spa.
                 registry=er.async_get(self.hass)
                 selected=registry.async_get(updated["thermostat"])
@@ -87,13 +95,13 @@ class ScheduleOptions(config_entries.OptionsFlow):
                     if any(b.end>now.timestamp() and b.target<minimum for b in observer.session_store.state.bookings):
                         raise ValueError("Existing booking below new minimum")
                     if not errors:
-                        return self._save(entry,user_input,updated,settings)
+                        return self._save(entry,user_input,updated,settings,inventory)
             except (ValueError,TypeError,KeyError):
                 errors["base"]="invalid_preferences"
         return self._form(entry,current,errors)
 
-    def _save(self,entry,user_input,updated,settings):
-            return self.async_create_entry(title="",data={**entry.options,**updated,"schedule":settings,"octopus_repeating":user_input["octopus_repeating"],"outage_inverted":user_input["outage_inverted"],"auto_extend":user_input["auto_extend"],"auto_finish":user_input["auto_finish"],"fixed_rates_confirmed":user_input["fixed_rates_confirmed"],"currency":user_input["currency"],**{k:user_input.get(k) for k in BINDINGS},"cheap_rate":user_input["cheap_rate"],"standard_rate":user_input["standard_rate"],"heater_power":user_input["heater_power"],"activity_bindings":{key:user_input[key] for key in (*BINARY_FIELDS,"lid","jets_second") if user_input.get(key)}})
+    def _save(self,entry,user_input,updated,settings,inventory):
+            return self.async_create_entry(title="",data={**entry.options,**updated,**inventory,"schedule":settings,"octopus_repeating":user_input["octopus_repeating"],"outage_inverted":user_input["outage_inverted"],"auto_extend":user_input["auto_extend"],"auto_finish":user_input["auto_finish"],"fixed_rates_confirmed":user_input["fixed_rates_confirmed"],"currency":user_input["currency"],**{k:user_input.get(k) for k in BINDINGS},"cheap_rate":user_input["cheap_rate"],"standard_rate":user_input["standard_rate"],"heater_power":user_input["heater_power"],"activity_bindings":{key:user_input[key] for key in (*BINARY_FIELDS,"lid","jets_second") if user_input.get(key)}})
     def _form(self,entry,current,errors):
         return self.async_show_form(step_id="init",data_schema=vol.Schema({
             vol.Required("thermostat",default=current["thermostat"]):selector.EntitySelector(selector.EntitySelectorConfig(domain="climate")),
@@ -106,6 +114,10 @@ class ScheduleOptions(config_entries.OptionsFlow):
             vol.Optional("jets_second", **({"default":entry.options["activity_bindings"]["jets_second"]} if "jets_second" in entry.options.get("activity_bindings",{}) else {})):selector.EntitySelector(selector.EntitySelectorConfig(domain=["binary_sensor","switch"])),
             vol.Optional("lid", **({"default":entry.options["activity_bindings"]["lid"]} if "lid" in entry.options.get("activity_bindings",{}) else {})):selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor")),
             **{vol.Optional(k,**({"default":entry.options[k]} if entry.options.get(k) else {})):selector.EntitySelector(selector.EntitySelectorConfig(domain=d)) for k,d in BINDINGS.items()},
+            vol.Optional("commissioning_writers",default=entry.options.get("commissioning_writers",[])):
+                selector.EntitySelector(selector.EntitySelectorConfig(domain=["automation","script"],multiple=True)),
+            # Do not carry a prior attestation forward implicitly on options edits.
+            vol.Required("commissioning_inventory_reviewed",default=False):bool,
             vol.Required("octopus_repeating",default=entry.options.get("octopus_repeating",False)):bool,
             vol.Required("outage_inverted",default=entry.options.get("outage_inverted",False)):bool,
             vol.Required("auto_extend",default=entry.options.get("auto_extend",False)):bool,
