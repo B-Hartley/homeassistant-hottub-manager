@@ -11,6 +11,8 @@ def readiness(validation,audit,physical,grid,feed,event_down,native_down,tariff_
         blockers.append("shadow_withheld")
     if physical.get("spa_status")!="fresh_high_range" or physical.get("spa_target_agreement")!="match":
         blockers.append("physical_readback")
+    if physical.get("spa_native_mode")!="ready":
+        blockers.append("native_ready_mode")
     if (grid.outage!="clear" or event_down or feed.status not in ("fresh","not_configured")
             or not (grid.power_down=="clear" or (grid.power_down=="not_configured" and native_down and feed.status=="fresh"))):
         blockers.append("grid_clearance")

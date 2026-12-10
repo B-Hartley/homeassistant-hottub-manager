@@ -108,7 +108,7 @@ class OwnerTests(unittest.IsolatedAsyncioTestCase):
         self.owner.hass=SimpleNamespace(states={"climate.spa":SimpleNamespace(
             state="off",attributes={"temperature":36})},auth=SimpleNamespace(
             async_get_user=AsyncMock(return_value=SimpleNamespace(is_admin=True,is_active=True))))
-        frames=AsyncMock(return_value=Frame(1,monotonic(),36,26.5,40,True,"Celsius","High"))
+        frames=AsyncMock(return_value=Frame(1,monotonic(),36,26.5,40,True,"Celsius","High",native_mode="ready"))
         self.frame_factory.return_value=frames
         result=await self.owner.diagnostics("admin",lambda:datetime.now(timezone.utc))
         self.assertEqual(result["checks"]["physical"],[])
@@ -166,10 +166,10 @@ class OwnerTests(unittest.IsolatedAsyncioTestCase):
             commissioning_inventory_reviewed=True,commissioning_writers=["automation.writer"],
             outage_entity="binary_sensor.outage",power_down_entity="binary_sensor.down",
             activity_bindings={"people":"binary_sensor.people","lid":"sensor.lid"})
-        self.transport.read.return_value=Reading(36,26.5,40,.5,True,True,True,"Off","Off")
+        self.transport.read.return_value=Reading(36,26.5,40,.5,True,True,True,"Off","Off","ready")
         async def send(target,*,expected_before=None):
             self.assertEqual(expected_before,36)
-            self.transport.read.return_value=Reading(target,26.5,40,.5,True,True,True,"Off","Off")
+            self.transport.read.return_value=Reading(target,26.5,40,.5,True,True,True,"Off","Off","ready")
         self.transport.set_temperature=AsyncMock(side_effect=send)
         async def readback(operation,target):
             return await self.transport.read()

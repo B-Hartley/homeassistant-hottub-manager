@@ -7,7 +7,7 @@ NUMBERS=("spa_physical_water","shadow_audit_minutes","shadow_match_minutes","sha
          "usage_count","usage_total_minutes","observed_minutes","cheap_rate","standard_rate","loss","gain","cooling_count","heating_count")
 TIMES=("next_session","estimated_heat_start","estimated_ready","forecast_heat_start","observed_at")
 BOOLEANS=("heating","spa_physical_heating")
-LABELS=("spa_thermal_source","scheduled_pulse_shadow","gesture_observation","commissioning_status","commissioning_blockers","shadow_top_reason","validation_status","hysteresis_status","integration_version","expected_card_version","shadow_reason","shadow_comparison","forecast_blocking_reason","calibration_profile","spa_status","spa_target_agreement","event_feed_status","usage_advice","lid_warning","activity","usage_profile","lid","reason","policy_reason","tariff_status","rate_source",
+LABELS=("spa_native_mode","spa_thermal_source","scheduled_pulse_shadow","gesture_observation","commissioning_status","commissioning_blockers","shadow_top_reason","validation_status","hysteresis_status","integration_version","expected_card_version","shadow_reason","shadow_comparison","forecast_blocking_reason","calibration_profile","spa_status","spa_target_agreement","event_feed_status","usage_advice","lid_warning","activity","usage_profile","lid","reason","policy_reason","tariff_status","rate_source",
         "power_down","outage","session_status","forecast_method","forecast_maintenance")
 def telemetry(data,successful,currency="GBP"):
     data=data or {}

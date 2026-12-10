@@ -221,3 +221,12 @@ class ObserverRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["spa_thermal_source"],"legacy_entity")
         self.assertEqual(result["water"],36)
         self.assertTrue(result["heating"])
+
+    async def test_native_hold_blocks_learning_and_shadow_without_writing(self):
+        self.client.raw.update(water=37.5,heating=False,native_mode="hold")
+        result=await self.refresh()
+        self.assertEqual(result["spa_native_mode"],"hold")
+        self.assertEqual(result["tariff_status"],"native_mode_inhibited")
+        self.assertIsNone(result["shadow_target"])
+        self.assertEqual(result["shadow_reason"],"native_mode_inhibited")
+        self.assertEqual(self.observer.collector.samples,[])

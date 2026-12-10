@@ -111,7 +111,8 @@ def evidence_report(states,options,entity,physical,admin,now,*,grid_sample=None)
             [explain("people","Occupancy not confirmed clear by fresh source data")])+
             ([] if pumps_clear else ["Both jet pumps must be confirmed off by a fresh physical spa packet"]),
         "lid":[] if activity.lid=="closed" else [explain("lid","Lid not confirmed closed by fresh source data")],
-        "physical":[] if agreement else ["Fresh High-range physical setpoint agreement required"],
+        "physical":([] if agreement else ["Fresh High-range physical setpoint agreement required"])+
+            ([] if physical is not None and physical.native_mode=="ready" else ["Physical native Ready mode not confirmed"]),
     }
     evidence=Evidence(*(not checks[k] for k in ("administrator","writers","grid","occupancy","lid","physical")))
     return evidence,{"checks":checks,"all_checks_clear":evidence.clear,

@@ -25,7 +25,7 @@ class EvidenceTests(unittest.IsolatedAsyncioTestCase):
         self.entry=SimpleNamespace(data={"thermostat":"climate.spa"},options=self.options)
         self.hass=SimpleNamespace(states=self.states,auth=SimpleNamespace(
             async_get_user=AsyncMock(return_value=SimpleNamespace(is_admin=True,is_active=True))))
-        self.transport=SimpleNamespace(read=AsyncMock(return_value=Reading(36,26.5,40,.5,True,True,True,"Off","Off")))
+        self.transport=SimpleNamespace(read=AsyncMock(return_value=Reading(36,26.5,40,.5,True,True,True,"Off","Off","ready")))
 
     async def evidence(self):
         return await supervised_evidence(self.hass,self.entry,self.transport,"admin",lambda:self.now)
@@ -157,3 +157,10 @@ class EvidenceTests(unittest.IsolatedAsyncioTestCase):
             result=await supervised_evidence(self.hass,self.entry,self.transport,"admin",
                                              lambda:self.now,grid_reader=grid)
         self.assertFalse(result.clear)
+
+    async def test_native_modes_block_supervised_evidence(self):
+        from dataclasses import replace
+        original=self.transport.read.return_value
+        for mode in (None,"rest","ready_in_rest","hold","standby","priming","unknown"):
+            self.transport.read.return_value=replace(original,native_mode=mode)
+            self.assertFalse((await self.evidence()).clear)

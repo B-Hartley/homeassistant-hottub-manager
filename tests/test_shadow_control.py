@@ -50,3 +50,10 @@ class ShadowTests(unittest.TestCase):
                        "invalid_planning_inputs","awaiting_calibration_or_tariffs","grid_blocked_or_unknown"):
             result=self.check(advice={"status":status})
             self.assertEqual((result.reason,result.target),("economic_"+status,None))
+
+    def test_native_modes_override_session_and_grid_objectives(self):
+        for mode in ("rest","ready_in_rest","hold","standby","priming","unknown"):
+            physical={**self.args["physical"],"spa_native_mode":mode}
+            for extra in ({"active_target":38.5},{"event_down":True}):
+                result=self.check(physical=physical,**extra)
+                self.assertEqual((result.target,result.reason),(None,"native_mode_inhibited"))

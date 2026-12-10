@@ -3,6 +3,8 @@ from math import isfinite
 from .spa_transport import Frame
 from .connection_health import read_connection_health, unavailable
 
+NATIVE_MODES=frozenset(('ready','rest','ready_in_rest','hold','standby','priming','unknown'))
+
 def decode_frame(raw):
     if not isinstance(raw,dict):
         return None
@@ -31,8 +33,10 @@ def decode_frame(raw):
         water=water if type(water) in (int,float) and 20<=water<=42 and isfinite(water) else None
         heating=raw.get("heating")
         heating=heating if type(heating) is bool else None
+        mode=raw.get("native_mode")
+        mode=mode if isinstance(mode,str) and mode in NATIVE_MODES else ("unknown" if "native_mode" in raw else None)
         return Frame(seq,received,target,minimum,maximum,connected,scale,range_name,*pumps,
-                     water,heating,supported)
+                     water,heating,supported,mode)
     except (KeyError,TypeError,ValueError):
         return None
 

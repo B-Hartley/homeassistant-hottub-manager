@@ -81,3 +81,10 @@ class FrameTests(unittest.IsolatedAsyncioTestCase):
         c.raw.update(pump1=True,pump2="invalid")
         r=reading(decode_frame(c.raw),100)
         self.assertEqual((r.pump1,r.pump2),(None,None))
+
+    async def test_native_mode_is_optional_and_strictly_allowlisted(self):
+        c=Client()
+        self.assertIsNone(decode_frame(c.raw).native_mode)
+        for value,expected in (("ready","ready"),("hold","hold"),("bad","unknown"),(None,"unknown"),([], "unknown")):
+            c.raw["native_mode"]=value
+            self.assertEqual(decode_frame(c.raw).native_mode,expected)
