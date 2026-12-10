@@ -9,7 +9,7 @@ from .validation_store import ValidationStore
 from math import isfinite
 from time import monotonic
 from .ha_spa_frames import create_frame_provider
-from .physical_observation import observe
+from .physical_observation import observe,LastPacketWater
 from .gesture_observation import GestureObservation
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
@@ -61,6 +61,7 @@ class Observer(DataUpdateCoordinator):
                          update_interval=timedelta(seconds=30))
         self.entry=entry
         self.target_program=None
+        self.last_packet_water=LastPacketWater()
         self.telegram_planner=None
         self.telegram_setup_status="disabled"
         self.loaded_runtime_options=runtime_options(entry.options)
@@ -208,7 +209,10 @@ class Observer(DataUpdateCoordinator):
         available=source is not None and source.state not in ("unknown","unavailable")
         water=numeric(source.attributes.get("current_temperature")) if available else None
         requested=numeric(source.attributes.get("temperature")) if available else None
-        physical=observe(await self.spa_frames(),monotonic(),requested)
+        frame=await self.spa_frames()
+        packet_now=monotonic()
+        physical=observe(frame,packet_now,requested)
+        physical.update(self.last_packet_water.update(frame,packet_now,physical))
         if physical["spa_thermal_source"]=="packet":
             water=physical["spa_physical_water"]
         physical["spa_connection"]=self.spa_frames.connection_diagnostics()
@@ -227,7 +231,8 @@ class Observer(DataUpdateCoordinator):
         heat_at=None
         reason="No upcoming session"
         if session:
-            reason="Waiting for usable water temperature"
+            reason=("Spa packet reports no water temperature" if physical["spa_thermal_status"]=="packet_water_unknown"
+                    else "Waiting for usable water temperature")
             if water is not None:
                 duration=timedelta(hours=max(0,session.target-water)/config["net_rate"])
                 heat_at=session.start-duration
@@ -339,6 +344,8 @@ class Observer(DataUpdateCoordinator):
                 advice={"status":"invalid_planning_inputs","target":None,"cost":None,"heat_start":None}
         if not planning_blocked and advice["status"] in ("awaiting_calibration_or_tariffs","native_rates_incomplete","invalid_planning_inputs"):
             advice=fallback(now,session,water,config["net_rate"],self.hass.config.time_zone,planning_events)
+            if session is not None and advice["status"]=="fallback_unavailable" and physical["spa_thermal_status"]=="packet_water_unknown":
+                advice={**advice,"status":"packet_water_unknown","method":None}
         active=next((s for s in upcoming if s.start<=now<s.end),None)
         active_booking=bookings([active])[0] if active else None
         pulse,boost=temporary_flags(session_state,active_booking,now.timestamp(),occupied=activity==Activity.OCCUPIED,blocked=planning_blocked)
