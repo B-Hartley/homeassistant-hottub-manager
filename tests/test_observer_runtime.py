@@ -269,3 +269,29 @@ class ObserverRuntimeTests(unittest.IsolatedAsyncioTestCase):
             result=await self.refresh(seconds,38.5)
         self.assertEqual(result["session_revision"],0)
         self.assertEqual(result["session_status"],"active")
+
+    async def test_observer_publishes_revision_bound_program_without_any_writes(self):
+        from custom_components.hottub_manager.session_state import State
+        self.observer.session_store.state=State(paused=True)
+        self.client.raw.update(water=37.5,heating=False,native_mode="ready",pump1="Off",pump2="Off")
+        result=await self.refresh()
+        self.assertEqual(result["target_program_status"],"candidate")
+        program=await self.observer.current_target_program()
+        self.assertIsNotNone(program)
+        self.assertEqual((program.before,program.target,program.reason),(38.5,28,"manual_finish_or_pause"))
+        self.entry.options["schedule_revision"]=1
+        self.assertIsNone(await self.observer.current_target_program())
+        self.entry.options["schedule_revision"]=0
+        self.mono+=46
+        self.assertIsNone(await self.observer.current_target_program())
+        self.hass.services.async_call.assert_not_awaited()
+
+    async def test_observer_breaks_program_on_source_fault(self):
+        from custom_components.hottub_manager.session_state import State
+        self.observer.session_store.state=State(paused=True)
+        self.client.raw.update(water=37.5,heating=False,native_mode="ready",pump1="Off",pump2="Off")
+        await self.refresh()
+        self.assertIsNotNone(await self.observer.current_target_program())
+        result=await self.refresh(30,fault="stale")
+        self.assertEqual(result["target_program_status"],"physical_evidence")
+        self.assertIsNone(await self.observer.current_target_program())
