@@ -49,6 +49,25 @@ def register(hass):
             vol.Optional("confirm",default=False):bool}),
         supports_response=SupportsResponse.ONLY)
 
+    async def maintenance_command(call):
+        from .ha_supervised_evidence import administrator
+        if not await administrator(hass,call.context.user_id):
+            raise Unauthorized()
+        data=dict(call.data)
+        entry=hass.config_entries.async_get_entry(data.pop("entry_id"))
+        if entry is None or entry.domain!=DOMAIN or entry.state!=ConfigEntryState.LOADED:
+            raise HomeAssistantError("Hot Tub Manager entry is not loaded")
+        try:
+            return await entry.runtime_data.maintenance_command(**data)
+        except (ValueError,RuntimeError,OSError,KeyError) as err:
+            raise HomeAssistantError(str(err)) from err
+    hass.services.async_register(DOMAIN,"maintenance_command",maintenance_command,
+        schema=vol.Schema({vol.Required("entry_id"):cv.string,
+            vol.Required("command"):vol.In(("import_legacy","record")),
+            vol.Required("revision"):vol.All(int,vol.Range(min=0)),
+            vol.Required("confirm"):bool,vol.Optional("kind"):vol.In(("chlorine","filter","water"))}),
+        supports_response=SupportsResponse.ONLY)
+
     async def history_import(call):
         user=await hass.auth.async_get_user(call.context.user_id) if call.context.user_id else None
         if user is None or not user.is_admin:
@@ -120,6 +139,10 @@ def register(hass):
         result["controller"]=await owner.status() if owner is not None else {"state":"not_initialized","physical_commands_enabled":False}
         if owner is not None:
             result["controller"]["diagnostics"]=await owner.diagnostics(call.context.user_id,dt_util.now)
+        try:
+            result["maintenance"]=await observer.maintenance_snapshot()
+        except Exception:
+            result["maintenance"]={"status":"unavailable","logging_enabled":False}
         result["mode"]="observe_only"
         return result
     hass.services.async_register(DOMAIN,"planner_snapshot",planner_snapshot,

@@ -66,7 +66,14 @@
           "learn_from_mode": "Learn from climate mode (only if heat/off reflects actual heater activity)",
           "commissioning_writers": "Competing thermostat automations and scripts",
           "commissioning_inventory_reviewed": "I have reviewed the complete list of direct and indirect thermostat writers (does not enable control)",
-          "supervised_test_enabled": "Allow explicitly confirmed supervised commissioning tests (no automatic control)"
+          "supervised_test_enabled": "Allow explicitly confirmed supervised commissioning tests (no automatic control)",
+          "maintenance_chlorine_source": "Existing chlorine acknowledgement input button (optional)",
+          "maintenance_filter_source": "Existing filter-change input button (optional)",
+          "maintenance_water_source": "Existing water-change input button (optional)",
+          "maintenance_chlorine_days": "Chlorine reminder interval in days (0 disables)",
+          "maintenance_filter_days": "Filter reminder interval in days (0 disables)",
+          "maintenance_water_days": "Water reminder interval in days (0 disables)",
+          "maintenance_logging_enabled": "Enable local maintenance logging after reviewing legacy reminder migration (does not press existing buttons)"
         }
       }
     },
@@ -77,7 +84,8 @@
       "celsius_required": "Celsius configuration required",
       "invalid_outside": "Select an available Celsius temperature sensor",
       "invalid_preferences": "Check temperature preferences and existing schedule or booking targets",
-      "invalid_inventory": "Select existing automation/script entities without duplicates. A reviewed inventory must include an automation."
+      "invalid_inventory": "Select existing automation/script entities without duplicates. A reviewed inventory must include an automation.",
+      "invalid_maintenance": "Select distinct existing input buttons and valid reminder intervals."
     }
   }
 }

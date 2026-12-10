@@ -54,6 +54,49 @@ class HotTubManagerCard extends HTMLElement {
       }
     }
   }
+  async maintenanceCommand(command,kind){
+    const maintenance=this.plan?.maintenance;
+    if(this.busy||maintenance?.status!=="available"||!Number.isInteger(maintenance.revision))return;
+    if(command==="record"&&!maintenance.logging_enabled)return;
+    const label={chlorine:"Chlorine added",filter:"Filter changed",water:"Water changed"}[kind];
+    if(!window.confirm(command==="import_legacy"?"Copy existing maintenance dates into the local log?":label+" — confirm this task has actually been completed?"))return;
+    this.busy=true;const generation=this.generation;this.render();
+    try{
+      await this.request("maintenance_command",{command,revision:maintenance.revision,confirm:true,...(kind?{kind}:{})});
+      if(generation===this.generation)this.error="";
+    }catch(e){if(generation===this.generation)this.error=String(e.message||e);}
+    finally{
+      if(generation===this.generation){
+        this.busy=false;
+        const previous=this.error;await this.refresh();
+        if(previous&&generation===this.generation){this.error=previous;this.render();}
+      }
+    }
+  }
+  renderMaintenance(card,plan){
+    const m=plan.maintenance;
+    if(!m)return;
+    const section=this.disclosure(card,"maintenance","Maintenance records");
+    if(m.status!=="available"){
+      this.node("p","Maintenance records unavailable.",section,"muted");return;
+    }
+    const labels={chlorine:"Chlorine added",filter:"Filter changed",water:"Water changed"};
+    const origins={legacy:"Existing helper",session:"Existing session acknowledgement",manager:"Local record"};
+    for(const kind of ["chlorine","filter","water"]){
+      const record=m.records?.[kind]||{};
+      const row=this.node("div",null,section,"metric");
+      this.node("strong",labels[kind],row);
+      const date=record.last?new Date(record.last):null;
+      const last=date&&Number.isFinite(date.getTime())?new Intl.DateTimeFormat(undefined,{timeZone:plan.timezone,year:"numeric",month:"short",day:"numeric"}).format(date):"Unknown";
+      const days=typeof record.days==="number"&&Number.isFinite(record.days)?record.days.toFixed(1)+" days ago":"";
+      this.node("small",last+(days?" · "+days:""),row);
+      if(record.source)this.node("small",origins[record.source]||"Unknown source",row,"muted");
+      this.node("small",record.status==="unknown"?"Last record unknown":record.status==="due"?"Reminder due":record.interval_days?"Reminder not due":"No reminder interval configured",row,record.status==="due"?"error":"muted");
+      if(m.logging_enabled)this.button("Record "+labels[kind].toLowerCase(),row,()=>this.maintenanceCommand("record",kind));
+    }
+    if(m.pending_import)this.button("Import existing records",section,()=>this.maintenanceCommand("import_legacy"));
+    this.node("small",m.logging_enabled?"Records only — does not press old helpers or control equipment.":"Read-only comparison; enable local logging after migrating legacy reminders.",section,"muted");
+  }
   node(tag,text,parent,cls) {
     const e=document.createElement(tag);
     if(text!==null && text!==undefined)e.textContent=String(text);
@@ -219,6 +262,7 @@ class HotTubManagerCard extends HTMLElement {
       this.node("small","Shadow audit (up to 24h): "+(t.shadow_match_minutes??0)+" min match / "+(t.shadow_change_minutes??0)+" min different / "+(t.shadow_withheld_minutes??0)+" min withheld",diagnostics);
       this.node("small","Mean absolute setpoint difference: "+fmt(t.shadow_mean_difference," °C")+" · main reason: "+(t.shadow_top_reason||"—"),diagnostics,"muted");
       this.node("small","Shadow reason: "+(t.shadow_reason||"Unknown"),diagnostics,"muted");
+      this.node("small","Target program: "+(t.target_program_status||"Unavailable")+" (not authorization)",diagnostics,"muted");
       this.node("small","Usage: "+(t.usage_advice||"Unknown")+" · "+(t.observed_minutes??"—")+" minutes",diagnostics);
       if(t.lid_warning==="check_lid")this.node("p","Check hot tub lid — left open after use",card,"error");
       this.node("small","Last 30 days: "+(t.usage_count??"—")+" observed sessions · "+(t.usage_total_minutes??"—")+" minutes",diagnostics);
@@ -261,6 +305,7 @@ class HotTubManagerCard extends HTMLElement {
       }
       this.node("small","Diagnostic checks do not grant permission to control the spa.",section,"muted");
     }
+    this.renderMaintenance(card,p);
     this.node("p",p.paused?"Schedule paused":"Schedule enabled",card);
     const controls=this.node("div",null,card,"actions");
     const active=p.active_session;

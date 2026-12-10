@@ -106,3 +106,33 @@ supervised_test:
       default: false
       selector:
         boolean:
+
+maintenance_command:
+  name: Maintenance records
+  description: Import existing acknowledgements or record completed maintenance in the local log. Never operates equipment or changes chemical dosing.
+  fields:
+    entry_id:
+      required: true
+      selector:
+        text:
+    command:
+      required: true
+      selector:
+        select:
+          options: [import_legacy, record]
+    revision:
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 1000000000
+          mode: box
+    kind:
+      selector:
+        select:
+          options: [chlorine, filter, water]
+    confirm:
+      required: true
+      default: false
+      selector:
+        boolean:
