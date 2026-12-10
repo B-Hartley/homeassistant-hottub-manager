@@ -230,3 +230,42 @@ class ObserverRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(result["shadow_target"])
         self.assertEqual(result["shadow_reason"],"native_mode_inhibited")
         self.assertEqual(self.observer.collector.samples,[])
+
+    async def test_native_event_clearance_and_packet_pumps_allow_advisory_finish(self):
+        from custom_components.hottub_manager.schedule import Occurrence
+        begin=self.now
+        self.observer.recurring=lambda now:[Occurrence("test",begin,begin+timedelta(minutes=15),38.5)]
+        self.entry.options.update(auto_finish=True,power_down_entity=None,
+                                  octopus_power_down_events="event.down")
+        self.client.raw.update(water=38.5,heating=False,native_mode="ready",pump1="Off",pump2="Off")
+        for seconds in range(0,271,30):
+            stamp=(begin+timedelta(seconds=seconds)).isoformat()
+            self.hass.states["event.down"]=SimpleNamespace(state=stamp,attributes={
+                "account_id":"example","event_type":"octopus_energy_all_octoplus_power_down_sessions",
+                "joined_events":[]})
+            self.hass.states["binary_sensor.people"].state="on" if seconds<=60 else "off"
+            self.hass.states["sensor.lid"].state="open" if seconds<=60 else "closed"
+            for key in ("binary_sensor.people","sensor.lid"):
+                self.hass.states[key].attributes["source_updated_at"]=stamp
+            # HA pump switches have no source timestamp. Both physical pumps
+            # are independently known off from the accepted frame.
+            result=await self.refresh(seconds,38.5)
+        self.assertEqual(result["session_revision"],1)
+        self.assertNotEqual(result["session_status"],"active")
+        self.hass.services.async_call.assert_not_awaited()
+
+    async def test_packet_unknown_pump_prevents_advisory_finish(self):
+        from custom_components.hottub_manager.schedule import Occurrence
+        begin=self.now
+        self.observer.recurring=lambda now:[Occurrence("test",begin,begin+timedelta(minutes=15),38.5)]
+        self.entry.options["auto_finish"]=True
+        self.client.raw.update(water=38.5,heating=False,native_mode="ready",pump1="Off",pump2=None)
+        for seconds in range(0,271,30):
+            stamp=(begin+timedelta(seconds=seconds)).isoformat()
+            self.hass.states["binary_sensor.people"].state="on" if seconds<=60 else "off"
+            self.hass.states["sensor.lid"].state="open" if seconds<=60 else "closed"
+            for key in ("binary_sensor.people","sensor.lid"):
+                self.hass.states[key].attributes["source_updated_at"]=stamp
+            result=await self.refresh(seconds,38.5)
+        self.assertEqual(result["session_revision"],0)
+        self.assertEqual(result["session_status"],"active")
