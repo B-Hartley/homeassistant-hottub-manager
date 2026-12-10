@@ -1,0 +1,7 @@
+# Maintenance migration
+
+Existing chlorine, filter-change and water-change input buttons can be selected in the integration options. The card reads their actual last-press timestamps without pressing them or using a generic state update time. The current session store's chlorine acknowledgements are also recognized. Missing/invalid/future records are unknown. Filter and water intervals are initially disabled (zero); the existing three-day chlorine reminder convention is a configurable reminder, not a chemical dosing recommendation.
+
+The Maintenance section shows last recorded dates, days elapsed, source and configured due status. An administrator can explicitly import available legacy/session records into a separate local store. The latest valid record always wins; an older source never rolls back the saved date. No implicit import occurs merely by viewing the card. Repeated imports are idempotent. Legacy records remain unchanged, and the local record survives later removal of the old helper.
+
+Local acknowledgements require an explicitly enabled option, an active administrator, current maintenance revision and confirmation that the task was actually completed. They write only the manager's bookkeeping, not the existing input buttons, equipment, scheduling or chemical controls. Until old reminders have been migrated they may still consult their old helpers: leave local logging disabled while comparing the two systems. No push notification or automatic maintenance action is introduced. Existing physical-control/commissioning gates remain unchanged.

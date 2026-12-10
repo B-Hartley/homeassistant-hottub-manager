@@ -34,6 +34,8 @@ from .version import VERSION
 from .hysteresis_store import HysteresisStore
 from .hysteresis_learning import Observation
 from .session_store import SessionStore
+from .maintenance import MaintenanceLog
+from homeassistant.helpers.storage import Store
 from .session_bridge import bookings, occurrences
 from .session_state import temporary_flags
 from .activity_inputs import read_signals
@@ -74,6 +76,7 @@ class Observer(DataUpdateCoordinator):
         self.gesture_observation=GestureObservation()
         self.validator=ValidationStore(hass,entry.entry_id)
         self.session_store=SessionStore(hass,entry.entry_id)
+        self.maintenance=MaintenanceLog(Store(hass,1,f"hottub_manager.{entry.entry_id}.maintenance"))
         self.calibration=Calibration(hass,entry.entry_id)
         self.hysteresis=HysteresisStore(hass,entry.entry_id)
         self.settings=entry.options.get("schedule",default_settings(source_config(entry)["normal_target"]))
@@ -93,6 +96,18 @@ class Observer(DataUpdateCoordinator):
         first=now.date()-timedelta(days=1)
         args=(self.hass.config.time_zone,config['finish_threshold'],40)
         return expand(self.settings,first,14,*args)+expand(self.settings,first+timedelta(days=14),3,*args)
+
+    async def maintenance_snapshot(self):
+        async with self.mutation_lock:
+            return await self.maintenance.snapshot(self.hass.states,self.entry.options,
+                dt_util.now().timestamp(),self.session_store.state.chlorine_added_at)
+
+    async def maintenance_command(self,**data):
+        async with self.mutation_lock:
+            if runtime_options(self.entry.options)!=self.loaded_runtime_options:
+                raise ValueError("Maintenance configuration changed; reload the integration")
+            return await self.maintenance.command(self.hass.states,self.entry.options,
+                dt_util.now().timestamp(),self.session_store.state.chlorine_added_at,**data)
 
     async def schedule_edit(self,scope,day,index,patch,revision):
         async with self.mutation_lock:
