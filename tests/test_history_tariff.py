@@ -139,11 +139,11 @@ class TariffTests(unittest.TestCase):
         self.assertGreaterEqual(temp,38-1e-8)
 
     def test_flat_rate_analytical_latest_start(self):
-        model=ThermalModel(.0105,2.944,3)
-        intervals=[Interval(.12,11.21,.358828)]+[Interval(.25,11.21,.358828)]*9
-        intervals[-1]=Interval(.25,11.21,.358828,required_end=38.5)
+        model=ThermalModel(.0125,2.8,3)
+        intervals=[Interval(.12,9,.3)]+[Interval(.25,9,.3)]*9
+        intervals[-1]=Interval(.25,9,.3,required_end=38.5)
         plan=optimize(model,36,intervals)
-        duration,_=model.late_heat(36,11.21,sum(i.hours for i in intervals),38.5)
+        duration,_=model.late_heat(36,9,sum(i.hours for i in intervals),38.5)
         self.assertIsNotNone(plan)
         self.assertAlmostEqual(sum(plan.heating_hours),duration,places=8)
         self.assertEqual(plan.heating_hours[0],0)

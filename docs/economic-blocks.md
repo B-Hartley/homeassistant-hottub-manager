@@ -1,8 +1,21 @@
-# Fixed-boundary shadow heating
-The fractional optimizer predicts a late heating start for each interval. The observer now commits the current interval's proposed start and half-degree target until that interval ends, instead of recomputing a moving start every poll. Positive authorization, same booking, same price and boundary, closed cover, no occupancy, verified physical and grid evidence are required. A gap above 90 seconds discards the commitment; reaching the chosen ceiling ends that block. No physical writes. This is an approximation of modeled duty, not a guarantee of heater runtime. It may sacrifice some optimality and must be compared against the real heater before commissioning.
-The block identity also includes session target. Explicit people-off and both mapped jet pumps off are required. A zero-duty block stays off until its boundary unless a booking, tariff, or safety condition changes; this trades responsiveness for stability.
-### Checkpoint fractional-duty refinement
-The ideal-duty fallback now includes an exact (bounded bisection) duty candidate at each required temperature checkpoint, in addition to the quarter-duty grid. This removes a source of unnecessary early heating caused by quantized duty and a short initial interval. This remains an approximate advisory optimizer; no device commands are issued.
+# Stable shadow heating objectives
 
-### Flat-rate analytical comparison
-The ideal-duty planner also considers the analytical latest continuous heating schedule between checkpoints when the entire forecast has identical price, ambient and loss and all intervals permit heating. Each original interval is replayed with its original comfort and temperature limits. The candidate replaces the discrete result only if feasible and no more costly. Variable tariffs, Power Down and heterogeneous profiles remain on the existing optimizer. This is an advisory ideal-duty result, not a calibrated thermostat command schedule.
+The economic observer commits to a temperature objective for an eligible tariff or booking phase. The optimizer still divides its forecast into short intervals, but an active objective does not expire at every forecast row. It is observation-only: no spa transport or Home Assistant control service is called.
+
+## Target and lifetime
+
+An ordinary preheat objective uses the full booked session target from the moment heating is due. The shadow does not ramp that target through smaller intermediate temperatures. A storage or confirmed Power Down preparation objective can use an eligible higher target, subject to its modeled limits. The spa's native thermostat would own the actual heater cycling if control is later commissioned.
+
+A phase ends at the relevant booking, price, heating-permission or Power Down boundary. Its identity includes the booking, booked target, boundary, tariff, forecast method and event details. Once begun, a matching objective is retained until that boundary, including when the water reaches its target or a fresh forecast has zero duty. This supports a stable thermostat target instead of repeatedly switching it on and off to imitate fractional heater minutes.
+
+Closed-cover and explicit unoccupied evidence, both mapped jet pumps off, suitable physical readback and clear grid evidence remain prerequisites. Losing eligibility, changing a relevant booking or tariff, or an observation gap above 90 seconds discards the commitment. A pending start remains fixed within its matching phase. Reaching a target is not itself an instruction to discard a started objective.
+
+## Forecast accuracy and limits
+
+The ideal-duty search includes exact checkpoint duty as well as quarter-interval candidates. This reduces discrete rounding errors at required temperatures. When the whole forecast has one price and thermal model, an analytic latest-heating candidate is also compared with the search result.
+
+Since dev.24, a feasible mixed-price plan is refined separately within each eligible constant-price period. The refinement keeps the chosen temperature at every price, permission, ambient/loss and required-checkpoint boundary, including stored heat selected for a later expensive or blocked period. It moves heat later only if replaying every original interval satisfies endpoint and continuous comfort bounds and does not increase modeled cost or heating time. An occupied interval that needs earlier heat to avoid cooling below its comfort limit retains that heat.
+
+The regression covers a full evening session and a next-morning session with overnight cheap pricing. This catches the earlier defect where a small initial interval could attract an unnecessary morning heat pulse. The whole-horizon flat-rate candidate alone could not correct that mixed-price case.
+
+The thermostat optimizer is unchanged by the ideal-duty refinement. Both modes remain advisory, and the bounded search is not a proof of global optimality. Stable shadow targets, modeled heater duty, measured switching and eventual actuator behavior still need to agree during commissioning. Existing heating automations remain responsible for the physical tub.

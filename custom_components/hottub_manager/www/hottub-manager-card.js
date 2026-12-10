@@ -1,5 +1,5 @@
 /* Hot Tub Manager advisory Lovelace card. No physical thermostat calls. */
-const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.23";
+const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.24";
 class HotTubManagerCard extends HTMLElement {
   constructor() {
     super();
@@ -224,6 +224,17 @@ class HotTubManagerCard extends HTMLElement {
       this.node("small","Last 30 days: "+(t.usage_count??"—")+" observed sessions · "+(t.usage_total_minutes??"—")+" minutes",diagnostics);
       this.node("small","Spa communication: "+(t.spa_status||"Unknown")+" · packet age "+fmt(t.spa_packet_age,"s"),diagnostics);
       this.node("small","Physical setpoint: "+fmt(t.spa_physical_target," °C")+" · HA agreement: "+(t.spa_target_agreement||"Unknown"),diagnostics);
+      const connection=t.spa_connection;
+      if(connection?.status==="available"){
+        this.node("small","Spa Client: "+(connection.client_version||"version not reported")+" · "+(connection.tcp_open?"TCP open":"TCP closed")+" · "+(connection.status_connected?"status received":"awaiting status"),diagnostics);
+        this.node("small","Connection attempts: "+connection.attempts+" · TCP failures: "+connection.tcp_failures+" · status losses: "+connection.status_losses+" (since Spa Client loaded)",diagnostics,"muted");
+        this.node("small","Status age: "+fmt(connection.status_age_seconds,"s")+" · current outage: "+(connection.outage_seconds===null&&connection.status_connected?"none reported":fmt(connection.outage_seconds,"s")),diagnostics);
+        const reasons={connect_error:"Connection failed",read_timeout:"Read timed out",read_eof:"Connection closed by peer",read_error:"Read failed",write_error:"Write failed",write_timeout:"Write timed out",request_timeout:"Request timed out",validation_timeout:"Initial status timed out"};
+        this.node("small","Last TCP error: "+(connection.last_tcp_error_type||"none reported")+" · last interruption: "+(reasons[connection.last_disconnect_reason]||"none reported"),diagnostics,"muted");
+      }else{
+        const messages={unsupported:"Connection diagnostics are not provided by this Spa Client build.",error:"Connection diagnostics could not be read.",invalid:"Connection diagnostics were not valid."};
+        this.node("small",messages[connection?.status]||"Connection diagnostics unavailable for the configured spa.",diagnostics,"muted");
+      }
       this.node("small","Calibration: "+(t.cooling_count??"—")+" qualified cooling / "+(t.heating_count??"—")+" qualified heating · "+(t.stored_calibration_count??"—")+" stored · "+(t.calibration_profile||"unknown"),diagnostics,"muted");
       this.node("small","Thermal validation: "+(t.validation_status||"Unknown"),diagnostics);
       this.node("small","Live model validation (30 min): cooling "+(t.validation_cooling_count??0)+" / heating "+(t.validation_heating_count??0)+" · mean absolute error "+fmt(t.validation_cooling_mae,"°C")+" / "+fmt(t.validation_heating_mae,"°C"),diagnostics,"muted");

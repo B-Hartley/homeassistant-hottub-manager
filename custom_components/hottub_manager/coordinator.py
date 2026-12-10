@@ -149,6 +149,7 @@ class Observer(DataUpdateCoordinator):
         water=numeric(source.attributes.get("current_temperature")) if available else None
         requested=numeric(source.attributes.get("temperature")) if available else None
         physical=observe(await self.spa_frames(),monotonic(),requested)
+        physical["spa_connection"]=self.spa_frames.connection_diagnostics()
         ambient=outside_temperature(self.hass.states,config.get("outside"))
         now=dt_util.now()
         gesture_status=self.gesture_observation.update(now.timestamp(),physical,finish_threshold=config['finish_threshold'])
