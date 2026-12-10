@@ -1,7 +1,7 @@
-"""HA ownership of a dormant supervised controller.
+"""HA ownership of explicitly opted-in single-command commissioning.
 
-No physical command services are registered. Observation setup is independent
-of the availability of the physical control source.
+Observation setup is independent of physical control availability. No
+background writer or automatic controller is connected.
 """
 import asyncio
 from time import monotonic
@@ -11,8 +11,8 @@ from .commissioning_gate import CommissioningGate
 from .controller_runtime import ControllerRuntime
 from .ha_spa_frames import create_frame_provider
 from .ha_spa_transport import create_transport
-from .source_config import source_config
-from .ha_supervised_evidence import administrator,evidence_report
+from .source_config import source_config,runtime_options
+from .ha_supervised_evidence import administrator,evidence_report,supervised_evidence,age_grid_sample
 from .spa_transport import reading
 
 async def deny(_actor):
@@ -29,6 +29,21 @@ class ControllerOwner:
         self.diagnostic_frames=None
         self.powerwall_evidence=None
 
+    def test_enabled(self):
+        return not self.closed and self.entry.options.get("supervised_test_enabled") is True
+
+    async def _grid_sample(self):
+        if self.entry.options.get("outage_inverted") is not True:
+            return None
+        try:
+            if self.powerwall_evidence is None:
+                from .powerwall_evidence import create_powerwall_evidence
+                self.powerwall_evidence=create_powerwall_evidence(self.hass)
+            return await self.powerwall_evidence.read(
+                self.entry.options.get("outage_entity"),self.hass.states)
+        except Exception:
+            return None
+
     async def status(self):
         async with self.lock:
             if self.closed:
@@ -37,8 +52,10 @@ class ControllerOwner:
                 pending=await self.journal.pending()
             except Exception:
                 return {"state":"journal_unavailable","physical_commands_enabled":False}
-            return {"state":"recovery_required" if pending else "disarmed",
-                    "physical_commands_enabled":False}
+            faulted=self.runtime is not None and self.runtime.supervised.actuator.faulted
+            return {"state":"recovery_required" if pending or faulted else "disarmed",
+                    "physical_commands_enabled":False,
+                    "supervised_test_enabled":self.test_enabled()}
 
     async def diagnostics(self,actor,now):
         """Read packets via a separate provider; never create a transport/writer."""
@@ -54,23 +71,15 @@ class ControllerOwner:
                 entity=source_config(self.entry)["thermostat"]
                 if self.diagnostic_frames is None:
                     self.diagnostic_frames=create_frame_provider(self.hass,entity,follow_replacements=True)
+                grid_started=monotonic()
+                grid_sample=await self._grid_sample()
                 physical=None
                 try:
                     frame=await asyncio.wait_for(self.diagnostic_frames(),5)
                     physical=reading(frame,monotonic())
                 except Exception:
                     pass
-                grid_sample=None
-                # Only the explicit ON-means-connected configuration is supported.
-                if self.entry.options.get("outage_inverted") is True:
-                    try:
-                        if self.powerwall_evidence is None:
-                            from .powerwall_evidence import create_powerwall_evidence
-                            self.powerwall_evidence=create_powerwall_evidence(self.hass)
-                        grid_sample=await self.powerwall_evidence.read(
-                            self.entry.options.get("outage_entity"),self.hass.states)
-                    except Exception:
-                        pass
+                grid_sample=age_grid_sample(grid_sample,grid_started,monotonic())
                 _,report=evidence_report(self.hass.states,self.entry.options,entity,physical,admin,now(),grid_sample=grid_sample)
                 if self.closed:
                     report["checks"]["controller"]=["Controller closed"]
@@ -87,6 +96,7 @@ class ControllerOwner:
                 raise RuntimeError("Controller owner closed")
             if self.runtime is not None:
                 return self.runtime
+            pinned_options=runtime_options(self.entry.options)
             entity=source_config(self.entry)["thermostat"]
             frames=create_frame_provider(self.hass,entity,follow_replacements=False)
             transport=create_transport(self.hass,entity,frames,monotonic)
@@ -98,8 +108,54 @@ class ControllerOwner:
                 f"hottub_manager.{self.entry.entry_id}.commissioning"),entity,monotonic,deny)
             if self.closed:
                 raise RuntimeError("Controller owner closed")
-            self.runtime=ControllerRuntime(transport,self.journal,gate,deny,monotonic)
+            await self.journal.pending()
+            if self.closed or runtime_options(self.entry.options)!=pinned_options:
+                raise RuntimeError("Controller configuration changed")
+            def enabled():
+                return self.test_enabled() and runtime_options(self.entry.options)==pinned_options
+            async def evidence(actor):
+                if not enabled():
+                    return None
+                from homeassistant.util import dt as dt_util
+                result=await supervised_evidence(self.hass,self.entry,transport,actor,
+                                                 dt_util.now,grid_reader=self._grid_sample)
+                return result if enabled() else None
+            self.runtime=ControllerRuntime(transport,self.journal,gate,evidence,monotonic)
             return self.runtime
+
+    async def supervised_action(self,actor,command,**data):
+        """Only explicit authenticated actions can reach the single-test harness."""
+        if not await administrator(self.hass,actor):
+            raise PermissionError("Active administrator required")
+        if self.closed:
+            raise RuntimeError("Controller closed")
+        if command in ("prepare","execute") and not self.test_enabled():
+            raise ValueError("Supervised test is disabled in integration options")
+        if command=="cancel":
+            if self.runtime is not None:
+                await self.runtime.cancel()
+            return {"status":"cancelled"}
+        if command=="execute":
+            # A permit cannot survive an entry reload or restart.
+            if self.runtime is None:
+                return {"status":"invalid_permit","operation":None}
+            result=await self.runtime.execute(actor,data["token"])
+        elif command=="prepare":
+            runtime=await self.initialize()
+            permit=await runtime.prepare(actor,data["target"])
+            return {"status":"prepared","token":permit.token,"before":permit.before,
+                    "target":permit.target,"expires_in_seconds":60}
+        elif command in ("inspect_recovery","review_recovery"):
+            runtime=await self.initialize()
+            if command=="inspect_recovery":
+                result=await runtime.inspect_recovery()
+            else:
+                async def authorize(identity):
+                    return not self.closed and await administrator(self.hass,identity)
+                result=await runtime.review_recovery(data["operation"],data["target"],actor,authorize)
+        else:
+            raise ValueError("Unknown supervised command")
+        return {"status":result.status,"operation":result.operation}
 
     async def close(self):
         self.closed=True

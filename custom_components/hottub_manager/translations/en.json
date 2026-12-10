@@ -27,7 +27,7 @@
     "step": {
       "init": {
         "title": "Configure monitoring and tariffs",
-        "description": "Edit schedules in the planner card. This preview does not control the thermostat.",
+        "description": "Edit schedules in the planner card. Automatic thermostat control is not enabled. The optional supervised test requires explicit administrator preparation and execution.",
         "data": {
           "lid": "Lid classification",
           "people": "People detection",
@@ -65,7 +65,8 @@
           "net_rate": "Initial net warming rate (°C/hour)",
           "learn_from_mode": "Learn from climate mode (only if heat/off reflects actual heater activity)",
           "commissioning_writers": "Competing thermostat automations and scripts",
-          "commissioning_inventory_reviewed": "I have reviewed the complete list of direct and indirect thermostat writers (does not enable control)"
+          "commissioning_inventory_reviewed": "I have reviewed the complete list of direct and indirect thermostat writers (does not enable control)",
+          "supervised_test_enabled": "Allow explicitly confirmed supervised commissioning tests (no automatic control)"
         }
       }
     },

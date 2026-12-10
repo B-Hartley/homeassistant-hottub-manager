@@ -70,7 +70,7 @@ class SupervisedTest:
     async def execute(self,actor,token):
         async with self.lock:
             p=self.permit
-            if p is None or not isinstance(token,str) or actor!=p.actor or not compare_digest(token,p.token):
+            if p is None or not isinstance(token,str) or not token.isascii() or actor!=p.actor or not compare_digest(token,p.token):
                 return Result("invalid_permit")
             self.permit=None
             if self.clock()>=p.expires:

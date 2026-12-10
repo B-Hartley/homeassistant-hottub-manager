@@ -6,6 +6,7 @@ hardware lock. Scripts must be idle and must not be invoked during testing.
 No state changes or service calls occur here.
 """
 from math import isfinite
+from time import monotonic
 from .automatic_evidence import read_evidence,source_evidence
 from .grid_inputs import read_grid
 from .event_inputs import read_events,active_down,control_events,Feed
@@ -54,6 +55,16 @@ def grid_blockers(states,options,now,*,grid_sample=None):
     if active_down(Feed(control_events(feed.events),feed.status),now):
         blockers.append("Power Down active or starting within five minutes")
     return blockers
+
+def age_grid_sample(sample,started,finished):
+    """Conservatively include all time since the direct query began."""
+    if not isinstance(sample,dict):
+        return None
+    age=sample.get("age_seconds")
+    elapsed=finished-started
+    if type(age) not in (int,float) or not 0<=age<=5 or not 0<=elapsed<=5:
+        return None
+    return {**sample,"age_seconds":max(age,elapsed)}
 
 def verified_grid_sample(sample,entity,options):
     return (isinstance(sample,dict) and sample.get("entity")==entity
@@ -112,15 +123,20 @@ async def administrator(hass,actor):
     user=await hass.auth.async_get_user(actor)
     return bool(user is not None and user.is_admin is True and user.is_active is True)
 
-async def supervised_evidence(hass,entry,transport,actor,now):
+async def supervised_evidence(hass,entry,transport,actor,now,*,grid_reader=None):
     """Re-read evidence on each authorization; unknowns fail closed."""
     try:
         admin=await administrator(hass,actor)
         if not admin:
             return Evidence(False,False,False,False,False,False)
         entity=source_config(entry)["thermostat"]
+        # Finish the grid query before taking the final physical reading.
+        grid_started=monotonic()
+        grid_sample=await grid_reader() if grid_reader is not None else None
+        admin=await administrator(hass,actor)
         physical=await transport.read()
-        evidence,_=evidence_report(hass.states,entry.options,entity,physical,admin,now())
+        grid_sample=age_grid_sample(grid_sample,grid_started,monotonic())
+        evidence,_=evidence_report(hass.states,entry.options,entity,physical,admin,now(),grid_sample=grid_sample)
         return evidence
     except Exception:
         return Evidence(False,False,False,False,False,False)
