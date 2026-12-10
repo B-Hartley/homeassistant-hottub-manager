@@ -276,3 +276,21 @@ test("missing packet temperature is explicit and last report is not presented as
   texts=descendants(card.shadowRoot).map(n=>n.textContent);
   assert.ok(!texts.some(t=>t.startsWith("Last packet reporting water:")));
 });
+
+test("estimated forecast is explicitly provisional and uses the lower estimate without inventing reported water",()=>{
+  const {card,requests}=createCard({telemetry:{available:true,observed_at:new Date().toISOString(),
+    water:null,spa_thermal_status:"packet_water_unknown",cooling_estimate_status:"estimated",
+    cooling_estimate_source:"packet_circulation",estimated_water:36.8,estimated_water_low:36.1,
+    estimated_water_high:37.5,estimated_water_age:3600,forecast_basis:"estimated_cooling_lower",
+    forecast_method:"ideal_duty",forecast_timeline:[
+      {start:"2030-06-12T12:00:00Z",end:"2030-06-12T12:15:00Z",temperature:36.5,price:.3,heating_minutes:5,allowed:true}]}});
+  const texts=descendants(card.shadowRoot).map(n=>n.textContent);
+  assert.ok(texts.includes("Reported water"));
+  assert.ok(texts.includes("Unavailable"));
+  assert.ok(texts.includes("Estimated water"));
+  assert.ok(texts.some(t=>t.includes("not measured")));
+  assert.ok(texts.includes("Forecast uses the lower cooling estimate for planning only; automatic temperature changes remain blocked."));
+  assert.ok(texts.includes("Predicted temperature and heating"));
+  assert.ok(!texts.some(t=>t.includes("Water-dependent forecasts are withheld.")));
+  assert.equal(requests.length,0);
+});
