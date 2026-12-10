@@ -218,3 +218,43 @@ test("older and stale diagnostics do not claim a healthy connection", () => {
   assert.ok(texts.includes("Telemetry unavailable or older than two minutes."));
   assert.ok(!texts.some(text=>text.includes("TCP open")));
 });
+
+
+test("maintenance comparison preserves source and does not write on render", () => {
+  const {card,requests}=createCard({maintenance:{status:"available",revision:4,logging_enabled:false,pending_import:true,records:{
+    chlorine:{status:"due",last:"2026-12-01T10:00:00Z",days:4,source:"legacy",interval_days:3},
+    filter:{status:"unknown",last:null,days:null,source:null,interval_days:null}
+  }}});
+  const texts=descendants(card.shadowRoot).map(n=>n.textContent);
+  assert.ok(texts.includes("Maintenance records"));
+  assert.ok(texts.includes("Existing helper"));
+  assert.ok(texts.includes("Reminder due"));
+  assert.ok(texts.includes("Last record unknown"));
+  assert.equal(button(card,"Record chlorine added"),undefined);
+  assert.equal(requests.length,0);
+  button(card,"Import existing records").dispatch("click");
+  const req=requests.find(x=>x.service==="maintenance_command");
+  assert.equal(req.service_data.command,"import_legacy");
+  assert.equal(req.service_data.revision,4);
+  assert.equal(req.service_data.confirm,true);
+  assert.equal(req.service_data.kind,undefined);
+});
+
+test("enabled maintenance acknowledgement sends a revision-bound record only",()=>{
+  const {card,requests}=createCard({maintenance:{status:"available",revision:9,logging_enabled:true,pending_import:false,records:{}}});
+  button(card,"Record filter changed").dispatch("click");
+  const req=requests.find(x=>x.service==="maintenance_command");
+  assert.equal(req.service_data.command,"record");
+  assert.equal(req.service_data.kind,"filter");
+  assert.equal(req.service_data.revision,9);
+  assert.equal(req.service_data.confirm,true);
+  assert.equal(requests.some(x=>x.service==="session_command"),false);
+});
+
+test("unavailable maintenance cannot offer mutation",()=>{
+  const {card,requests}=createCard({maintenance:{status:"unavailable",logging_enabled:true,pending_import:true}});
+  assert.equal(button(card,"Record water changed"),undefined);
+  assert.equal(button(card,"Import existing records"),undefined);
+  assert.ok(descendants(card.shadowRoot).some(n=>n.textContent==="Maintenance records unavailable."));
+  assert.equal(requests.length,0);
+});

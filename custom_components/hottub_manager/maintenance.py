@@ -133,7 +133,7 @@ class MaintenanceLog:
 
     async def snapshot(self,states,options,now,session_chlorine=None):
         sources,intervals,enabled=maintenance_options(options)
-        if timestamp(now) is None:
+        if type(now) not in (int,float) or timestamp(now) is None:
             raise ValueError("Invalid maintenance clock")
         async with self.lock:
             await self._load()
@@ -143,7 +143,7 @@ class MaintenanceLog:
 
     async def command(self,states,options,now,session_chlorine,command,revision,confirm,kind=None):
         sources,intervals,enabled=maintenance_options(options)
-        if timestamp(now) is None or confirm is not True:
+        if type(now) not in (int,float) or timestamp(now) is None or confirm is not True:
             raise ValueError("Explicit confirmation and valid clock required")
         if command not in ("import_legacy","record") or (command=="import_legacy" and kind is not None):
             raise ValueError("Invalid maintenance command")
