@@ -1,0 +1,7 @@
+# Hot Tub Manager 0.1.0-dev.25
+
+This coordinated preview includes earlier heating commitments, the physical packet thermal/native-mode contract, separate validation and switching cohorts, native-event automatic session corrections and an administrator-only supervised commissioning interface. Install the matching Spa Client `3.4.1.dev2` development branch, then Manager and bundled card together; restart and verify the running versions and native mode. The core CI now constructs the actual preview package and uploads it on successful main builds.
+
+Default operation remains observation-only. The supervised test option is false unless explicitly selected; do not enable it or disable existing automation writers merely because the package is installed. There is no automatic physical writer. See [supervised commissioning](supervised-command.md), [native operating modes](native-mode-evidence.md), and [packet evidence cohorts](packet-validation-cohorts.md).
+
+Historical calibration episodes and older validation/switching evidence are retained. New packet cohorts start independently; a lower displayed count is expected. Compare packet source, native mode, physical agreement, connection diagnostics and legacy/packet counts after upgrade. Frigate occupancy/lid lack positive source timestamps on many integrations; do not manufacture timestamps from cached HA publication times. Complete local writer/caller inventory and migrate mixed-purpose handlers without disabling unrelated actions. Live physical acceptance and final autonomous control remain outstanding.

@@ -1,7 +1,7 @@
 """Advisory readiness checklist, never an authorization to write."""
 def readiness(validation,audit,physical,grid,feed,event_down,native_down,tariff_status,hysteresis,*,maintenance_forecast=None):
     blockers=[]
-    if validation.get("validation_status")!="within_provisional_limits":
+    if validation.get("validation_status")!="within_provisional_limits" or validation.get("validation_source")!="packet":
         blockers.append("thermal_validation")
     observed=audit.get("shadow_audit_minutes",0)
     withheld=audit.get("shadow_withheld_minutes",0)
@@ -18,7 +18,7 @@ def readiness(validation,audit,physical,grid,feed,event_down,native_down,tariff_
         blockers.append("grid_clearance")
     if tariff_status not in ("advisory","active_session","no_booking") or maintenance_forecast=="infeasible":
         blockers.append("tariff_forecast")
-    if hysteresis.get("hysteresis_status")!="provisional":
+    if hysteresis.get("hysteresis_status")!="provisional" or hysteresis.get("hysteresis_source")!="packet":
         blockers.append("thermostat_switching")
     # No combination of diagnostics can enable an actuator.
     return {"commissioning_status":"review_required" if not blockers else "collecting_or_blocked",

@@ -5,7 +5,7 @@ from custom_components.hottub_manager.event_inputs import Feed
 
 class ReadinessTests(unittest.TestCase):
     def check(self,**kw):
-        args=dict(validation={"validation_status":"within_provisional_limits"},audit={"shadow_audit_minutes":800,"shadow_withheld_minutes":20},physical={"spa_status":"fresh_high_range","spa_target_agreement":"match","spa_native_mode":"ready"},grid=GridInputs(.1,.3,"clear","clear"),feed=Feed(),event_down=False,native_down=False,tariff_status="advisory",hysteresis={"hysteresis_status":"provisional"})
+        args=dict(validation={"validation_status":"within_provisional_limits","validation_source":"packet"},audit={"shadow_audit_minutes":800,"shadow_withheld_minutes":20},physical={"spa_status":"fresh_high_range","spa_target_agreement":"match","spa_native_mode":"ready"},grid=GridInputs(.1,.3,"clear","clear"),feed=Feed(),event_down=False,native_down=False,tariff_status="advisory",hysteresis={"hysteresis_status":"provisional","hysteresis_source":"packet"})
         return readiness(**{**args,**kw})
     def test_review_not_authorization(self):
         self.assertEqual(self.check()["commissioning_status"],"review_required")
@@ -24,3 +24,9 @@ class ReadinessTests(unittest.TestCase):
 
     def test_missing_native_ready_blocks_commissioning(self):
         self.assertIn("native_ready_mode",self.check(physical={"spa_status":"fresh_high_range","spa_target_agreement":"match"})["commissioning_blockers"])
+
+    def test_legacy_validation_and_switching_cannot_certify_packet_cohort(self):
+        result=self.check(validation={"validation_status":"within_provisional_limits","validation_source":"legacy_entity"},
+                          hysteresis={"hysteresis_status":"provisional","hysteresis_source":"legacy_entity"})
+        self.assertIn("thermal_validation",result["commissioning_blockers"])
+        self.assertIn("thermostat_switching",result["commissioning_blockers"])

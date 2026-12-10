@@ -1,5 +1,5 @@
 /* Hot Tub Manager advisory Lovelace card. No physical thermostat calls. */
-const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.24";
+const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.25";
 class HotTubManagerCard extends HTMLElement {
   constructor() {
     super();
@@ -166,7 +166,7 @@ class HotTubManagerCard extends HTMLElement {
     style.textContent+=" ha-card{padding:12px} .telemetry{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin:8px 0} .metric{padding:6px 8px}.metric strong{font-size:1rem}.disclosure{margin:10px 0;border-top:1px solid var(--divider-color);padding-top:8px}.disclosure summary{cursor:pointer;font-weight:600}.actions{gap:5px;margin:8px 0}button{padding:6px 9px} th,td{padding:6px 3px} .field{flex-wrap:wrap} @media(min-width:600px){.telemetry{grid-template-columns:repeat(4,minmax(0,1fr))}}";
     const card=this.node("ha-card",null,r);
     this.node("h2",this.config.title||"Hot Tub Manager",card);
-    this.node("div","Observation mode — no physical control",card,"muted");
+    this.node("div","Observation mode — no automatic physical control",card,"muted");
     if(this.error)this.node("p",this.error,card,"error").setAttribute("role","alert");
     if(!this.plan){this.button(this.busy?"Loading…":"Load planner",card,()=>this.refresh());return;}
     const p=this.plan;
@@ -224,6 +224,9 @@ class HotTubManagerCard extends HTMLElement {
       this.node("small","Last 30 days: "+(t.usage_count??"—")+" observed sessions · "+(t.usage_total_minutes??"—")+" minutes",diagnostics);
       this.node("small","Spa communication: "+(t.spa_status||"Unknown")+" · packet age "+fmt(t.spa_packet_age,"s"),diagnostics);
       this.node("small","Physical setpoint: "+fmt(t.spa_physical_target," °C")+" · HA agreement: "+(t.spa_target_agreement||"Unknown"),diagnostics);
+      this.node("small","Thermal source: "+(t.spa_thermal_source||"Unknown")+" · native mode: "+(t.spa_native_mode||"Unknown"),diagnostics);
+      if(t.validation_source==="packet")this.node("small","Legacy validation retained: "+(t.legacy_validation_cooling_count??0)+" cooling / "+(t.legacy_validation_heating_count??0)+" heating windows",diagnostics,"muted");
+      if(t.hysteresis_source==="packet")this.node("small","Legacy switching retained: "+(t.legacy_hysteresis_start_count??0)+" starts / "+(t.legacy_hysteresis_stop_count??0)+" stops",diagnostics,"muted");
       const connection=t.spa_connection;
       if(connection?.status==="available"){
         this.node("small","Spa Client: "+(connection.client_version||"version not reported")+" · "+(connection.tcp_open?"TCP open":"TCP closed")+" · "+(connection.status_connected?"status received":"awaiting status"),diagnostics);
@@ -246,7 +249,8 @@ class HotTubManagerCard extends HTMLElement {
     const controller=p.controller;
     if(controller){
       const section=this.disclosure(card,"controller","Controller commissioning (read-only)");
-      this.node("small","Controller: "+(controller.state||"Unknown")+" · physical commands disabled",section);
+      this.node("small","Controller: "+(controller.state||"Unknown")+" · automatic physical commands disabled",section);
+      this.node("small","Supervised testing: "+(controller.supervised_test_enabled===true?"enabled, explicit action only":"disabled"),section,"muted");
       const checks=controller.diagnostics?.checks;
       if(checks&&typeof checks==="object"){
         const names={administrator:"Administrator",writers:"Competing controllers",grid:"Grid and Power Down",occupancy:"Occupancy and jets",lid:"Lid",physical:"Physical thermostat",controller:"Controller"};

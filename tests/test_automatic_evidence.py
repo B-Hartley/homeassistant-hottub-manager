@@ -53,3 +53,17 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(source_evidence(states,"x",now),("off","fresh",90))
         state.state="unavailable"
         self.assertEqual(source_evidence(states,"x",now)[1],"unavailable")
+
+    def test_packet_pumps_override_cached_switches_and_preserve_unknown(self):
+        from custom_components.hottub_manager.automatic_evidence import read_evidence
+        now=datetime.now(timezone.utc)
+        states={"person":SimpleNamespace(state="off",attributes={"source_updated_at":now}),
+                "lid":SimpleNamespace(state="Closed",attributes={"source_updated_at":now}),
+                "pump1":SimpleNamespace(state="off",attributes={}),
+                "pump2":SimpleNamespace(state="off",attributes={})}
+        bindings={"people":"person","lid":"lid","jets":"pump1","jets_second":"pump2"}
+        self.assertTrue(read_evidence(states,bindings,now,physical_pumps=("Off","Off")).finished)
+        for pumps in (("Off",None),("High","Off"),(None,None)):
+            self.assertFalse(read_evidence(states,bindings,now,physical_pumps=pumps).finished)
+        states["lid"].attributes={}
+        self.assertFalse(read_evidence(states,bindings,now,physical_pumps=("Off","Off")).finished)

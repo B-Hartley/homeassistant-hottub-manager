@@ -1,40 +1,66 @@
-"""Local persisted, bounded live transition offsets. No hardware access."""
+"""Persist separate packet and legacy switching evidence; never mix cohorts."""
 from math import isfinite
 from homeassistant.helpers.storage import Store
 from .hysteresis_learning import LiveTransitions,summarize
 
+def decode_rows(data):
+    result={"starts":[],"stops":[],"command_starts":0,"command_stops":0}
+    if isinstance(data,dict):
+        for key in ("command_starts","command_stops"):
+            value=data.get(key,0)
+            if type(value) is int and 0<=value<=1000000:
+                result[key]=value
+        for key in ("starts","stops"):
+            rows=data.get(key)
+            if isinstance(rows,list):
+                result[key]=[v for v in rows[-100:] if type(v) in (int,float) and isfinite(v) and -1<=v<=2]
+    return result
+
 class HysteresisStore:
     def __init__(self,hass,entry_id):
         self.store=Store(hass,1,f"hottub_manager.{entry_id}.hysteresis")
+        self.packet_store=Store(hass,1,f"hottub_manager.{entry_id}.hysteresis.packet")
         self.live=LiveTransitions()
-        self.starts=[]
-        self.stops=[]
-        self.command_starts=0
-        self.command_stops=0
+        self.legacy=decode_rows(None)
+        self.packet=decode_rows(None)
+        self.source="legacy_entity"
+
     async def load(self):
-        data=await self.store.async_load()
-        if isinstance(data,dict):
-            for key in ("command_starts","command_stops"):
-                value=data.get(key,0)
-                if type(value) is int and 0<=value<=1000000:
-                    setattr(self,key,value)
-            for key in ("starts","stops"):
-                rows=data.get(key)
-                if isinstance(rows,list):
-                    setattr(self,key,[v for v in rows[-100:] if type(v) in (int,float) and isfinite(v) and -1<=v<=2])
-    async def observe(self,observation):
+        self.legacy=decode_rows(await self.store.async_load())
+        raw=await self.packet_store.async_load()
+        self.packet=decode_rows(raw)
+        if isinstance(raw,dict):
+            self.source="packet"
+
+    async def observe(self,observation,*,source="legacy_entity"):
+        if source not in ("legacy_entity","packet") or source!=self.source:
+            self.live=LiveTransitions()
+        if source not in ("legacy_entity","packet"):
+            return
+        self.source=source
         event=self.live.push(observation)
         command=self.live.command_transition
-        if event is None and command is None: return
-        starts,stops=self.starts,self.stops
+        if event is None and command is None:
+            return
+        current=dict(self.packet if source=="packet" else self.legacy)
         if event is not None:
             heating,delta=event
-            starts=(starts+[delta])[-100:] if heating else starts
-            stops=(stops+[delta])[-100:] if not heating else stops
-        cs=min(1000000,self.command_starts+int(command=="start"))
-        ce=min(1000000,self.command_stops+int(command=="stop"))
-        await self.store.async_save({"starts":starts,"stops":stops,"command_starts":cs,"command_stops":ce})
-        self.starts,self.stops=starts,stops
-        self.command_starts,self.command_stops=cs,ce
+            key="starts" if heating else "stops"
+            current[key]=(current[key]+[delta])[-100:]
+        current["command_starts"]=min(1000000,current["command_starts"]+int(command=="start"))
+        current["command_stops"]=min(1000000,current["command_stops"]+int(command=="stop"))
+        legacy=current if source=="legacy_entity" else self.legacy
+        packet=current if source=="packet" else self.packet
+        # Independent storage keys survive even a rollback that records
+        # new legacy switching samples.
+        await (self.packet_store if source=="packet" else self.store).async_save(current)
+        self.legacy,self.packet=legacy,packet
+
     def summary(self):
-        return {**summarize(self.starts,self.stops),"hysteresis_command_start_count":self.command_starts,"hysteresis_command_stop_count":self.command_stops}
+        current=self.packet if self.source=="packet" else self.legacy
+        return {**summarize(current["starts"],current["stops"]),
+                "hysteresis_command_start_count":current["command_starts"],
+                "hysteresis_command_stop_count":current["command_stops"],
+                "hysteresis_source":self.source,
+                "legacy_hysteresis_start_count":len(self.legacy["starts"]),
+                "legacy_hysteresis_stop_count":len(self.legacy["stops"])}
