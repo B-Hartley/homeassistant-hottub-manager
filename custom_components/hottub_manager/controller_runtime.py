@@ -4,7 +4,7 @@ Own exactly one supervised harness and its actuator/journal. Revocation is
 synchronous; close drains in-flight work before the caller replaces sources.
 """
 import asyncio
-from .actuator import Result,valid
+from .actuator import Result,valid,packet_thermal_ready
 from .policy import Decision
 from .target_program import TargetProgram
 from .supervised_test import SupervisedTest
@@ -74,7 +74,7 @@ class ControllerRuntime:
                         or await self.journal.pending()):
                     return False
                 actual=await asyncio.wait_for(self.transport.read(),15)
-                if not valid(actual,before) or actual.native_mode!="ready" or actual.target!=before:
+                if not valid(actual,before) or not packet_thermal_ready(actual) or actual.target!=before:
                     return False
                 if not await self.gate.arm(actor):
                     return False
@@ -82,7 +82,7 @@ class ControllerRuntime:
                 actual=await asyncio.wait_for(self.transport.read(),15)
                 if (self.closed or generation!=self.generation or latest!=p
                         or not p.usable(self.clock()) or not valid(actual,before)
-                        or actual.native_mode!="ready" or actual.target!=before):
+                        or not packet_thermal_ready(actual) or actual.target!=before):
                     self._revoke_automatic()
                     return False
                 self.automatic_baseline=before
@@ -114,7 +114,7 @@ class ControllerRuntime:
                 if baseline is None or generation!=self.generation:
                     return Result("authorization_changed")
                 actual=await asyncio.wait_for(self.transport.read(),15)
-                if (not valid(actual,baseline) or actual.native_mode!="ready"):
+                if not valid(actual,baseline) or not packet_thermal_ready(actual):
                     self._revoke_automatic()
                     return Result("automatic_source_unverified")
                 if actual.target!=baseline:
@@ -130,7 +130,7 @@ class ControllerRuntime:
                 self.automatic_program=p
                 self.active_generation=generation
                 result=await self.supervised.actuator.apply(
-                    Decision(p.target,p.reason,True),expected_before=p.before)
+                    Decision(p.target,p.reason,True),expected_before=p.before,require_thermal=True)
                 if result.status in ("acknowledged","already_set"):
                     if not self.closed and generation==self.generation:
                         self.automatic_baseline=p.target
