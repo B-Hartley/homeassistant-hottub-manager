@@ -15,7 +15,7 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         self.hass=SimpleNamespace(states=SimpleNamespace(get=lambda _:self.state),
             config=SimpleNamespace(units=SimpleNamespace(temperature_unit="°C")),
             services=SimpleNamespace(async_call=AsyncMock()))
-        self.frame=Frame(1,99,36,26.5,40,True,"Celsius","High")
+        self.frame=Frame(1,99,36,26.5,40,True,"Celsius","High",native_mode="ready")
         async def frames():
             return self.frame
         self.frames=frames
@@ -112,4 +112,15 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         current[0]=client()
         with self.assertRaises(ValueError):
             await t.set_temperature(35.5,expected_before=36)
+        self.hass.services.async_call.assert_not_awaited()
+
+    async def test_final_packet_must_confirm_native_ready(self):
+        from dataclasses import replace
+        original=self.frame
+        t=self.transport()
+        for mode in (None,"rest","ready_in_rest","hold","standby","priming","unknown"):
+            self.frame=replace(original,native_mode=mode)
+            with self.assertRaisesRegex(ValueError,"Native Ready"):
+                await t.set_temperature(35.5,expected_before=36)
+            self.assertIsNone(t.sent)
         self.hass.services.async_call.assert_not_awaited()
