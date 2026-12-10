@@ -48,10 +48,19 @@ class Evidence:
     def finished(self):
         return self.people is False and self.lid=="closed" and self.jets is False
 
-def read_evidence(states,bindings,now):
+def packet_jets(pumps):
+    """Both physical pumps must be known off before declaring jets inactive."""
+    if not isinstance(pumps,(tuple,list)) or len(pumps)!=2:
+        return None
+    return combine_jets(True if value in ("Low","High") else False if value=="Off" else None
+                        for value in pumps)
+
+def read_evidence(states,bindings,now,*,physical_pumps=None):
+    jets=(packet_jets(physical_pumps) if physical_pumps is not None else
+          combine_jets(normalize_binary(fresh_value(states,bindings.get(key),now))
+                       for key in ("jets","jets_second") if bindings.get(key)))
     return Evidence(normalize_binary(fresh_value(states,bindings.get("people"),now)),
-                    normalize_lid(fresh_value(states,bindings.get("lid"),now)),
-                    combine_jets(normalize_binary(fresh_value(states,bindings.get(key),now)) for key in ("jets","jets_second") if bindings.get(key)))
+                    normalize_lid(fresh_value(states,bindings.get("lid"),now)),jets)
 
 class AutomaticEvidence:
     def __init__(self):

@@ -5,7 +5,7 @@ def observe(frame,now,reported_target=None):
     result={"spa_status":"snapshot_unavailable","spa_packet_age":None,
             "spa_physical_target":None,"spa_target_agreement":"unknown",
             "spa_physical_water":None,"spa_physical_heating":None,"spa_thermal_source":"unavailable",
-            "spa_native_mode":"unavailable"}
+            "spa_native_mode":"unavailable","spa_physical_pump1":None,"spa_physical_pump2":None}
     if frame is None:
         return result
     r=reading(frame,now)
@@ -23,6 +23,8 @@ def observe(frame,now,reported_target=None):
     if result["spa_status"]=="fresh_high_range":
         result["spa_thermal_source"]="packet" if frame.thermal_supported else "legacy_entity"
         result["spa_native_mode"]=frame.native_mode or "legacy_unknown"
+        result["spa_physical_pump1"]=frame.pump1
+        result["spa_physical_pump2"]=frame.pump2
         if frame.thermal_supported:
             result["spa_physical_water"]=frame.water
             result["spa_physical_heating"]=frame.heating

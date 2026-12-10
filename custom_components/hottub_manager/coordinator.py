@@ -118,7 +118,7 @@ class Observer(DataUpdateCoordinator):
             raise ValueError('Target outside configured session range')
         await self.session_store.command(command,now.timestamp(),bookings(self.recurring(now)),revision,**args)
 
-    async def _automatic_adjust(self,now,native_blocked=False):
+    async def _automatic_adjust(self,now,physical):
         # Re-evaluate under the same mutation lock as user commands.
         async with self.mutation_lock:
             options=self.entry.options
@@ -127,10 +127,18 @@ class Observer(DataUpdateCoordinator):
             active=next((b for b in effective(state,recurring,now.timestamp()) if b.start<=now.timestamp()<b.end),None)
             grid=read_grid(self.hass.states,options)
             feed=read_events(self.hass.states,options,now)
-            # Do not treat unmapped grid protection as evidence of clearance.
-            blocked=(native_blocked or state.paused or grid.power_down!="clear" or grid.outage!="clear"
-                     or feed.status not in ("fresh","not_configured") or active_down(Feed(control_events(feed.events),feed.status),now))
-            evidence=read_evidence(self.hass.states,options.get("activity_bindings",{}),now)
+            native_clear=bool(options.get("octopus_power_down_events")) and feed.status=="fresh"
+            # Native joined-event evidence is a valid Power Down source, but
+            # an absent or stale feed is never an implicit clearance.
+            physical_clear=(physical.get("spa_status")=="fresh_high_range"
+                            and physical.get("spa_target_agreement")=="match"
+                            and physical.get("spa_native_mode")=="ready")
+            blocked=(not physical_clear or state.paused or grid.outage!="clear"
+                     or not (grid.power_down=="clear" or (grid.power_down=="not_configured" and native_clear))
+                     or feed.status not in ("fresh","not_configured")
+                     or active_down(Feed(control_events(feed.events),feed.status),now))
+            evidence=read_evidence(self.hass.states,options.get("activity_bindings",{}),now,
+                                   physical_pumps=(physical.get("spa_physical_pump1"),physical.get("spa_physical_pump2")))
             command=self.automatic_evidence.update(now,active,evidence,blocked)
             if not command or options.get(command) is not True:
                 return
@@ -156,7 +164,7 @@ class Observer(DataUpdateCoordinator):
         ambient=outside_temperature(self.hass.states,config.get("outside"))
         now=dt_util.now()
         gesture_status=self.gesture_observation.update(now.timestamp(),physical,finish_threshold=config['finish_threshold'])
-        await self._automatic_adjust(now,native_blocked)
+        await self._automatic_adjust(now,physical)
         session_state=self.session_store.state
         upcoming=list(occurrences(session_state,self.recurring(now),now))
         if session_state.paused:
@@ -192,7 +200,7 @@ class Observer(DataUpdateCoordinator):
         episode=self.collector.push(sample)
         if self.collector.quarantine_until is not None and now.timestamp()<self.collector.quarantine_until:
             validation_reading=None
-        await self.validator.observe(validation_reading,prior_model["loss"],prior_model["gain"])
+        await self.validator.observe(validation_reading,prior_model["loss"],prior_model["gain"],source=physical["spa_thermal_source"])
         if episode is not None:
             await self.calibration.add(episode)
         model=self.calibration.model()
@@ -228,7 +236,7 @@ class Observer(DataUpdateCoordinator):
                 and not grid_blocked and grid.outage=="clear" and (grid.power_down=="clear" or native_clear)
                 and water is not None and heating is not None):
             observation=Observation(now.timestamp(),water,physical["spa_physical_target"],heating)
-        await self.hysteresis.observe(observation)
+        await self.hysteresis.observe(observation,source=physical["spa_thermal_source"])
         blockers=[]
         if grid.outage in ("active","unknown"): blockers.append("outage_"+grid.outage)
         if grid.power_down in ("active","unknown"): blockers.append("power_down_"+grid.power_down)
