@@ -84,6 +84,7 @@ class CoolingEstimate:
                     midpoint=(ambient+last_ambient)/2
                     self.estimate=midpoint+(self.estimate-midpoint)*exp(-k*(stamp-previous)/3600)
         previous_circ=self.last[4] if self.last is not None else None
+        previous_stamp=self.last[0] if self.last is not None else None
         self.last=(stamp,frame.sequence,ambient,target,circulation,source)
         if circulation:
             if previous_circ is not True or self.circulation_since is None:
@@ -96,6 +97,19 @@ class CoolingEstimate:
                 self.estimate=water
                 return self.result("circulation_sample",source)
             return self.result("waiting_for_circulation_sample",source)
+        # The numeric report can arrive in the first off packet after a
+        # settled circulation cycle. Accept that one transition, but never
+        # extend an existing anchor with repeated unchanged idle reports.
+        water=physical.get("spa_physical_water")
+        if (previous_circ is True and self.circulation_since is not None
+                and previous_stamp-self.circulation_since>=SETTLE
+                and number(water,28,40)
+                and (self.anchor is None or self.anchor[0]<self.circulation_since
+                     or water!=self.anchor[1])):
+            if self.anchor is not None and stamp-self.anchor[0]>=MIN_COMPARISON_AGE:
+                self.errors=(self.errors+[water-self.estimate])[-40:]
+            self.anchor=(stamp,water,loss)
+            self.estimate=water
         self.circulation_since=None
         if self.anchor is None:
             return self.result("waiting_for_circulation_sample",source)
