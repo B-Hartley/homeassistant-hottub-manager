@@ -8,7 +8,7 @@ An ordinary preheat objective uses the full booked session target from the momen
 
 A phase ends at the relevant booking, price, heating-permission or Power Down boundary. Its identity includes the booking, booked target, boundary, tariff, forecast method and event details. Once begun, a matching objective is retained until that boundary, including when the water reaches its target or a fresh forecast has zero duty. This supports a stable thermostat target instead of repeatedly switching it on and off to imitate fractional heater minutes.
 
-Closed-cover and explicit unoccupied evidence, both mapped jet pumps off, suitable physical readback and clear grid evidence remain prerequisites. Losing eligibility, changing a relevant booking or tariff, or an observation gap above 90 seconds discards the commitment. A pending start remains fixed within its matching phase. Reaching a target is not itself an instruction to discard a started objective.
+Closed-cover and explicit unoccupied evidence, both mapped jet pumps off, suitable physical readback and clear grid evidence remain prerequisites. Losing eligibility, changing a relevant booking or tariff, or an observation gap above 90 seconds discards the commitment. A pending start may advance if a fresh forecast calls for earlier heating, but cannot be postponed within its matching phase. An earlier forecast may revise the associated storage or preparation objective before starting; a started objective remains fixed. Reaching a target is not itself an instruction to discard a started objective.
 
 ## Forecast accuracy and limits
 
