@@ -120,7 +120,10 @@ class ControllerOwner:
                 result=await supervised_evidence(self.hass,self.entry,transport,actor,
                                                  dt_util.now,grid_reader=self._grid_sample)
                 return result if enabled() else None
-            self.runtime=ControllerRuntime(transport,self.journal,gate,evidence,monotonic)
+            observer=getattr(self.entry,"runtime_data",None)
+            program_reader=getattr(observer,"current_target_program",None)
+            self.runtime=ControllerRuntime(transport,self.journal,gate,evidence,monotonic,
+                                           program_reader=program_reader)
             return self.runtime
 
     async def supervised_action(self,actor,command,**data):

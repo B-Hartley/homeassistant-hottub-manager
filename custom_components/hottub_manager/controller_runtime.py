@@ -1,14 +1,16 @@
-"""Isolated controller lifecycle. No HA registration or autonomous writer.
+"""Serialized controller lifecycle. No HA registration or autonomous scheduler.
 
 Own exactly one supervised harness and its actuator/journal. Revocation is
 synchronous; close drains in-flight work before the caller replaces sources.
 """
 import asyncio
-from .actuator import Result
+from .actuator import Result,valid
+from .policy import Decision
+from .target_program import TargetProgram
 from .supervised_test import SupervisedTest
 
 class ControllerRuntime:
-    def __init__(self,transport,journal,gate,evidence,clock):
+    def __init__(self,transport,journal,gate,evidence,clock,*,program_reader=None):
         self.gate=gate
         self.closed=False
         self.lock=asyncio.Lock()
@@ -17,6 +19,133 @@ class ControllerRuntime:
         self.supervised=SupervisedTest(transport,journal,self._evidence,clock)
         self.evidence=evidence
         self.journal=journal
+        self.transport=transport
+        self.clock=clock
+        self.program_reader=program_reader
+        self.automatic_baseline=None
+        self.automatic_program=None
+        self.supervised_pass=None
+        # One actuator, fault latch and journal for both execution paths.
+        self.supervised.actuator.authorize=self._authorize_decision
+
+    def _revoke_automatic(self):
+        self.gate.disarm()
+        self.automatic_baseline=None
+        self.supervised_pass=None
+
+    async def _program(self):
+        try:
+            p=await self.program_reader() if self.program_reader is not None else None
+            if isinstance(p,TargetProgram) and p.usable(self.clock()) and p.source==self.gate.source:
+                return p
+        except Exception:
+            pass
+        return None
+
+    async def _authorize_decision(self,decision):
+        program=self.automatic_program
+        if program is None:
+            return await self.supervised._authorize(decision)
+        generation=self.active_generation
+        if (self.closed or generation!=self.generation
+                or self.automatic_baseline!=program.before
+                or decision.target!=program.target or decision.reason!=program.reason):
+            return False
+        if not await self.gate.permits():
+            return False
+        latest=await self._program()
+        return (not self.closed and generation==self.generation
+                and self.automatic_baseline==program.before
+                and latest==program and program.usable(self.clock()))
+
+    async def arm_automatic(self,actor):
+        """Internal acceptance path only; never invoked by HA services yet."""
+        async with self.lock:
+            if self.closed or self.supervised_pass is None or self.supervised_pass[0]!=actor:
+                return False
+            generation=self.generation
+            before=self.supervised_pass[1]
+            self.gate.disarm()
+            self.automatic_baseline=None
+            await self.supervised.cancel()
+            try:
+                p=await self._program()
+                if (p is None or p.before!=before or self.supervised.actuator.faulted
+                        or await self.journal.pending()):
+                    return False
+                actual=await asyncio.wait_for(self.transport.read(),15)
+                if not valid(actual,before) or actual.native_mode!="ready" or actual.target!=before:
+                    return False
+                if not await self.gate.arm(actor):
+                    return False
+                latest=await self._program()
+                actual=await asyncio.wait_for(self.transport.read(),15)
+                if (self.closed or generation!=self.generation or latest!=p
+                        or not p.usable(self.clock()) or not valid(actual,before)
+                        or actual.native_mode!="ready" or actual.target!=before):
+                    self._revoke_automatic()
+                    return False
+                self.automatic_baseline=before
+                return True
+            except asyncio.CancelledError:
+                self._revoke_automatic()
+                raise
+            except Exception:
+                self._revoke_automatic()
+                return False
+
+    async def run_automatic(self):
+        """Apply at most one current target with the shared actuator.
+
+        Only for a future explicitly commissioned scheduler. Installed HA
+        deliberately cannot arm and never invokes this method.
+        """
+        async with self.lock:
+            if self.closed:
+                return Result("controller_closed")
+            if self.automatic_baseline is None:
+                return Result("automatic_disarmed")
+            generation=self.generation
+            try:
+                if not await self.gate.permits():
+                    self._revoke_automatic()
+                    return Result("authorization_changed")
+                baseline=self.automatic_baseline
+                if baseline is None or generation!=self.generation:
+                    return Result("authorization_changed")
+                actual=await asyncio.wait_for(self.transport.read(),15)
+                if (not valid(actual,baseline) or actual.native_mode!="ready"):
+                    self._revoke_automatic()
+                    return Result("automatic_source_unverified")
+                if actual.target!=baseline:
+                    self._revoke_automatic()
+                    return Result("external_target_changed")
+                p=await self._program()
+                if p is None:
+                    return Result("program_unavailable")
+                if p.before!=actual.target:
+                    return Result("awaiting_observation")
+                if self.closed or generation!=self.generation:
+                    return Result("authorization_changed")
+                self.automatic_program=p
+                self.active_generation=generation
+                result=await self.supervised.actuator.apply(
+                    Decision(p.target,p.reason,True),expected_before=p.before)
+                if result.status in ("acknowledged","already_set"):
+                    if not self.closed and generation==self.generation:
+                        self.automatic_baseline=p.target
+                else:
+                    self._revoke_automatic()
+                return result
+            except asyncio.CancelledError:
+                self._revoke_automatic()
+                raise
+            except Exception:
+                self._revoke_automatic()
+                return Result("automatic_error")
+            finally:
+                self.active_generation=None
+                self.automatic_program=None
 
     async def _evidence(self,actor):
         generation=self.generation
@@ -29,7 +158,7 @@ class ControllerRuntime:
         async with self.lock:
             if self.closed:
                 raise RuntimeError("Controller closed")
-            self.gate.disarm()
+            self._revoke_automatic()
             generation=self.generation
             self.active_generation=generation
             try:
@@ -45,17 +174,22 @@ class ControllerRuntime:
         async with self.lock:
             if self.closed:
                 return Result("controller_closed")
-            self.gate.disarm()
+            self._revoke_automatic()
             self.active_generation=self.generation
+            permit=self.supervised.permit
             try:
-                return await self.supervised.execute(actor,token)
+                result=await self.supervised.execute(actor,token)
+                if (result.status=="acknowledged" and permit is not None
+                        and not self.closed and self.active_generation==self.generation):
+                    self.supervised_pass=(actor,permit.target,result.operation)
+                return result
             finally:
                 self.active_generation=None
 
     async def cancel(self):
         # Revoke an in-flight authorization before waiting for its lock.
         self.generation+=1
-        self.gate.disarm()
+        self._revoke_automatic()
         async with self.lock:
             await self.supervised.cancel()
 
@@ -63,7 +197,7 @@ class ControllerRuntime:
         async with self.lock:
             if self.closed:
                 return Result("controller_closed")
-            self.gate.disarm()
+            self._revoke_automatic()
             await self.supervised.cancel()
             return await self.supervised.actuator.inspect_recovery()
 
@@ -71,7 +205,7 @@ class ControllerRuntime:
         async with self.lock:
             if self.closed:
                 return Result("controller_closed")
-            self.gate.disarm()
+            self._revoke_automatic()
             await self.supervised.cancel()
             generation=self.generation
             async def current(identity):
@@ -83,6 +217,6 @@ class ControllerRuntime:
     async def close(self):
         self.closed=True
         self.generation+=1
-        self.gate.disarm()
+        self._revoke_automatic()
         async with self.lock:
             await self.supervised.cancel()
