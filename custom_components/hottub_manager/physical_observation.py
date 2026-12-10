@@ -1,11 +1,47 @@
 """Read-only physical communication diagnostics; no transport writes."""
+from math import isfinite
 from .spa_transport import reading
+
+def thermal_status(physical):
+    """Describe packet evidence; a numeric field is not a new probe measurement."""
+    if physical.get("spa_status")!="fresh_high_range":
+        return "unavailable"
+    if physical.get("spa_thermal_source")!="packet":
+        return "legacy_entity"
+    water=physical.get("spa_physical_water")
+    if type(water) not in (int,float) or not isfinite(water) or not 20<=water<=42:
+        return "packet_water_unknown"
+    if type(physical.get("spa_physical_heating")) is not bool:
+        return "packet_heating_unknown"
+    return "packet_numeric"
+
+class LastPacketWater:
+    """Display-only history; never passed into planning, learning or control."""
+    def __init__(self):
+        self.last=None
+
+    def update(self,frame,now,physical):
+        if (frame is None or physical.get("spa_status")!="fresh_high_range"
+                or physical.get("spa_thermal_source")!="packet"):
+            self.last=None
+        else:
+            if self.last is not None and (frame.received<self.last[1] or frame.sequence<self.last[2]):
+                self.last=None
+            water=physical.get("spa_physical_water")
+            if type(water) in (float,int) and isfinite(water) and 20<=water<=42:
+                self.last=(water,frame.received,frame.sequence)
+        if self.last is None or now<self.last[1]:
+            self.last=None
+            return {"spa_last_reported_water":None,"spa_last_reported_water_age":None}
+        return {"spa_last_reported_water":self.last[0],
+                "spa_last_reported_water_age":round(now-self.last[1],1)}
 
 def observe(frame,now,reported_target=None):
     result={"spa_status":"snapshot_unavailable","spa_packet_age":None,
             "spa_physical_target":None,"spa_target_agreement":"unknown",
             "spa_physical_water":None,"spa_physical_heating":None,"spa_thermal_source":"unavailable",
-            "spa_native_mode":"unavailable","spa_physical_pump1":None,"spa_physical_pump2":None}
+            "spa_native_mode":"unavailable","spa_physical_pump1":None,"spa_physical_pump2":None,
+            "spa_thermal_status":"unavailable"}
     if frame is None:
         return result
     r=reading(frame,now)
@@ -28,4 +64,5 @@ def observe(frame,now,reported_target=None):
         if frame.thermal_supported:
             result["spa_physical_water"]=frame.water
             result["spa_physical_heating"]=frame.heating
+    result["spa_thermal_status"]=thermal_status(result)
     return result
