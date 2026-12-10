@@ -28,4 +28,4 @@ jobs:
       - run: python scripts/prepare_frigate_evidence.py upstream-frigate --camera ExampleCamera --model ExampleLid --zone ExampleZone
       - run: python scripts/prepare_frigate_evidence.py upstream-frigate --camera ExampleCamera --model ExampleLid --zone ExampleZone --apply
       - run: python -m compileall -q upstream-frigate/frigate/util/hottub_evidence.py upstream-frigate/frigate/data_processing/real_time/custom_classification.py upstream-frigate/frigate/embeddings/maintainer.py upstream-frigate/frigate/track/object_processing.py
-      - run: PYTHONPATH=upstream-frigate python -c "from frigate.util.hottub_evidence import TARGET_CAMERA, ClassificationEvidence; assert TARGET_CAMERA == 'ExampleCamera'; assert ClassificationEvidence().observe('ExampleCamera', 100, 'Closed', .95, .8, 101)['value'] == 'unknown'"
+      - run: python -c "import runpy; m=runpy.run_path('upstream-frigate/frigate/util/hottub_evidence.py'); assert m['TARGET_CAMERA'] == 'ExampleCamera'; assert m['ClassificationEvidence']().observe('ExampleCamera', 100, 'Closed', .95, .8, 101)['value'] == 'unknown'"

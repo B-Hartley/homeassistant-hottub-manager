@@ -45,8 +45,8 @@ def prepare(root,camera,model,zone):
         "from frigate.util.builtin import EventsPerSecond, InferenceSpeed, load_labels\nfrom frigate.util.hottub_evidence import ClassificationEvidence, TARGET_CAMERA, TARGET_MODEL")
     c=replace(c,"        self.state_history: dict[str, dict[str, Any]] = {}",
         "        self.state_history: dict[str, dict[str, Any]] = {}\n        self.htm_evidence = ClassificationEvidence()")
-    c=replace(c,"    def __build_detector(self) -> None:\n        model_path =",
-        "    def __build_detector(self) -> None:\n        self.htm_evidence.reset()\n        model_path =")
+    c=replace(c,"        self.last_run = datetime.datetime.now().timestamp()\n        self.__build_detector()\n\n    def __build_detector(self) -> None:\n        model_path =",
+        "        self.last_run = datetime.datetime.now().timestamp()\n        self.__build_detector()\n\n    def __build_detector(self) -> None:\n        self.htm_evidence.reset()\n        model_path =")
     c=replace(c,'self._enqueue_task(("classify", camera, now, resized_frame, crop_bgr))',
         'self._enqueue_task(("classify", camera, now, resized_frame, crop_bgr, frame_data.get("frame_time")))')
     c=replace(c,"            _, camera, timestamp, resized_frame, crop_bgr = task\n            self._classify_state(camera, timestamp, resized_frame, crop_bgr)",
