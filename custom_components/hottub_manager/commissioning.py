@@ -1,4 +1,5 @@
 """Advisory readiness checklist, never an authorization to write."""
+from .physical_observation import thermal_status
 def readiness(validation,audit,physical,grid,feed,event_down,native_down,tariff_status,hysteresis,*,maintenance_forecast=None):
     blockers=[]
     if validation.get("validation_status")!="within_provisional_limits" or validation.get("validation_source")!="packet":
@@ -11,6 +12,8 @@ def readiness(validation,audit,physical,grid,feed,event_down,native_down,tariff_
         blockers.append("shadow_withheld")
     if physical.get("spa_status")!="fresh_high_range" or physical.get("spa_target_agreement")!="match":
         blockers.append("physical_readback")
+    if thermal_status(physical)!="packet_numeric":
+        blockers.append("physical_thermal_evidence")
     if physical.get("spa_native_mode")!="ready":
         blockers.append("native_ready_mode")
     if (grid.outage!="clear" or event_down or feed.status not in ("fresh","not_configured")
