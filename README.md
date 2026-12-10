@@ -2,7 +2,7 @@
 
 A Home Assistant custom integration in development for booking hot-tub sessions and managing thermostat demand through **Spa Client**.
 
-**Status: observation-only development preview, reviewed 10 December 2026.** The `main` branch contains the observer integration, bundled planner card/dashboard, scheduling services and pure control components. Normal operation remains observation-only; an explicitly opted-in administrator action can conduct a single downward supervised test. The automatic thermostat controller is not commissioned. Current packaged preview: **0.1.0-dev.25**. See the [preview notes](docs/dev25-preview.md) for packet evidence, automatic session corrections and disabled-by-default supervised commissioning.
+**Status: observation-only development preview, reviewed 10 December 2026.** The `main` branch contains the observer integration, bundled planner card/dashboard, scheduling services and pure control components. Normal operation remains observation-only; an explicitly opted-in administrator action can conduct a single downward supervised test. The automatic thermostat controller is not commissioned. Current packaged preview: **0.1.0-dev.26**. See the [preview notes](docs/dev26-preview.md) for the serialized target-program runtime, maintenance migration, opt-in Telegram planner and Frigate evidence source contract.
 
 Start with the [current implementation status](docs/development-status.md), [8 December bug review](docs/design-review-2026-12-08.md) and [first-release scope](docs/design-review-2026-12-05.md). They distinguish connected behavior, test evidence and remaining release blockers. Older preview notes describe intermediate milestones and are not a cumulative list of completed features.
 
@@ -52,4 +52,4 @@ The requested High-range operational Off setting is **28°C**, validated against
 
 Instance entity mappings, tariff/account information, historical observations, learned coefficients, notification destinations and migration inventories remain local and are not versioned in this public repository. Public examples describe interfaces and algorithms rather than a household's runtime configuration.
 
-The current implementation remains in observation mode with zero device writes. Control is enabled only after the selected device capabilities, existing writers and recovery behavior have been checked. Native filtration remains with spa firmware and Spa Client schedules. Shower control and water-flow inference are outside the first-release scope.
+Normal operation remains in observation mode with zero automatic device writes. The explicit supervised test is separate and disabled by default. Control is enabled only after the selected device capabilities, existing writers and recovery behavior have been checked. Native filtration remains with spa firmware and Spa Client schedules. Shower control and water-flow inference are outside the first-release scope.
