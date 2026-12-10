@@ -35,10 +35,10 @@ class CoolingEstimateTests(unittest.TestCase):
 
     def test_expiry_and_no_anchor_from_cached_numeric_packet(self):
         self.anchor()
-        for t in range(160,7391,30):
+        for t in range(160,9191,30):
             result=self.step(t,False)
         self.assertIsNone(result["estimated_water"])
-        self.assertIsNone(self.step(7420,False)["estimated_water"])
+        self.assertIsNone(self.step(9220,False)["estimated_water"])
 
     def test_breaks_in_heating_cover_target_occupancy_or_packets(self):
         for changes,signal,gap in (
@@ -78,3 +78,9 @@ class CoolingEstimateTests(unittest.TestCase):
         self.assertEqual(r["cooling_estimate_source"],"mapped_circulation")
         self.assertIsNotNone(r["estimated_water"])
         self.assertIsNone(self.step(190,False,None)["estimated_water"])
+
+    def test_unexpected_numeric_change_invalidates_estimate(self):
+        self.anchor()
+        self.assertIsNotNone(self.step(160,False)["estimated_water"])
+        self.assertIsNone(self.step(190,False,33)["estimated_water"])
+        self.assertIsNone(self.step(220,False,None)["estimated_water"])
