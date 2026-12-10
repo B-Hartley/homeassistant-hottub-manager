@@ -1,0 +1,80 @@
+import unittest
+from types import SimpleNamespace
+from math import exp
+from custom_components.hottub_manager.cooling_estimate import CoolingEstimate
+
+class CoolingEstimateTests(unittest.TestCase):
+    def setUp(self):
+        self.e=CoolingEstimate()
+        self.physical={"spa_status":"fresh_high_range","spa_target_agreement":"match",
+            "spa_thermal_source":"packet","spa_native_mode":"ready","spa_physical_target":28,
+            "spa_physical_pump1":"Off","spa_physical_pump2":"Off","spa_physical_heating":False,
+            "spa_physical_water":37}
+        self.signals=SimpleNamespace(lid="closed",people=False,jets=False,circulation=None)
+        self.model={"loss":.0105,"cooling_count":11}
+        self.ambient=10
+
+    def step(self,t,circ,water=37,**changes):
+        frame=SimpleNamespace(received=t,sequence=t+1,circulation=circ)
+        return self.e.update(t,frame,self.physical|{"spa_physical_water":water}|changes,
+                             self.signals,self.ambient,self.model)
+
+    def anchor(self):
+        self.assertEqual(self.step(100,True)["cooling_estimate_status"],"waiting_for_circulation_sample")
+        self.assertEqual(self.step(130,True)["cooling_estimate_status"],"circulation_sample")
+
+    def test_cooling_and_held_packet_does_not_renew_anchor(self):
+        self.anchor()
+        for t in range(160,3731,30):
+            result=self.step(t,False,None if t>1900 else 37)
+        self.assertEqual(result["estimated_water_age"],3600)
+        self.assertAlmostEqual(result["estimated_water"],10+27*exp(-.0105),places=2)
+        self.assertLess(result["estimated_water_low"],result["estimated_water"])
+        self.assertGreater(result["estimated_water_high"],result["estimated_water"])
+        self.assertEqual(result["cooling_estimate_source"],"packet_circulation")
+
+    def test_expiry_and_no_anchor_from_cached_numeric_packet(self):
+        self.anchor()
+        for t in range(160,7391,30):
+            result=self.step(t,False)
+        self.assertIsNone(result["estimated_water"])
+        self.assertIsNone(self.step(7420,False)["estimated_water"])
+
+    def test_breaks_in_heating_cover_target_occupancy_or_packets(self):
+        for changes,signal,gap in (
+            ({"spa_physical_heating":True},None,30),
+            ({"spa_physical_target":28.5},None,30),
+            ({"spa_status":"stale_packet"},None,30),
+            ({},("lid","open"),30),
+            ({},("people",True),30),
+            ({},None,120)):
+            with self.subTest(changes=changes,signal=signal,gap=gap):
+                self.e.reset()
+                self.anchor()
+                if signal: setattr(self.signals,*signal)
+                result=self.step(130+gap,False,**changes)
+                self.assertIsNone(result["estimated_water"])
+                if signal: setattr(self.signals,signal[0],"closed" if signal[0]=="lid" else False)
+                self.assertIsNone(self.step(160+gap,False)["estimated_water"])
+
+    def test_next_circulation_compares_estimate_without_training(self):
+        self.anchor()
+        for t in range(160,3731,30):
+            self.step(t,False,None)
+        self.step(3760,True,36.5)
+        r=self.step(3790,True,36.5)
+        self.assertEqual(r["cooling_estimate_checks"],1)
+        self.assertIsNotNone(r["cooling_estimate_mae"])
+        r=self.step(3820,False,None)
+        self.assertEqual(r["estimated_water_age"],30)
+        self.assertLess(r["estimated_water"],36.5+.01)
+
+    def test_explicitly_mapped_circulation_fallback_is_distinguished(self):
+        self.signals.circulation=True
+        self.step(100,None)
+        self.step(130,None)
+        self.signals.circulation=False
+        r=self.step(160,None,None)
+        self.assertEqual(r["cooling_estimate_source"],"mapped_circulation")
+        self.assertIsNotNone(r["estimated_water"])
+        self.assertIsNone(self.step(190,False,None)["estimated_water"])
