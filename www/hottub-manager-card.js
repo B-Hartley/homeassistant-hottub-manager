@@ -1,5 +1,5 @@
 /* Hot Tub Manager advisory Lovelace card. No physical thermostat calls. */
-const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.27";
+const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.28";
 class HotTubManagerCard extends HTMLElement {
   constructor() {
     super();
@@ -159,11 +159,13 @@ class HotTubManagerCard extends HTMLElement {
     const rows=t.forecast_timeline||[];
     if(!rows.length)return;
     const start=Date.parse(rows[0].start),end=Date.parse(rows[rows.length-1].end);
-    if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start||!Number.isFinite(t.water))return;
+    const baseline=t.forecast_basis==="estimated_cooling_lower"?t.estimated_water_low:t.water;
+    if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start||!Number.isFinite(baseline))return;
     if(rows.some(r=>!Number.isFinite(Date.parse(r.start))||!Number.isFinite(Date.parse(r.end))||!Number.isFinite(r.temperature)))return;
     this.node("h3","Predicted temperature and heating",card);
     const thermostat=t.forecast_method==="thermostat";
     this.node("small","Modelled plan through session ends within the next 24 hours; not actual heating.",card,"muted");
+    if(t.forecast_basis==="estimated_cooling_lower")this.node("small","Starts from the lower provisional cooling allowance, not a measured temperature. Advisory only.",card,"muted");
     if(t.forecast_method==="ideal_duty")this.node("small","Ideal heater-duty estimate; thermostat switching is not yet established.",card,"muted");
     if(thermostat)this.node("small","Thermostat response model; orange shading shows heating amount per interval, not exact switch times.",card,"muted");
     const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
@@ -172,12 +174,12 @@ class HotTubManagerCard extends HTMLElement {
     card.append(svg);
     const add=(tag,attrs,label)=>{const n=document.createElementNS(svg.namespaceURI,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));if(label)n.textContent=label;svg.append(n);return n;};
     const x=v=>38+312*(v-start)/(end-start);
-    const low=Math.floor(Math.min(t.water,...rows.map(r=>r.temperature),38)-.5);
-    const high=Math.max(40,Math.ceil(t.water));
+    const low=Math.floor(Math.min(baseline,...rows.map(r=>r.temperature),38)-.5);
+    const high=Math.max(40,Math.ceil(baseline));
     const y=v=>120-100*(v-low)/(high-low);
     for(let i=0;i<=4;i++){const v=low+(high-low)*i/4;add("line",{x1:38,y1:y(v),x2:350,y2:y(v),stroke:"var(--divider-color)"});add("text",{x:2,y:y(v)+4,fill:"var(--secondary-text-color)","font-size":10},v.toFixed(1)+"°");}
     const maxPrice=Math.max(.0001,...rows.map(r=>r.price));
-    let line=x(start)+","+y(t.water);
+    let line=x(start)+","+y(baseline);
     for(const r of rows){
       const a=Date.parse(r.start),b=Date.parse(r.end);
       const heat=Math.min(b-a,Math.max(0,r.heating_minutes*60000));
@@ -228,7 +230,8 @@ class HotTubManagerCard extends HTMLElement {
     const fresh=t.available&&t.observed_at&&Date.now()-Date.parse(t.observed_at)<120000;
     let summary=this.node("div",null,card,"telemetry");
     const metric=(label,value)=>{const b=this.node("div",null,summary,"metric");this.node("small",label,b,"muted");this.node("strong",fresh?value:"Unavailable",b);};
-    metric("Water",fmt(t.water," °C"));
+    metric("Reported water",fmt(t.water," °C"));
+    if(Number.isFinite(t.estimated_water))metric("Estimated water",fmt(t.estimated_water," °C"));
     metric("Current setpoint",fmt(t.requested," °C"));
     metric("Next target",fmt(t.next_target," °C"));
     metric("Next session",stamp(t.next_session));
@@ -253,8 +256,13 @@ class HotTubManagerCard extends HTMLElement {
       this.node("small","Updated "+stamp(t.observed_at),diagnostics,"muted");
       this.drawForecast(card,t,stamp,rate);
       this.node("p","Planning: "+(t.tariff_status||"Unknown")+" · "+(t.reason||"No forecast"),card);
+      if(t.cooling_estimate_status==="estimated"&&Number.isFinite(t.estimated_water)&&Number.isFinite(t.estimated_water_low)&&Number.isFinite(t.estimated_water_high)){
+        this.node("p","Estimated water "+fmt(t.estimated_water," °C")+" · provisional planning range "+fmt(t.estimated_water_low," °C")+" to "+fmt(t.estimated_water_high," °C")+" (not measured).",card,"muted");
+        this.node("small","Circulation-associated anchor "+Math.round(t.estimated_water_age/60)+" min before last update · "+(t.cooling_estimate_source==="packet_circulation"?"physical circulation packet":"mapped circulation entity"),card,"muted");
+      }
+      if(t.forecast_basis==="estimated_cooling_lower")this.node("p","Forecast uses the lower cooling estimate for planning only; automatic temperature changes remain blocked.",card,"muted");
       if(t.spa_thermal_status==="packet_water_unknown"){
-        this.node("p","Spa connected, but the current packet reports no water temperature. Water-dependent forecasts are withheld.",card,"muted");
+        this.node("p",t.forecast_basis==="estimated_cooling_lower"?"Spa connected, but the current packet reports no water temperature. Only an estimated forecast is available.":"Spa connected, but the current packet reports no water temperature. Water-dependent forecasts are withheld.",card,"muted");
         if(Number.isFinite(t.spa_last_reported_water)&&Number.isFinite(t.spa_last_reported_water_age)&&t.spa_last_reported_water_age>=0){
           this.node("small","Last packet reporting water: "+fmt(t.spa_last_reported_water," °C")+" · "+Math.round(t.spa_last_reported_water_age/60)+" min before last update (not current temperature)",card,"muted");
         }
@@ -277,6 +285,7 @@ class HotTubManagerCard extends HTMLElement {
       this.node("small","Spa communication: "+(t.spa_status||"Unknown")+" · packet age "+fmt(t.spa_packet_age,"s"),diagnostics);
       this.node("small","Physical setpoint: "+fmt(t.spa_physical_target," °C")+" · HA agreement: "+(t.spa_target_agreement||"Unknown"),diagnostics);
       this.node("small","Thermal source: "+(t.spa_thermal_source||"Unknown")+" · native mode: "+(t.spa_native_mode||"Unknown"),diagnostics);
+      this.node("small","Cooling estimate: "+(t.cooling_estimate_status||"Not reported")+" · comparison count "+(t.cooling_estimate_checks??0)+" · mean absolute error "+fmt(t.cooling_estimate_mae," °C"),diagnostics,"muted");
       const thermalEvidence={packet_numeric:"Numeric packet fields (not proof of a new probe sample)",packet_water_unknown:"Water temperature unknown",packet_heating_unknown:"Heater state unknown",legacy_entity:"Legacy entity evidence only",unavailable:"Unavailable"};
       this.node("small","Thermal evidence: "+(thermalEvidence[t.spa_thermal_status]||"Not reported"),diagnostics,"muted");
       if(t.validation_source==="packet")this.node("small","Legacy validation retained: "+(t.legacy_validation_cooling_count??0)+" cooling / "+(t.legacy_validation_heating_count??0)+" heating windows",diagnostics,"muted");
