@@ -25,6 +25,7 @@ from .octopus_rates import read_octopus,repeating_rates
 from .event_inputs import read_events,active_down,control_events,Feed
 from .policy import Context, decide
 from .shadow_control import shadow,ShadowStability
+from .target_program import build_program
 from .economic_blocks import EconomicBlocks
 from .pulse_shadow import PulseShadow
 from .shadow_audit_store import ShadowAuditStore
@@ -57,6 +58,7 @@ class Observer(DataUpdateCoordinator):
         super().__init__(hass, _LOGGER, name="Hot Tub Manager", config_entry=entry,
                          update_interval=timedelta(seconds=30))
         self.entry=entry
+        self.target_program=None
         self.loaded_runtime_options=runtime_options(entry.options)
         self.spa_frames=create_frame_provider(hass,source_config(entry)['thermostat'])
         self.mutation_lock=asyncio.Lock()
@@ -150,7 +152,20 @@ class Observer(DataUpdateCoordinator):
                 # Cap reached or conflicting booking: retain existing plan.
                 return
 
+    async def current_target_program(self):
+        """No stale program survives a session edit or a source option change."""
+        p=self.target_program
+        if (p is None or not p.usable(monotonic())
+                or self.entry.options.get("schedule_revision",0)!=p.schedule_revision
+                or self.session_store.state.revision!=p.session_revision
+                or runtime_options(self.entry.options)!=self.loaded_runtime_options
+                or self.entry.options.get("schedule",self.settings)!=self.settings):
+            return None
+        return p
+
     async def _async_update_data(self):
+        self.target_program=None
+        program_observed=monotonic()
         config=source_config(self.entry)
         source=self.hass.states.get(config["thermostat"])
         available=source is not None and source.state not in ("unknown","unavailable")
@@ -166,6 +181,7 @@ class Observer(DataUpdateCoordinator):
         gesture_status=self.gesture_observation.update(now.timestamp(),physical,finish_threshold=config['finish_threshold'])
         await self._automatic_adjust(now,physical)
         session_state=self.session_store.state
+        program_schedule_revision=self.entry.options.get("schedule_revision",0)
         upcoming=list(occurrences(session_state,self.recurring(now),now))
         if session_state.paused:
             upcoming=[]
@@ -331,7 +347,16 @@ class Observer(DataUpdateCoordinator):
             self.previously_occupied=True
         elif activity == Activity.POSSIBLY_FINISHED:
             self.previously_occupied=False
-        return {**physical,"scheduled_pulse_shadow":"active" if scheduled_pulse else "inactive","gesture_observation":gesture_status,**self.hysteresis.summary(),**self.validator.summary(),**audit,**commissioning,"integration_version":VERSION,"expected_card_version":VERSION,"shadow_target":hypothetical.target,"shadow_reason":hypothetical.reason,"shadow_comparison":hypothetical.comparison,"forecast_blocking_reason":blocking_reason,"stored_calibration_count":len(self.calibration.episodes),"calibration_profile":profile,"event_feed_status":feed.status,"confirmed_event_count":len(feed.events),"usage_count":usage_summary["count"],"usage_total_minutes":usage_summary["minutes"],"usage_advice":usage.status,"observed_minutes":usage.duration_minutes,"lid_warning":"check_lid" if usage.lid_warning else "none","extension_until":usage.extension_until,"observed_at":now,"session_revision":session_state.revision,"session_status":"paused" if session_state.paused else "active" if active else "scheduled" if session else "idle","cheap_rate":cheap,"standard_rate":standard,"power_down":grid.power_down,"outage":grid.outage,"rate_source":rate_source,"tariff_status":advice["status"],"forecast_method":advice.get("method"),"forecast_maintenance":advice.get("maintenance_forecast"),"forecast_timeline":advice.get("timeline",[]),"forecast_cost":advice["cost"],"forecast_heat_start":advice["heat_start"],"policy_target":decision.target,"policy_reason":decision.reason,"loss":model["loss"],"gain":model["gain"],"cooling_count":model["cooling_count"],"heating_count":model["heating_count"],"activity":activity.value,"usage_profile":observed_profile(signals).value,
+        program,program_status=build_program(hypothetical,physical,
+            source=config["thermostat"],observed=program_observed,now=monotonic(),
+            schedule_revision=program_schedule_revision,session_revision=session_state.revision,
+            booking=(active or session).id if active or session else None,
+            active_target=active.target if active else None,advice=advice)
+        self.target_program=program
+        if program is not None and await self.current_target_program() is None:
+            self.target_program=None
+            program_status="configuration_changed"
+        return {**physical,"target_program_status":program_status,"scheduled_pulse_shadow":"active" if scheduled_pulse else "inactive","gesture_observation":gesture_status,**self.hysteresis.summary(),**self.validator.summary(),**audit,**commissioning,"integration_version":VERSION,"expected_card_version":VERSION,"shadow_target":hypothetical.target,"shadow_reason":hypothetical.reason,"shadow_comparison":hypothetical.comparison,"forecast_blocking_reason":blocking_reason,"stored_calibration_count":len(self.calibration.episodes),"calibration_profile":profile,"event_feed_status":feed.status,"confirmed_event_count":len(feed.events),"usage_count":usage_summary["count"],"usage_total_minutes":usage_summary["minutes"],"usage_advice":usage.status,"observed_minutes":usage.duration_minutes,"lid_warning":"check_lid" if usage.lid_warning else "none","extension_until":usage.extension_until,"observed_at":now,"session_revision":session_state.revision,"session_status":"paused" if session_state.paused else "active" if active else "scheduled" if session else "idle","cheap_rate":cheap,"standard_rate":standard,"power_down":grid.power_down,"outage":grid.outage,"rate_source":rate_source,"tariff_status":advice["status"],"forecast_method":advice.get("method"),"forecast_maintenance":advice.get("maintenance_forecast"),"forecast_timeline":advice.get("timeline",[]),"forecast_cost":advice["cost"],"forecast_heat_start":advice["heat_start"],"policy_target":decision.target,"policy_reason":decision.reason,"loss":model["loss"],"gain":model["gain"],"cooling_count":model["cooling_count"],"heating_count":model["heating_count"],"activity":activity.value,"usage_profile":observed_profile(signals).value,
                 "lid":signals.lid,"water":water,"requested":requested,"outside":ambient,
                 "heating":heating,
                 "next_session":session.start if session else None,
