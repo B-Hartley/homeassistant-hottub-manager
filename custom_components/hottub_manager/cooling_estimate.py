@@ -7,7 +7,7 @@ training observations, thermostat acknowledgements or write authority.
 from math import exp,isfinite
 from statistics import mean
 
-MAX_AGE=7200
+MAX_AGE=9000
 MAX_GAP=90
 SETTLE=20
 MIN_COMPARISON_AGE=1800
