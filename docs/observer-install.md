@@ -47,3 +47,7 @@ Upgrade the integration and bundled card together from the verified package. Exi
 ## dev.27 packet-temperature continuity preview
 
 Upgrade the component and bundled dashboard together. No new options, Spa Client reinstall or history replacement are required for this preview. If the spa is connected but reports unknown water temperature, the dashboard explains why the current water-dependent forecast is withheld. Any last numeric packet report is display-only with its age, not the current temperature or a heating authorization. The automatic acceptance path remains dormant and requires current thermal fields at each command boundary. Keep existing heating automations enabled; no physical commissioning is included.
+
+## dev.28 circulation cooling estimate
+
+Install the bundled dev.28 card and component together. Spa Client 3.6.1.dev2 adds packet-derived circulation evidence; dev1 can use the explicitly mapped circulation-pump entity under Configure for advisory estimation only. Wait for a normal eligible circulation cycle to anchor an estimate. Estimates are volatile and do not replace water reports or training/actuation evidence. They may inform a provisional forecast between numeric reports. No new device commands or forced circulation are introduced. Keep existing automations enabled.

@@ -60,3 +60,11 @@ class TelemetryTests(unittest.TestCase):
             self.assertEqual(r[key],value)
         for key in data:
             self.assertIsNone(telemetry(data,False)[key])
+
+    def test_cooling_estimate_is_explicit_and_never_substituted_for_water(self):
+        data={"water":None,"estimated_water":36.8,"estimated_water_low":36.1,
+              "estimated_water_high":37.5,"estimated_water_age":3600,
+              "cooling_estimate_status":"estimated","cooling_estimate_source":"packet_circulation",
+              "forecast_basis":"estimated_cooling_lower","spa_circulation":False}
+        self.assertTrue(all(telemetry(data,True)[key]==value for key,value in data.items()))
+        self.assertTrue(all(telemetry(data,False)[key] is None for key in data))

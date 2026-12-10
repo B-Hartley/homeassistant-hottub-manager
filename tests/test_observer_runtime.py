@@ -393,3 +393,34 @@ class ObserverRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["session_revision"],1)
         self.assertNotEqual(result["session_status"],"active")
         self.hass.services.async_call.assert_not_awaited()
+
+    async def test_circulation_estimate_can_forecast_but_not_learn_or_create_program(self):
+        from custom_components.hottub_manager.schedule import Occurrence
+        begin=self.now+timedelta(hours=3)
+        self.observer.recurring=lambda now:[Occurrence("test",begin,begin+timedelta(minutes=30),38.5)]
+        self.observer.calibration.episodes=[
+            Episode(38,37,10,4,False,"closed"),
+            Episode(37.5,36.5,10,4,False,"closed"),
+            Episode(37,36,10,4,False,"closed")]
+        self.client.raw.update(water=37.5,heating=False,native_mode="ready",
+                               pump1="Off",pump2="Off",circulation=True)
+        await self.refresh()
+        result=await self.refresh(30)
+        self.assertEqual(result["cooling_estimate_status"],"circulation_sample")
+        self.client.raw.update(water=None,circulation=False)
+        result=await self.refresh(60,water=39)
+        self.assertIsNone(result["water"])
+        self.assertIsNotNone(result["estimated_water"])
+        self.assertEqual(result["forecast_basis"],"estimated_cooling_lower")
+        self.assertIsNotNone(result["forecast_heat_start"])
+        self.assertIsNone(result["estimated_ready"])
+        self.assertIsNone(await self.observer.current_target_program())
+        self.assertEqual(self.observer.collector.samples,[])
+        self.assertIn("physical_thermal_evidence",result["commissioning_blockers"])
+        self.assertEqual(result["shadow_comparison"],"withheld")
+        self.hass.services.async_call.assert_not_awaited()
+        self.client.raw["heating"]=True
+        result=await self.refresh(90)
+        self.assertIsNone(result["estimated_water"])
+        self.assertIsNone(result["forecast_heat_start"])
+        self.assertEqual(result["forecast_basis"],"unavailable")

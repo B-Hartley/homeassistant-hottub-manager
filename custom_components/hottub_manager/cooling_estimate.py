@@ -1,0 +1,124 @@
+"""Bounded, circulation-anchored cooling estimates for display/planning only.
+
+A circulating numeric packet is a plausible measurement opportunity, not a
+firmware probe timestamp. Never use these estimates as physical evidence,
+training observations, thermostat acknowledgements or write authority.
+"""
+from math import exp,isfinite
+from statistics import mean
+
+MAX_AGE=9000
+MAX_GAP=90
+SETTLE=20
+MIN_COMPARISON_AGE=1800
+
+def number(value,lo,hi):
+    return type(value) in (float,int) and isfinite(value) and lo<=value<=hi
+
+class CoolingEstimate:
+    def __init__(self):
+        self.errors=[]
+        self.reset()
+
+    def reset(self):
+        self.anchor=None
+        self.estimate=None
+        self.last=None
+        self.circulation_since=None
+
+    def result(self,status,source=None,now=None):
+        result={"cooling_estimate_status":status,"cooling_estimate_source":source,
+                "estimated_water":None,"estimated_water_low":None,"estimated_water_high":None,
+                "estimated_water_age":None,"cooling_estimate_checks":len(self.errors),
+                "cooling_estimate_mae":round(mean(abs(e) for e in self.errors),3) if self.errors else None}
+        if status!="estimated" or self.anchor is None:
+            return result
+        age=now-self.anchor[0]
+        # Engineering allowance for half-degree reporting, incomplete mixing
+        # and uncertain cooling. Not a calibrated confidence interval.
+        margin=.5+max(.25*age/3600,abs(self.estimate-self.anchor[1])*.5)
+        result.update(estimated_water=round(self.estimate,2),
+                      estimated_water_low=round(self.estimate-margin,2),
+                      estimated_water_high=round(self.estimate+margin,2),
+                      estimated_water_age=round(age,1))
+        return result
+
+    def update(self,now,frame,physical,signals,ambient,model):
+        packet_circ=getattr(frame,"circulation",None)
+        circulation=packet_circ if type(packet_circ) is bool else signals.circulation
+        source="packet_circulation" if type(packet_circ) is bool else "mapped_circulation"
+        loss=model.get("loss")
+        if (frame is None or physical.get("spa_status")!="fresh_high_range"
+                or physical.get("spa_target_agreement")!="match"
+                or physical.get("spa_thermal_source")!="packet"
+                or physical.get("spa_native_mode")!="ready"
+                or not number(now,0,1e15) or not number(frame.received,0,now)
+                or not 0<=now-frame.received<=10
+                or type(frame.sequence) is not int or frame.sequence<1
+                or not number(physical.get("spa_physical_target"),28,40)):
+            self.reset()
+            return self.result("source_unverified")
+        if (type(circulation) is not bool or signals.lid!="closed"
+                or signals.people is not False or signals.jets is not False
+                or physical.get("spa_physical_pump1")!="Off"
+                or physical.get("spa_physical_pump2")!="Off"
+                or physical.get("spa_physical_heating") is not False):
+            self.reset()
+            return self.result("conditions_changed",source)
+        if (not number(ambient,-30,45) or not number(loss,.0001,.2)
+                or type(model.get("cooling_count")) is not int or model["cooling_count"]<3):
+            self.reset()
+            return self.result("cooling_model_unavailable",source)
+        target=physical["spa_physical_target"]
+        stamp=frame.received
+        if self.last is not None:
+            previous,sequence,last_ambient,last_target,last_circ,last_source=self.last
+            if (not 0<stamp-previous<=MAX_GAP or frame.sequence<=sequence
+                    or target!=last_target or source!=last_source):
+                self.reset()
+            elif self.anchor is not None:
+                if stamp-self.anchor[0]>MAX_AGE:
+                    self.anchor=self.estimate=None
+                else:
+                    k=self.anchor[2]
+                    midpoint=(ambient+last_ambient)/2
+                    self.estimate=midpoint+(self.estimate-midpoint)*exp(-k*(stamp-previous)/3600)
+        previous_circ=self.last[4] if self.last is not None else None
+        previous_stamp=self.last[0] if self.last is not None else None
+        self.last=(stamp,frame.sequence,ambient,target,circulation,source)
+        if circulation:
+            if previous_circ is not True or self.circulation_since is None:
+                self.circulation_since=stamp
+            water=physical.get("spa_physical_water")
+            if stamp-self.circulation_since>=SETTLE and number(water,28,40):
+                if self.anchor is not None and stamp-self.anchor[0]>=MIN_COMPARISON_AGE:
+                    self.errors=(self.errors+[water-self.estimate])[-40:]
+                self.anchor=(stamp,water,loss)
+                self.estimate=water
+                return self.result("circulation_sample",source)
+            return self.result("waiting_for_circulation_sample",source)
+        # The numeric report can arrive in the first off packet after a
+        # settled circulation cycle. Accept that one transition, but never
+        # extend an existing anchor with repeated unchanged idle reports.
+        water=physical.get("spa_physical_water")
+        if (previous_circ is True and self.circulation_since is not None
+                and previous_stamp-self.circulation_since>=SETTLE
+                and number(water,28,40)
+                and (self.anchor is None or self.anchor[0]<self.circulation_since
+                     or water!=self.anchor[1])):
+            if self.anchor is not None and stamp-self.anchor[0]>=MIN_COMPARISON_AGE:
+                self.errors=(self.errors+[water-self.estimate])[-40:]
+            self.anchor=(stamp,water,loss)
+            self.estimate=water
+        self.circulation_since=None
+        if self.anchor is None:
+            return self.result("waiting_for_circulation_sample",source)
+        age=stamp-self.anchor[0]
+        if not 0<=age<=MAX_AGE or not number(self.estimate,28,40):
+            self.anchor=self.estimate=None
+            return self.result("estimate_expired",source)
+        water=physical.get("spa_physical_water")
+        if number(water,28,40) and abs(water-self.estimate)>1.5:
+            self.anchor=self.estimate=None
+            return self.result("unexpected_temperature_change",source)
+        return self.result("estimated",source,stamp)
