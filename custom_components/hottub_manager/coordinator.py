@@ -118,7 +118,7 @@ class Observer(DataUpdateCoordinator):
             raise ValueError('Target outside configured session range')
         await self.session_store.command(command,now.timestamp(),bookings(self.recurring(now)),revision,**args)
 
-    async def _automatic_adjust(self,now):
+    async def _automatic_adjust(self,now,native_blocked=False):
         # Re-evaluate under the same mutation lock as user commands.
         async with self.mutation_lock:
             options=self.entry.options
@@ -128,7 +128,7 @@ class Observer(DataUpdateCoordinator):
             grid=read_grid(self.hass.states,options)
             feed=read_events(self.hass.states,options,now)
             # Do not treat unmapped grid protection as evidence of clearance.
-            blocked=(state.paused or grid.power_down!="clear" or grid.outage!="clear"
+            blocked=(native_blocked or state.paused or grid.power_down!="clear" or grid.outage!="clear"
                      or feed.status not in ("fresh","not_configured") or active_down(Feed(control_events(feed.events),feed.status),now))
             evidence=read_evidence(self.hass.states,options.get("activity_bindings",{}),now)
             command=self.automatic_evidence.update(now,active,evidence,blocked)
@@ -152,10 +152,11 @@ class Observer(DataUpdateCoordinator):
         if physical["spa_thermal_source"]=="packet":
             water=physical["spa_physical_water"]
         physical["spa_connection"]=self.spa_frames.connection_diagnostics()
+        native_blocked=physical["spa_native_mode"] not in ("ready","legacy_unknown","unavailable")
         ambient=outside_temperature(self.hass.states,config.get("outside"))
         now=dt_util.now()
         gesture_status=self.gesture_observation.update(now.timestamp(),physical,finish_threshold=config['finish_threshold'])
-        await self._automatic_adjust(now)
+        await self._automatic_adjust(now,native_blocked)
         session_state=self.session_store.state
         upcoming=list(occurrences(session_state,self.recurring(now),now))
         if session_state.paused:
@@ -180,7 +181,7 @@ class Observer(DataUpdateCoordinator):
         # Collect only when the user explicitly opts in and has mapped the cover and jets.
         # The source must report actual heater activity via its mode (Spa Client semantics).
         sample=None
-        if (config.get("learn_from_mode",False) and water is not None and ambient is not None and heating is not None
+        if (not native_blocked and config.get("learn_from_mode",False) and water is not None and ambient is not None and heating is not None
                 and physical["spa_status"]=="fresh_high_range" and physical["spa_target_agreement"]=="match"):
             sample=Sample(now.timestamp(),water,ambient,heating,profile)
         prior_model=self.calibration.model()
@@ -218,10 +219,11 @@ class Observer(DataUpdateCoordinator):
         event_down=active_down(Feed(planning_events,feed.status),now)
         feed_unknown=feed.status not in ('fresh','not_configured')
         grid_blocked=grid.blocked or event_down or feed_unknown
+        planning_blocked=grid_blocked or native_blocked
         # Learn only during opted-in, closed-cover, verified readback and clear grid.
         native_clear=bool(options.get("octopus_power_down_events")) and feed.status=="fresh"
         observation=None
-        if (config.get("learn_from_mode") and profile=="closed" and signals.jets is False
+        if (not native_blocked and config.get("learn_from_mode") and profile=="closed" and signals.jets is False
                 and physical["spa_status"]=="fresh_high_range" and physical["spa_target_agreement"]=="match"
                 and not grid_blocked and grid.outage=="clear" and (grid.power_down=="clear" or native_clear)
                 and water is not None and heating is not None):
@@ -232,6 +234,7 @@ class Observer(DataUpdateCoordinator):
         if grid.power_down in ("active","unknown"): blockers.append("power_down_"+grid.power_down)
         if event_down: blockers.append("joined_power_down_active" if actual_down else "power_down_advance_margin")
         if feed_unknown: blockers.append("event_feed_"+feed.status)
+        if native_blocked: blockers.append("native_mode_"+physical["spa_native_mode"])
         blocking_reason=", ".join(blockers) or "clear"
         cheap,standard=grid.cheap,grid.standard
         if options.get("octopus_repeating"):
@@ -243,7 +246,9 @@ class Observer(DataUpdateCoordinator):
         power=numeric(options.get("heater_power"))
         if grid_blocked:
             advice["status"]="grid_blocked_or_unknown"
-        if (not grid_blocked and water is not None and ambient is not None and model["loss"] is not None
+        if native_blocked:
+            advice["status"]="native_mode_inhibited"
+        if (not planning_blocked and water is not None and ambient is not None and model["loss"] is not None
                 and model["gain"] is not None and rate_source!="native_unavailable"
                 and (native_rates or (cheap is not None and standard is not None))
                 and power is not None and power>0 and 28<=water<=40):
@@ -271,27 +276,27 @@ class Observer(DataUpdateCoordinator):
                     standard if standard is not None else 0,planning_events,None,28,native_rates,heating=heating,band=band,committed=committed))
             except ValueError:
                 advice={"status":"invalid_planning_inputs","target":None,"cost":None,"heat_start":None}
-        if not grid_blocked and advice["status"] in ("awaiting_calibration_or_tariffs","native_rates_incomplete","invalid_planning_inputs"):
+        if not planning_blocked and advice["status"] in ("awaiting_calibration_or_tariffs","native_rates_incomplete","invalid_planning_inputs"):
             advice=fallback(now,session,water,config["net_rate"],self.hass.config.time_zone,planning_events)
         active=next((s for s in upcoming if s.start<=now<s.end),None)
         active_booking=bookings([active])[0] if active else None
-        pulse,boost=temporary_flags(session_state,active_booking,now.timestamp(),occupied=activity==Activity.OCCUPIED,blocked=grid_blocked)
-        decision=decide(Context(available=available and not feed_unknown and "unknown" not in (grid.power_down,grid.outage),power_down=grid.power_down=="active" or event_down,outage=grid.outage=="active",paused=session_state.paused,active_target=active.target if active else None,pulse=pulse,boost=boost,occupied=activity==Activity.OCCUPIED))
+        pulse,boost=temporary_flags(session_state,active_booking,now.timestamp(),occupied=activity==Activity.OCCUPIED,blocked=planning_blocked)
+        decision=decide(Context(maintenance=native_blocked,available=available and not feed_unknown and "unknown" not in (grid.power_down,grid.outage),power_down=grid.power_down=="active" or event_down,outage=grid.outage=="active",paused=session_state.paused,active_target=active.target if active else None,pulse=pulse,boost=boost,occupied=activity==Activity.OCCUPIED))
         if session_state.paused:
             advice={"status":"paused","target":None,"cost":None,"heat_start":None}
         economic_target=self.economic_blocks.update(now,advice,water,session.id if session else None,
             session.target if session else None,session_start=session.start if session else None,
-            events=planning_events,eligible=not grid_blocked and not session_state.paused
+            events=planning_events,eligible=not planning_blocked and not session_state.paused
             and not active and signals.people is False and signals.jets is False and signals.lid=="closed"
             and physical.get("spa_status")=="fresh_high_range" and physical.get("spa_target_agreement")=="match"
             and grid.outage=="clear" and (grid.power_down=="clear" or native_clear))
         if advice.get("status")=="fallback":
-            economic_target=advice["target"] if (not grid_blocked and not session_state.paused
+            economic_target=advice["target"] if (not planning_blocked and not session_state.paused
                 and not active and signals.people is False and signals.jets is False and signals.lid=="closed"
                 and physical.get("spa_status")=="fresh_high_range" and physical.get("spa_target_agreement")=="match"
                 and grid.outage=="clear" and (grid.power_down=="clear" or native_clear)) else None
         scheduled_pulse=self.pulse_shadow.update(now,session,active=active is not None,paused=session_state.paused,
-            eligible=not grid_blocked and grid.outage=="clear" and (grid.power_down=="clear" or native_clear)
+            eligible=not planning_blocked and grid.outage=="clear" and (grid.power_down=="clear" or native_clear)
             and signals.people is False and signals.jets is False and signals.lid=="closed"
             and physical.get("spa_status")=="fresh_high_range" and physical.get("spa_target_agreement")=="match")
         hypothetical=shadow(now,physical=physical,grid=grid,feed=feed,event_down=event_down,

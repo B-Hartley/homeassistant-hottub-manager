@@ -28,6 +28,8 @@ def shadow(now, *, physical, grid, feed, event_down, paused, active_target,
         else:
             reason="physical_readback_unverified"
         return Shadow(None,reason,"withheld")
+    if physical.get("spa_native_mode") not in (None,"legacy_unknown","ready"):
+        return Shadow(None,"native_mode_inhibited","withheld")
     if grid.outage=="unknown" or grid.power_down=="unknown" or feed.status not in ("fresh","not_configured"):
         return Shadow(None,"grid_evidence_unknown","withheld")
     constrained=grid.outage=="active" or grid.power_down=="active" or event_down

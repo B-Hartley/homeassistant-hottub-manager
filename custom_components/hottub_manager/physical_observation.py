@@ -4,7 +4,8 @@ from .spa_transport import reading
 def observe(frame,now,reported_target=None):
     result={"spa_status":"snapshot_unavailable","spa_packet_age":None,
             "spa_physical_target":None,"spa_target_agreement":"unknown",
-            "spa_physical_water":None,"spa_physical_heating":None,"spa_thermal_source":"unavailable"}
+            "spa_physical_water":None,"spa_physical_heating":None,"spa_thermal_source":"unavailable",
+            "spa_native_mode":"unavailable"}
     if frame is None:
         return result
     r=reading(frame,now)
@@ -21,6 +22,7 @@ def observe(frame,now,reported_target=None):
     result["spa_status"]="fresh_high_range" if r.available and r.celsius else "unsupported_range_or_scale"
     if result["spa_status"]=="fresh_high_range":
         result["spa_thermal_source"]="packet" if frame.thermal_supported else "legacy_entity"
+        result["spa_native_mode"]=frame.native_mode or "legacy_unknown"
         if frame.thermal_supported:
             result["spa_physical_water"]=frame.water
             result["spa_physical_heating"]=frame.heating

@@ -24,6 +24,7 @@ class Frame:
     water: float|None=None
     heating: bool|None=None
     thermal_supported: bool=False
+    native_mode: str|None=None
 
 def reading(frame,now,max_age=10):
     if frame is None:
@@ -33,15 +34,16 @@ def reading(frame,now,max_age=10):
            and 0<=now-frame.received<=max_age)
     return Reading(frame.target,frame.minimum,frame.maximum,.5,
                    frame.connected is True and frame.range_name=="High",
-                   fresh,frame.scale=="Celsius",frame.pump1,frame.pump2)
+                   fresh,frame.scale=="Celsius",frame.pump1,frame.pump2,frame.native_mode)
 
 class SpaTransport:
-    def __init__(self,frames,send,clock,*,max_age=10,poll_interval=.25):
+    def __init__(self,frames,send,clock,*,max_age=10,poll_interval=.25,require_native_ready=False):
         self.frames=frames
         self.send=send
         self.clock=clock
         self.max_age=max_age
         self.poll_interval=poll_interval
+        self.require_native_ready=require_native_ready
         self.sent=None
 
     async def read(self):
@@ -55,6 +57,8 @@ class SpaTransport:
             current=reading(frame,now,self.max_age)
             if not valid(current,target):
                 raise ValueError("Spa status unavailable, stale or incompatible")
+            if self.require_native_ready and current.native_mode!="ready":
+                raise ValueError("Native Ready mode not confirmed")
             if expected_before is not None and abs(current.target-expected_before)>1e-6:
                 raise ValueError("Physical target changed before transmission")
         except Exception as err:

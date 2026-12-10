@@ -19,6 +19,7 @@ class Reading:
     celsius: bool
     pump1: str|None=None
     pump2: str|None=None
+    native_mode: str|None=None
 
 @dataclass(frozen=True)
 class Result:

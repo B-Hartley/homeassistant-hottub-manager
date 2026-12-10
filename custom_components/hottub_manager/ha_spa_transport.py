@@ -32,4 +32,4 @@ def create_transport(hass,entity_id,frames,clock):
         frame=await frames()
         check()
         return frame
-    return SpaTransport(checked_frames,send,clock)
+    return SpaTransport(checked_frames,send,clock,require_native_ready=True)
