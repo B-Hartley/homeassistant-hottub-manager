@@ -305,6 +305,8 @@ class HotTubManagerCard extends HTMLElement {
       }
       this.node("small","Diagnostic checks do not grant permission to control the spa.",section,"muted");
     }
+    const telegram=p.telegram_planner;
+    if(telegram)this.node("small","Telegram planner: "+(telegram.status==="listening"?"Listening for /htm (planning only)":telegram.status==="disabled"?"Disabled":telegram.status||"Unavailable"),diagnostics,"muted");
     this.renderMaintenance(card,p);
     this.node("p",p.paused?"Schedule paused":"Schedule enabled",card);
     const controls=this.node("div",null,card,"actions");

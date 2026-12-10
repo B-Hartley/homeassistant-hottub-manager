@@ -295,3 +295,50 @@ class ObserverRuntimeTests(unittest.IsolatedAsyncioTestCase):
         result=await self.refresh(30,fault="stale")
         self.assertEqual(result["target_program_status"],"physical_evidence")
         self.assertIsNone(await self.observer.current_target_program())
+
+
+    async def test_telegram_mutations_use_actual_planner_and_receipts(self):
+        from custom_components.hottub_manager.telegram_dispatch import Event
+        self.observer.data={}
+        self.observer.last_update_success=True
+        event=Event("bot",-1,7,"msg:-1:3",self.now.timestamp(),"/tub_sched_off")
+        allowed={("bot",-1,7)}
+        outcome,_=await self.observer.telegram_command(event,allowed,lambda:False)
+        self.assertEqual(outcome.status,"unauthorized_or_stale")
+        self.assertFalse(self.observer.session_store.state.paused)
+        outcome,message=await self.observer.telegram_command(event,allowed,lambda:True)
+        self.assertEqual(outcome.status,"accepted")
+        self.assertTrue(self.observer.session_store.state.paused)
+        self.assertIn("Existing heating controls remain in charge",message)
+        outcome,_=await self.observer.telegram_command(event,allowed,lambda:True)
+        self.assertEqual(outcome.status,"duplicate")
+        self.assertEqual(self.observer.session_store.state.revision,1)
+        self.hass.services.async_call.assert_not_awaited()
+
+    async def test_uncertain_telegram_save_latches_all_planner_changes(self):
+        from custom_components.hottub_manager.telegram_dispatch import Event
+        self.observer.data={}
+        self.observer.last_update_success=True
+        store=self.observer.session_store
+        event=Event("bot",-1,7,"msg:-1:4",self.now.timestamp(),"/tub_sched_off")
+        allowed={("bot",-1,7)}
+        old_save=store.storage.async_save
+        async def ambiguous(value):
+            await old_save(value)
+            raise OSError("ambiguous save")
+        store.storage.async_save=ambiguous
+        with self.assertRaises(OSError):
+            await self.observer.telegram_command(event,allowed,lambda:True)
+        self.assertTrue(store.save_uncertain)
+        self.assertIsNone(await self.observer.current_target_program())
+        with self.assertRaises(RuntimeError):
+            await self.observer.telegram_command(event,allowed,lambda:True)
+        with self.assertRaises(RuntimeError):
+            await store.command("pause",self.now.timestamp(),(),0)
+        store.storage.async_save=old_save
+        await store.load()
+        self.assertTrue(store.state.paused)
+        outcome,_=await self.observer.telegram_command(event,allowed,lambda:True)
+        self.assertEqual(outcome.status,"duplicate")
+        self.assertEqual(store.state.revision,1)
+        self.hass.services.async_call.assert_not_awaited()

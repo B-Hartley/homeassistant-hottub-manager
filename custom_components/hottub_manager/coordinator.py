@@ -61,6 +61,8 @@ class Observer(DataUpdateCoordinator):
                          update_interval=timedelta(seconds=30))
         self.entry=entry
         self.target_program=None
+        self.telegram_planner=None
+        self.telegram_setup_status="disabled"
         self.loaded_runtime_options=runtime_options(entry.options)
         self.spa_frames=create_frame_provider(hass,source_config(entry)['thermostat'])
         self.mutation_lock=asyncio.Lock()
@@ -96,6 +98,23 @@ class Observer(DataUpdateCoordinator):
         first=now.date()-timedelta(days=1)
         args=(self.hass.config.time_zone,config['finish_threshold'],40)
         return expand(self.settings,first,14,*args)+expand(self.settings,first+timedelta(days=14),3,*args)
+
+    async def telegram_command(self,event,allowed,current):
+        from .telegram_status import status
+        from .telegram_dispatch import Outcome
+        async with self.mutation_lock:
+            if not current() or runtime_options(self.entry.options)!=self.loaded_runtime_options:
+                return Outcome("unauthorized_or_stale"),""
+            now=dt_util.now()
+            config=source_config(self.entry)
+            recurring=bookings(self.recurring(now))
+            outcome=await self.session_store.telegram(recurring,event,allowed,now,
+                self.hass.config.time_zone,minimum=config["finish_threshold"],normal_target=config["normal_target"])
+            message=status(self.session_store.state,recurring,now,self.hass.config.time_zone,
+                self.data or {},available=self.last_update_success)
+            if outcome.status=="accepted":
+                message="Recorded in the planner. Existing heating controls remain in charge.\n"+message
+            return outcome,message
 
     async def maintenance_snapshot(self):
         async with self.mutation_lock:
@@ -163,14 +182,14 @@ class Observer(DataUpdateCoordinator):
                 await self.session_store.command(command,now.timestamp(),recurring,state.revision,
                     enabled=True,fresh=True,blocked=False,id=active.id,
                     occupied=evidence.occupied,confirmed_finish=evidence.finished)
-            except ValueError:
-                # Cap reached or conflicting booking: retain existing plan.
+            except (ValueError,RuntimeError,OSError):
+                # Cap reached, conflicting booking or uncertain storage: retain existing plan.
                 return
 
     async def current_target_program(self):
         """No stale program survives a session edit or a source option change."""
         p=self.target_program
-        if (p is None or not p.usable(monotonic())
+        if (self.session_store.save_uncertain or p is None or not p.usable(monotonic())
                 or self.entry.options.get("schedule_revision",0)!=p.schedule_revision
                 or self.session_store.state.revision!=p.session_revision
                 or runtime_options(self.entry.options)!=self.loaded_runtime_options
@@ -180,6 +199,8 @@ class Observer(DataUpdateCoordinator):
 
     async def _async_update_data(self):
         self.target_program=None
+        if self.telegram_planner is not None:
+            self.telegram_planner.reconcile()
         program_observed=monotonic()
         config=source_config(self.entry)
         source=self.hass.states.get(config["thermostat"])
