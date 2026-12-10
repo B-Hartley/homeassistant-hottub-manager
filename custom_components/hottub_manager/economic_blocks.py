@@ -112,12 +112,17 @@ class EconomicBlocks:
                 # Once heating begins, maintain the objective, including after
                 # reaching it; only native thermostat regulates heater demand.
                 _,old_due,old_target,started=self.block
+                if not started and wants_heat:
+                    # A colder reading can require heat sooner. Never postpone
+                    # the existing commitment, but accept a newly earlier
+                    # deadline and its associated objective before starting.
+                    if due<old_due:
+                        old_due,old_target=due,target
                 if started or stamp>=old_due:
                     self.block=(key,old_due,old_target,True)
                     self.reason,self.deadline=reason,phase_end
                     return old_target
-                # Keep the original scheduled start within this phase; a
-                # later forecast cannot indefinitely defer it.
+                self.block=(key,old_due,old_target,False)
                 return None
             self.block=None
             self.reason=self.deadline=None

@@ -47,6 +47,30 @@ class ObjectiveTests(unittest.TestCase):
         self.assertIsNone(self.tick(30,0))
         self.assertEqual(self.tick(60,0),38.5)
 
+    def test_pending_start_advances_if_new_forecast_requires_immediate_heat(self):
+        self.assertIsNone(self.tick(minutes=13))
+        self.assertEqual(self.tick(30,14.5,water=35.5),38.5)
+        self.assertEqual(self.b.block[1],self.now.timestamp()+30)
+        self.assertEqual(self.tick(60,0),38.5)
+
+    def test_pending_start_advances_but_cannot_be_postponed_again(self):
+        self.assertIsNone(self.tick(minutes=12))
+        self.assertIsNone(self.tick(30,13.5))
+        self.assertEqual(self.b.block[1],self.now.timestamp()+90)
+        self.assertIsNone(self.tick(60,0))
+        self.assertEqual(self.tick(90,0),38.5)
+
+    def test_earlier_storage_start_uses_revised_objective(self):
+        self.assertIsNone(self.tick(minutes=12,next_price=.35,endpoint=38.6))
+        self.assertEqual(self.tick(30,14.5,next_price=.35,endpoint=39.6),40)
+        self.assertEqual(self.tick(60,0,next_price=.35,endpoint=38.5),40)
+
+    def test_pending_start_advance_cannot_bypass_safety(self):
+        self.assertIsNone(self.tick(minutes=12))
+        self.assertIsNone(self.tick(30,14.5,eligible=False))
+        self.assertIsNone(self.b.block)
+        self.assertIsNone(self.tick(60,0))
+
     def test_storage_target_is_an_objective_at_cheaper_window_end(self):
         self.assertEqual(self.tick(next_price=.35,endpoint=39.1),39.5)
         self.assertEqual(self.b.reason,"stored_heat")
