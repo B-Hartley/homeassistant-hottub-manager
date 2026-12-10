@@ -190,3 +190,31 @@ test("commissioning diagnostics are read-only and show separate blockers", () =>
   assert.ok(nodes.some(n=>n.textContent==="Physical thermostat: Clear"));
   assert.equal(requests.length,0);
 });
+
+test("connection health separates TCP status, counters and current outage", () => {
+  const {card,requests}=createCard({telemetry:{available:true,observed_at:new Date().toISOString(),
+    spa_connection:{status:"available",client_version:"3.4.1.dev1",tcp_open:true,status_connected:false,
+      attempts:4,tcp_failures:2,status_losses:1,status_age_seconds:null,outage_seconds:42,
+      last_tcp_error_type:"OSError",last_disconnect_reason:"read_timeout"}}});
+  const texts=descendants(card.shadowRoot).map(n=>n.textContent);
+  assert.ok(texts.includes("Spa Client: 3.4.1.dev1 · TCP open · awaiting status"));
+  assert.ok(texts.includes("Connection attempts: 4 · TCP failures: 2 · status losses: 1 (since Spa Client loaded)"));
+  assert.ok(texts.includes("Status age: Unavailable · current outage: 42.0s"));
+  assert.ok(texts.includes("Last TCP error: OSError · last interruption: Read timed out"));
+  assert.equal(requests.length,0);
+});
+
+test("older and stale diagnostics do not claim a healthy connection", () => {
+  const {card,plan}=createCard({telemetry:{available:true,observed_at:new Date().toISOString(),
+    spa_connection:{status:"unsupported"}}});
+  let texts=descendants(card.shadowRoot).map(n=>n.textContent);
+  assert.ok(texts.includes("Connection diagnostics are not provided by this Spa Client build."));
+  assert.ok(!texts.some(text=>text.includes("TCP open")||text.includes("status losses: 0")));
+  plan.telemetry={available:true,observed_at:"2000-01-01T00:00:00Z",
+    spa_connection:{status:"available",tcp_open:true,status_connected:true,attempts:1,
+      tcp_failures:0,status_losses:0,status_age_seconds:0,outage_seconds:null}};
+  card.render();
+  texts=descendants(card.shadowRoot).map(n=>n.textContent);
+  assert.ok(texts.includes("Telemetry unavailable or older than two minutes."));
+  assert.ok(!texts.some(text=>text.includes("TCP open")));
+});

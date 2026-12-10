@@ -1,6 +1,7 @@
 """Allowlisted, JSON-safe advisory telemetry for the planner card."""
 from datetime import datetime,timezone
 from math import isfinite
+from .connection_health import telemetry_connection_health, unavailable
 
 NUMBERS=("shadow_audit_minutes","shadow_match_minutes","shadow_change_minutes","shadow_withheld_minutes","shadow_mean_difference","shadow_max_difference","validation_cooling_count","validation_heating_count","validation_cooling_mae","validation_heating_mae","validation_cooling_bias","validation_heating_bias","hysteresis_start_count","hysteresis_stop_count","hysteresis_command_start_count","hysteresis_command_stop_count","hysteresis_start_offset","hysteresis_stop_offset","shadow_target","stored_calibration_count","spa_packet_age","spa_physical_target","confirmed_event_count","water","requested","outside","next_target","policy_target","forecast_cost",
          "usage_count","usage_total_minutes","observed_minutes","cheap_rate","standard_rate","loss","gain","cooling_count","heating_count")
@@ -11,6 +12,7 @@ LABELS=("scheduled_pulse_shadow","gesture_observation","commissioning_status","c
 def telemetry(data,successful,currency="GBP"):
     data=data or {}
     result={"available":bool(successful),"currency":currency if currency in ("GBP","EUR","USD") else None}
+    result["spa_connection"]=telemetry_connection_health(data.get("spa_connection")) if successful else unavailable()
     for k in NUMBERS:
         v=data.get(k)
         result[k]=v if successful and type(v) in (int,float) and isfinite(v) else None

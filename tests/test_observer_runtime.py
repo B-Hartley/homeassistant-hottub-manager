@@ -164,3 +164,38 @@ class ObserverRuntimeTests(unittest.IsolatedAsyncioTestCase):
         result = await self.refresh()
         self.assertIsNone(result["heating"])
         self.assertEqual(self.observer.collector.samples, [])
+
+    async def test_connection_diagnostics_track_same_entry_reload_only(self):
+        def health(attempts):
+            return {"tcp_open": True, "status_connected": True, "attempts": attempts,
+                    "tcp_failures": 0, "status_losses": 0, "status_age_seconds": .1,
+                    "outage_seconds": None, "private_host": "never exported"}
+        self.client.get_connection_diagnostics = lambda: health(3)
+        result = await self.refresh()
+        self.assertEqual(result["spa_connection"]["attempts"], 3)
+        self.assertNotIn("private_host", result["spa_connection"])
+        self.client = Client()
+        self.client.get_connection_diagnostics = lambda: health(1)
+        self.hass.data["spaclient"]["source"]["spa"] = self.client
+        result = await self.refresh(30)
+        self.assertEqual(result["spa_status"], "snapshot_unavailable")
+        self.assertEqual(result["spa_connection"]["attempts"], 1)
+        self.source_entry = SimpleNamespace(entry_id="different", state="loaded")
+        self.entity.config_entry_id = "different"
+        self.hass.data["spaclient"]["different"] = {"spa": self.client}
+        result = await self.refresh(60)
+        self.assertEqual(result["spa_status"], "snapshot_unavailable")
+        self.assertEqual(result["spa_connection"]["status"], "unavailable")
+
+    async def test_optional_connection_diagnostics_cannot_stop_observation(self):
+        result = await self.refresh()
+        self.assertEqual(result["spa_status"], "fresh_high_range")
+        self.assertEqual(result["spa_connection"]["status"], "unsupported")
+
+        def broken():
+            raise RuntimeError("private endpoint error")
+
+        self.client.get_connection_diagnostics = broken
+        result = await self.refresh(30)
+        self.assertEqual(result["spa_status"], "fresh_high_range")
+        self.assertEqual(result["spa_connection"]["status"], "error")

@@ -1,6 +1,7 @@
 """Read a supported upstream packet snapshot without altering Spa Client."""
 from math import isfinite
 from .spa_transport import Frame
+from .connection_health import read_connection_health, unavailable
 
 def decode_frame(raw):
     if not isinstance(raw,dict):
@@ -37,19 +38,28 @@ def provider(resolve, *, follow_replacements=False):
     may follow a replacement after returning one unavailable sample to break
     partially collected learning and validation windows.
     """
-    identity=None
-    last_sequence=None
-    async def frames():
-        nonlocal identity,last_sequence
-        client=resolve()
+    return FrameProvider(resolve,follow_replacements=follow_replacements)
+
+
+class FrameProvider:
+    """Callable physical reader with optional, independent connection health."""
+
+    def __init__(self,resolve,*,follow_replacements=False):
+        self.resolve=resolve
+        self.follow_replacements=follow_replacements
+        self.identity=None
+        self.last_sequence=None
+
+    async def __call__(self):
+        client=self.resolve()
         if client is None:
             return None
-        if identity is None:
-            identity=client
-        if client is not identity:
-            if follow_replacements:
-                identity=client
-                last_sequence=None
+        if self.identity is None:
+            self.identity=client
+        if client is not self.identity:
+            if self.follow_replacements:
+                self.identity=client
+                self.last_sequence=None
             # Even read-only callers must observe the break before accepting
             # the replacement client, whose sequence starts a new epoch.
             return None
@@ -57,8 +67,13 @@ def provider(resolve, *, follow_replacements=False):
         if not callable(getter):
             return None
         frame=decode_frame(getter())
-        if frame is None or (last_sequence is not None and frame.sequence<last_sequence):
+        if frame is None or (self.last_sequence is not None and frame.sequence<self.last_sequence):
             return None
-        last_sequence=frame.sequence
+        self.last_sequence=frame.sequence
         return frame
-    return frames
+
+    def connection_diagnostics(self):
+        client=self.resolve()
+        if self.identity is not None and client is not self.identity:
+            return unavailable()
+        return read_connection_health(client)

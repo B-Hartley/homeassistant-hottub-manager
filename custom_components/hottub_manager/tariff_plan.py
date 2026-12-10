@@ -72,20 +72,120 @@ def _path_bounds(interval,standby,cap):
     return lower,upper
 
 def optimize(model, water, intervals, *, standby=28, cap=40, step=.1):
-    """Approximate minimum modeled cost among off/full-on/quarter-duty actions.
+    """Approximate minimum modeled cost, with exact late-heating refinements.
+    Search off/full-on/quarter-duty actions and exact checkpoint duty, then
+    refine feasible constant-price periods without raising their cost.
     Bucket pruning may discard useful alternatives; returned paths remain feasible.
     Heating is assumed to occur at the end of each interval.
     Retry an unsuccessful search with cost and temperature extremes retained.
     None means no feasible path was found, not proof of physical impossibility.
     """
     intervals=tuple(intervals)
+    _validate_ideal_inputs(model,water,intervals,standby,cap,step)
     plan=_optimize(model,water,intervals,standby,cap,step,False)
     if plan is None:
         plan=_optimize(model,water,intervals,standby,cap,step,True)
     exact=flat_rate_candidate(model,water,intervals,standby=standby,cap=cap)
     if exact is not None and (plan is None or exact.cost<=plan.cost+1e-10):
-        return exact
-    return plan
+        plan=exact
+    return (_refine_flat_periods(model,water,intervals,plan,standby,cap)
+            if plan is not None else None)
+
+def _validate_ideal_inputs(model,water,intervals,standby,cap,step):
+    """Validate the whole horizon even if an earlier checkpoint is infeasible."""
+    if not 1<=len(intervals)<=576 or not all(isfinite(x) for x in (water,standby,cap,step)) or not 0<=standby<=cap<=40 or not .05<=step<=1 or not standby<=water<=cap:
+        raise ValueError("Invalid planning inputs")
+    for i in intervals:
+        if not all(isfinite(x) for x in (i.hours,i.ambient,i.price)) or not 0<i.hours<=1 or i.price<0 or type(i.allowed) is not bool:
+            raise ValueError("Invalid interval")
+        if i.required_end is not None and (not isfinite(i.required_end) or not standby<=i.required_end<=cap):
+            raise ValueError("Invalid checkpoint")
+        if i.maximum_end is not None and (not isfinite(i.maximum_end) or not standby<=i.maximum_end<=cap
+                or (i.required_end is not None and i.maximum_end<i.required_end)):
+            raise ValueError("Invalid upper checkpoint")
+        if i.fixed_target is not None:
+            raise ValueError("Fixed targets require a thermostat model")
+        _path_bounds(i,standby,cap)
+        if i.loss is not None:
+            ThermalModel(i.loss,model.gain,model.power)
+
+def _late_heat_period(model,water,intervals,target,standby,cap):
+    """Replay a continuous final heating spell against every original bound."""
+    first=intervals[0]
+    thermal=model if first.loss is None else ThermalModel(first.loss,model.gain,model.power)
+    total=sum(i.hours for i in intervals)
+    try:
+        duration=0. if target is None else thermal.late_heat(water,first.ambient,total,target)[0]
+    except ValueError:
+        return None
+    temperatures=[]
+    durations=[]
+    temp=water
+    remaining=total
+    cost=0.
+    for i in intervals:
+        heat=max(0.,min(i.hours,duration-(remaining-i.hours)))
+        # Roundoff in a coast-only endpoint must not invent an early heat start.
+        if heat<1e-10:
+            heat=0.
+        coast=thermal.temperature(temp,i.ambient,i.hours-heat)
+        end=thermal.temperature(coast,i.ambient,heat,1)
+        lower,upper=_path_bounds(i,standby,cap)
+        if (min(temp,coast,end)<lower-1e-8 or max(temp,coast,end)>upper+1e-8
+            or (i.required_end is not None and end<i.required_end-1e-8)
+            or (i.maximum_end is not None and end>i.maximum_end+1e-8)):
+            return None
+        durations.append(heat)
+        temperatures.append(end)
+        cost+=heat*model.power*i.price
+        temp=end
+        remaining-=i.hours
+    return Plan(cost,tuple(durations),tuple(temperatures))
+
+def _refine_flat_periods(model,water,intervals,plan,standby,cap):
+    """Delay heat within one tariff period while retaining its chosen endpoint.
+
+    The discrete search still chooses stored heat across tariff changes. This
+    refinement cannot move heat across a price, permission, model or deadline
+    boundary. A candidate is accepted only after replaying all comfort bounds
+    and confirming that its modeled cost does not increase.
+    """
+    def eligible(i):
+        return (i.allowed and i.fixed_target is None and not i.objective_targets
+                and i.objective_phase is None)
+    durations=[]
+    temperatures=[]
+    cost=0.
+    start=0
+    temp=water
+    while start<len(intervals):
+        first=intervals[start]
+        stop=start+1
+        if eligible(first):
+            while (stop<len(intervals) and intervals[stop-1].required_end is None
+                   and eligible(intervals[stop])
+                   and (intervals[stop].price,intervals[stop].ambient,intervals[stop].loss)
+                   ==(first.price,first.ambient,first.loss)):
+                stop+=1
+        period=intervals[start:stop]
+        old_hours=plan.heating_hours[start:stop]
+        old_cost=sum(h*model.power*i.price for h,i in zip(old_hours,period))
+        target=plan.temperatures[stop-1]
+        candidate=(_late_heat_period(model,temp,period,target,standby,cap)
+                   if eligible(first) else None)
+        if (candidate is not None and candidate.cost<=old_cost+1e-10
+            and sum(candidate.heating_hours)<=sum(old_hours)+1e-10
+            and abs(candidate.temperatures[-1]-target)<=1e-8):
+            durations.extend(candidate.heating_hours)
+            temperatures.extend(candidate.temperatures)
+            cost+=candidate.cost
+        else:
+            durations.extend(old_hours)
+            temperatures.extend(plan.temperatures[start:stop])
+            cost+=old_cost
+        temp=temperatures[-1]
+        start=stop
+    return Plan(cost,tuple(durations),tuple(temperatures))
 
 def flat_rate_candidate(model,water,intervals,*,standby=28,cap=40):
     """Analytic latest-heat candidate between successive temperature deadlines.
@@ -101,7 +201,6 @@ def flat_rate_candidate(model,water,intervals,*,standby=28,cap=40):
            or i.objective_targets or i.objective_phase is not None
            for i in intervals):
         return None
-    thermal=model if first.loss is None else ThermalModel(first.loss,model.gain,model.power)
     temperatures=[]
     durations=[]
     temp=water
@@ -111,46 +210,20 @@ def flat_rate_candidate(model,water,intervals,*,standby=28,cap=40):
         stop=next((j+1 for j in range(start,len(intervals))
                    if intervals[j].required_end is not None),len(intervals))
         phase=intervals[start:stop]
-        total=sum(i.hours for i in phase)
-        target=phase[-1].required_end
-        try:
-            duration=0. if target is None else thermal.late_heat(temp,first.ambient,total,target)[0]
-        except ValueError:
+        candidate=_late_heat_period(model,temp,phase,phase[-1].required_end,standby,cap)
+        if candidate is None:
             return None
-        remaining=total
-        for i in phase:
-            # The final duration hours of the phase are continuously heated.
-            heat=max(0.,min(i.hours,duration-(remaining-i.hours)))
-            coast=thermal.temperature(temp,i.ambient,i.hours-heat)
-            end=thermal.temperature(coast,i.ambient,heat,1)
-            lower,upper=_path_bounds(i,standby,cap)
-            if (min(temp,coast,end)<lower-1e-8 or max(temp,coast,end)>upper+1e-8
-                or (i.required_end is not None and end<i.required_end-1e-8)
-                or (i.maximum_end is not None and end>i.maximum_end+1e-8)):
-                return None
-            durations.append(heat)
-            temperatures.append(end)
-            cost+=heat*model.power*i.price
-            temp=end
-            remaining-=i.hours
+        durations.extend(candidate.heating_hours)
+        temperatures.extend(candidate.temperatures)
+        cost+=candidate.cost
+        temp=temperatures[-1]
         start=stop
     return Plan(cost,tuple(durations),tuple(temperatures))
 
 def _optimize(model,water,intervals,standby,cap,step,refine):
-    if not 1<=len(intervals)<=576 or not all(isfinite(x) for x in (water,standby,cap,step)) or not 0<=standby<=cap<=40 or not .05<=step<=1 or not standby<=water<=cap:
-        raise ValueError("Invalid planning inputs")
     def bucket(t): return floor(t/step+1e-8)
     states={bucket(water):(Plan(0,(),()),)}
     for i in intervals:
-        if not all(isfinite(x) for x in (i.hours,i.ambient,i.price)) or not 0<i.hours<=1 or i.price<0 or type(i.allowed) is not bool:
-            raise ValueError("Invalid interval")
-        if i.required_end is not None and (not isfinite(i.required_end) or not standby<=i.required_end<=cap):
-            raise ValueError("Invalid checkpoint")
-        if i.maximum_end is not None and (not isfinite(i.maximum_end) or not standby<=i.maximum_end<=cap
-                or (i.required_end is not None and i.maximum_end<i.required_end)):
-            raise ValueError("Invalid upper checkpoint")
-        if i.fixed_target is not None:
-            raise ValueError("Fixed targets require a thermostat model")
         lower,upper=_path_bounds(i,standby,cap)
         thermal=model if i.loss is None else ThermalModel(i.loss,model.gain,model.power)
         next_states={}
