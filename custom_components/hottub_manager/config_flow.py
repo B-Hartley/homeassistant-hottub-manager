@@ -10,6 +10,7 @@ from .grid_inputs import BINDINGS
 from .source_config import source_config,preferences
 from .writer_inventory import inventory_options
 from .maintenance import KINDS,DEFAULT_INTERVALS,maintenance_options,options_from_form
+from .telegram_adapter import normalize_options as telegram_options
 from .schedule_edit import validate_live
 from homeassistant.util import dt as dt_util
 from homeassistant.helpers import entity_registry as er
@@ -64,6 +65,17 @@ class ScheduleOptions(config_entries.OptionsFlow):
             try:
                 updated=preferences(user_input)
                 try:
+                    telegram={"telegram_planner_enabled":user_input.get("telegram_planner_enabled",False),
+                        "telegram_source":user_input.get("telegram_source"),
+                        "telegram_allowed_pairs":user_input.get("telegram_allowed_pairs","")}
+                    enabled,entity,_=telegram_options(telegram)
+                    if entity:
+                        selected=er.async_get(self.hass).async_get(entity)
+                        if selected is None or selected.platform!="telegram_bot":
+                            raise ValueError("Invalid Telegram source")
+                except ValueError:
+                    errors["base"]="invalid_telegram"
+                try:
                     maintenance=options_from_form(user_input)
                     if any(self.hass.states.get(e) is None for e in maintenance["maintenance_sources"].values()):
                         raise ValueError("Unknown maintenance source")
@@ -102,13 +114,13 @@ class ScheduleOptions(config_entries.OptionsFlow):
                     if any(b.end>now.timestamp() and b.target<minimum for b in observer.session_store.state.bookings):
                         raise ValueError("Existing booking below new minimum")
                     if not errors:
-                        return self._save(entry,user_input,updated,settings,inventory,maintenance)
+                        return self._save(entry,user_input,updated,settings,inventory,maintenance,telegram)
             except (ValueError,TypeError,KeyError):
                 errors["base"]="invalid_preferences"
         return self._form(entry,current,errors)
 
-    def _save(self,entry,user_input,updated,settings,inventory,maintenance):
-            return self.async_create_entry(title="",data={**entry.options,**updated,**inventory,**maintenance,"schedule":settings,"supervised_test_enabled":user_input.get("supervised_test_enabled") is True,"octopus_repeating":user_input["octopus_repeating"],"outage_inverted":user_input["outage_inverted"],"auto_extend":user_input["auto_extend"],"auto_finish":user_input["auto_finish"],"fixed_rates_confirmed":user_input["fixed_rates_confirmed"],"currency":user_input["currency"],**{k:user_input.get(k) for k in BINDINGS},"cheap_rate":user_input["cheap_rate"],"standard_rate":user_input["standard_rate"],"heater_power":user_input["heater_power"],"activity_bindings":{key:user_input[key] for key in (*BINARY_FIELDS,"lid","jets_second") if user_input.get(key)}})
+    def _save(self,entry,user_input,updated,settings,inventory,maintenance,telegram):
+            return self.async_create_entry(title="",data={**entry.options,**updated,**inventory,**maintenance,**telegram,"schedule":settings,"supervised_test_enabled":user_input.get("supervised_test_enabled") is True,"octopus_repeating":user_input["octopus_repeating"],"outage_inverted":user_input["outage_inverted"],"auto_extend":user_input["auto_extend"],"auto_finish":user_input["auto_finish"],"fixed_rates_confirmed":user_input["fixed_rates_confirmed"],"currency":user_input["currency"],**{k:user_input.get(k) for k in BINDINGS},"cheap_rate":user_input["cheap_rate"],"standard_rate":user_input["standard_rate"],"heater_power":user_input["heater_power"],"activity_bindings":{key:user_input[key] for key in (*BINARY_FIELDS,"lid","jets_second") if user_input.get(key)}})
     def _form(self,entry,current,errors):
         try:
             maintenance_sources,maintenance_days,maintenance_enabled=maintenance_options(entry.options)
@@ -130,6 +142,11 @@ class ScheduleOptions(config_entries.OptionsFlow):
             # Do not carry a prior attestation forward implicitly on options edits.
             vol.Required("commissioning_inventory_reviewed",default=False):bool,
             vol.Required("supervised_test_enabled",default=False):bool,
+            vol.Required("telegram_planner_enabled",default=False):bool,
+            vol.Optional("telegram_source",**({"default":entry.options["telegram_source"]} if entry.options.get("telegram_source") else {})):
+                selector.EntitySelector(selector.EntitySelectorConfig(domain=["event","notify"],integration="telegram_bot")),
+            vol.Optional("telegram_allowed_pairs",default=entry.options.get("telegram_allowed_pairs","")):
+                selector.TextSelector(selector.TextSelectorConfig(multiline=True)),
             **{vol.Optional("maintenance_"+k+"_source",**({"default":maintenance_sources[k]} if k in maintenance_sources else {})):
                 selector.EntitySelector(selector.EntitySelectorConfig(domain="input_button")) for k in KINDS},
             **{vol.Required("maintenance_"+k+"_days",default=maintenance_days[k]):

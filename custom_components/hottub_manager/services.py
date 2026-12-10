@@ -143,6 +143,8 @@ def register(hass):
             result["maintenance"]=await observer.maintenance_snapshot()
         except Exception:
             result["maintenance"]={"status":"unavailable","logging_enabled":False}
+        telegram=getattr(observer,"telegram_planner",None)
+        result["telegram_planner"]={"status":telegram.status if telegram is not None else "disabled"}
         result["mode"]="observe_only"
         return result
     hass.services.async_register(DOMAIN,"planner_snapshot",planner_snapshot,

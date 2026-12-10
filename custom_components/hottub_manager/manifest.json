@@ -13,6 +13,7 @@
   "after_dependencies": [
     "spaclient",
     "octopus_energy",
-    "lovelace"
+    "lovelace",
+    "telegram_bot"
   ]
 }

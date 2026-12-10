@@ -61,6 +61,7 @@ class Observer(DataUpdateCoordinator):
                          update_interval=timedelta(seconds=30))
         self.entry=entry
         self.target_program=None
+        self.telegram_planner=None
         self.loaded_runtime_options=runtime_options(entry.options)
         self.spa_frames=create_frame_provider(hass,source_config(entry)['thermostat'])
         self.mutation_lock=asyncio.Lock()
@@ -96,6 +97,23 @@ class Observer(DataUpdateCoordinator):
         first=now.date()-timedelta(days=1)
         args=(self.hass.config.time_zone,config['finish_threshold'],40)
         return expand(self.settings,first,14,*args)+expand(self.settings,first+timedelta(days=14),3,*args)
+
+    async def telegram_command(self,event,allowed,current):
+        from .telegram_status import status
+        from .telegram_dispatch import Outcome
+        async with self.mutation_lock:
+            if not current() or runtime_options(self.entry.options)!=self.loaded_runtime_options:
+                return Outcome("unauthorized_or_stale"),""
+            now=dt_util.now()
+            config=source_config(self.entry)
+            recurring=bookings(self.recurring(now))
+            outcome=await self.session_store.telegram(recurring,event,allowed,now,
+                self.hass.config.time_zone,minimum=config["finish_threshold"],normal_target=config["normal_target"])
+            message=status(self.session_store.state,recurring,now,self.hass.config.time_zone,
+                self.data or {},available=self.last_update_success)
+            if outcome.status=="accepted":
+                message="Recorded in the planner. Existing heating controls remain in charge.\n"+message
+            return outcome,message
 
     async def maintenance_snapshot(self):
         async with self.mutation_lock:
@@ -180,6 +198,8 @@ class Observer(DataUpdateCoordinator):
 
     async def _async_update_data(self):
         self.target_program=None
+        if self.telegram_planner is not None:
+            self.telegram_planner.reconcile()
         program_observed=monotonic()
         config=source_config(self.entry)
         source=self.hass.states.get(config["thermostat"])

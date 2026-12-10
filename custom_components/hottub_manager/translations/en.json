@@ -73,7 +73,10 @@
           "maintenance_chlorine_days": "Chlorine reminder interval in days (0 disables)",
           "maintenance_filter_days": "Filter reminder interval in days (0 disables)",
           "maintenance_water_days": "Water reminder interval in days (0 disables)",
-          "maintenance_logging_enabled": "Enable local maintenance logging after reviewing legacy reminder migration (does not press existing buttons)"
+          "maintenance_logging_enabled": "Enable local maintenance logging after reviewing legacy reminder migration (does not press existing buttons)",
+          "telegram_planner_enabled": "Enable separate /htm Telegram planner commands (no physical control; review existing handlers first)",
+          "telegram_source": "Telegram bot event or notify entity",
+          "telegram_allowed_pairs": "Allowed chat_id:sender_id pairs, one per line"
         }
       }
     },
@@ -85,7 +88,8 @@
       "invalid_outside": "Select an available Celsius temperature sensor",
       "invalid_preferences": "Check temperature preferences and existing schedule or booking targets",
       "invalid_inventory": "Select existing automation/script entities without duplicates. A reviewed inventory must include an automation.",
-      "invalid_maintenance": "Select distinct existing input buttons and valid reminder intervals."
+      "invalid_maintenance": "Select distinct existing input buttons and valid reminder intervals.",
+      "invalid_telegram": "Select a Telegram bot entity and valid, explicit chat/sender pairs."
     }
   }
 }

@@ -17,13 +17,23 @@ async def async_setup_entry(hass, entry):
     entry.runtime_data = observer
     try:
         await hass.config_entries.async_forward_entry_setups(entry, ["sensor"])
+        if getattr(entry,"options",{}).get("telegram_planner_enabled") is True:
+            from .ha_telegram import TelegramPlanner
+            observer.telegram_planner=TelegramPlanner(hass,entry,observer)
+            observer.telegram_planner.reconcile()
         entry.async_on_unload(entry.add_update_listener(_reload_options))
     except BaseException:
+        telegram=getattr(observer,"telegram_planner",None)
+        if telegram is not None:
+            await telegram.close()
         await observer.controller_owner.close()
         raise
     return True
 
 async def async_unload_entry(hass, entry):
+    telegram=getattr(entry.runtime_data,"telegram_planner",None)
+    if telegram is not None:
+        await telegram.close()
     owner=getattr(entry.runtime_data,"controller_owner",None)
     if owner is not None:
         await owner.close()
