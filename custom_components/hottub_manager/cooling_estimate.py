@@ -9,7 +9,7 @@ from statistics import mean
 
 MAX_AGE=7200
 MAX_GAP=90
-SETTLE=30
+SETTLE=20
 MIN_COMPARISON_AGE=1800
 
 def number(value,lo,hi):
@@ -103,4 +103,8 @@ class CoolingEstimate:
         if not 0<=age<=MAX_AGE or not number(self.estimate,28,40):
             self.anchor=self.estimate=None
             return self.result("estimate_expired",source)
+        water=physical.get("spa_physical_water")
+        if number(water,28,40) and abs(water-self.estimate)>1.5:
+            self.anchor=self.estimate=None
+            return self.result("unexpected_temperature_change",source)
         return self.result("estimated",source,stamp)
