@@ -5,17 +5,17 @@ from .model_validation import Validator
 class ValidationStore:
     def __init__(self,hass,entry_id):
         self.store=Store(hass,1,f"hottub_manager.{entry_id}.validation")
+        self.packet_store=Store(hass,1,f"hottub_manager.{entry_id}.validation.packet")
         self.validator=Validator()
         self.packet=Validator()
         self.source="legacy_entity"
 
     async def load(self):
-        raw=await self.store.async_load()
-        self.validator.restore(raw)
+        self.validator.restore(await self.store.async_load())
+        raw=await self.packet_store.async_load()
+        self.packet.restore(raw)
         if isinstance(raw,dict):
-            self.packet.restore(raw.get("packet"))
-            if raw.get("source")=="packet":
-                self.source="packet"
+            self.source="packet"
 
     async def observe(self,reading,loss=None,gain=None,*,source="legacy_entity"):
         if source not in ("legacy_entity","packet") or source!=self.source:
@@ -26,8 +26,9 @@ class ValidationStore:
         self.source=source
         current=self.packet if source=="packet" else self.validator
         if current.observe(reading,loss,gain):
-            # Keep root keys compatible with the older preview on rollback.
-            await self.store.async_save({**self.validator.export(),"packet":self.packet.export(),"source":self.source})
+            # A rollback can continue writing the original file without
+            # erasing packet history saved in a separate storage key.
+            await (self.packet_store if source=="packet" else self.store).async_save(current.export())
 
     def summary(self):
         current=self.packet if self.source=="packet" else self.validator

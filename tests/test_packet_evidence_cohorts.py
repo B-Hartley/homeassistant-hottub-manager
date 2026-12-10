@@ -48,6 +48,8 @@ class CohortTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["legacy_validation_heating_count"],10)
         self.assertEqual(hass.data[key]["heating"],old["heating"])
         self.assertEqual(hass.data[key]["cooling"],old["cooling"])
+        self.assertEqual(hass.data[key+".packet"]["heating"],[])
+        self.assertEqual(len(hass.data[key+".packet"]["cooling"]),1)
         reloaded=cls(hass,"manager")
         await reloaded.load()
         self.assertEqual(reloaded.summary(),result)
@@ -81,6 +83,7 @@ class CohortTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["legacy_hysteresis_stop_count"],3)
         for k,v in old.items():
             self.assertEqual(hass.data[key][k],v)
+        self.assertEqual(hass.data[key+".packet"]["starts"],[1.0])
         reloaded=cls(hass,"manager")
         await reloaded.load()
         self.assertEqual(reloaded.summary(),result)

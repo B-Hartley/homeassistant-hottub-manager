@@ -19,18 +19,18 @@ def decode_rows(data):
 class HysteresisStore:
     def __init__(self,hass,entry_id):
         self.store=Store(hass,1,f"hottub_manager.{entry_id}.hysteresis")
+        self.packet_store=Store(hass,1,f"hottub_manager.{entry_id}.hysteresis.packet")
         self.live=LiveTransitions()
         self.legacy=decode_rows(None)
         self.packet=decode_rows(None)
         self.source="legacy_entity"
 
     async def load(self):
-        raw=await self.store.async_load()
-        self.legacy=decode_rows(raw)
+        self.legacy=decode_rows(await self.store.async_load())
+        raw=await self.packet_store.async_load()
+        self.packet=decode_rows(raw)
         if isinstance(raw,dict):
-            self.packet=decode_rows(raw.get("packet"))
-            if raw.get("source")=="packet":
-                self.source="packet"
+            self.source="packet"
 
     async def observe(self,observation,*,source="legacy_entity"):
         if source not in ("legacy_entity","packet") or source!=self.source:
@@ -51,8 +51,9 @@ class HysteresisStore:
         current["command_stops"]=min(1000000,current["command_stops"]+int(command=="stop"))
         legacy=current if source=="legacy_entity" else self.legacy
         packet=current if source=="packet" else self.packet
-        # Retain old root data for downgrade and historical comparison.
-        await self.store.async_save({**legacy,"packet":packet,"source":source})
+        # Independent storage keys survive even a rollback that records
+        # new legacy switching samples.
+        await (self.packet_store if source=="packet" else self.store).async_save(current)
         self.legacy,self.packet=legacy,packet
 
     def summary(self):

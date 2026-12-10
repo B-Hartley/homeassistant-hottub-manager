@@ -2,7 +2,7 @@
 
 A Home Assistant custom integration in development for booking hot-tub sessions and managing thermostat demand through **Spa Client**.
 
-**Status: observation-only development preview, reviewed 10 December 2026.** The `main` branch contains the observer integration, bundled planner card/dashboard, scheduling services and pure control components. It does not yet connect those components into a commissioned thermostat controller. Current packaged preview: **0.1.0-dev.24**. See the [preview notes](docs/dev24-preview.md) for connection diagnostics and mixed-tariff forecast fixes.
+**Status: observation-only development preview, reviewed 10 December 2026.** The `main` branch contains the observer integration, bundled planner card/dashboard, scheduling services and pure control components. Normal operation remains observation-only; an explicitly opted-in administrator action can conduct a single downward supervised test. The automatic thermostat controller is not commissioned. Current packaged preview: **0.1.0-dev.25**. See the [preview notes](docs/dev25-preview.md) for packet evidence, automatic session corrections and disabled-by-default supervised commissioning.
 
 Start with the [current implementation status](docs/development-status.md), [8 December bug review](docs/design-review-2026-12-08.md) and [first-release scope](docs/design-review-2026-12-05.md). They distinguish connected behavior, test evidence and remaining release blockers. Older preview notes describe intermediate milestones and are not a cumulative list of completed features.
 
