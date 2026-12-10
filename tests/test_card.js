@@ -258,3 +258,21 @@ test("unavailable maintenance cannot offer mutation",()=>{
   assert.ok(descendants(card.shadowRoot).some(n=>n.textContent==="Maintenance records unavailable."));
   assert.equal(requests.length,0);
 });
+
+test("missing packet temperature is explicit and last report is not presented as current",()=>{
+  const {card,plan,requests}=createCard({telemetry:{
+    available:true,observed_at:new Date().toISOString(),water:null,
+    spa_thermal_status:"packet_water_unknown",spa_last_reported_water:37.5,
+    spa_last_reported_water_age:120,tariff_status:"packet_water_unknown"
+  }});
+  let texts=descendants(card.shadowRoot).map(n=>n.textContent);
+  assert.ok(texts.includes("Spa connected, but the current packet reports no water temperature. Water-dependent forecasts are withheld."));
+  assert.ok(texts.includes("Last packet reporting water: 37.5 °C · 2 min before last update (not current temperature)"));
+  assert.ok(texts.includes("Thermal evidence: Water temperature unknown"));
+  assert.ok(texts.includes("Unavailable"));
+  assert.equal(requests.length,0);
+  plan.telemetry={...plan.telemetry,observed_at:"2000-01-01T00:00:00Z"};
+  card.render();
+  texts=descendants(card.shadowRoot).map(n=>n.textContent);
+  assert.ok(!texts.some(t=>t.startsWith("Last packet reporting water:")));
+});

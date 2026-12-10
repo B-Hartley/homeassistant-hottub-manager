@@ -215,6 +215,27 @@ class ObserverRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(result["water"])
         self.assertEqual(self.observer.collector.samples,[])
         self.assertEqual(result["spa_thermal_source"],"packet")
+        self.assertEqual(result["spa_thermal_status"],"packet_water_unknown")
+
+    async def test_packet_water_gap_retains_display_only_last_report(self):
+        from custom_components.hottub_manager.schedule import Occurrence
+        begin=self.now+timedelta(hours=3)
+        self.observer.recurring=lambda now:[Occurrence("test",begin,begin+timedelta(minutes=30),38.5)]
+        self.client.raw.update(water=37.5,heating=False,native_mode="ready",pump1="Off",pump2="Off")
+        await self.refresh()
+        self.client.raw["water"]=None
+        result=await self.refresh(30,water=39)
+        self.assertIsNone(result["water"])
+        self.assertEqual(result["spa_last_reported_water"],37.5)
+        self.assertEqual(result["spa_last_reported_water_age"],30)
+        self.assertEqual(result["tariff_status"],"packet_water_unknown")
+        self.assertIsNone(result["estimated_ready"])
+        self.assertIsNone(result["forecast_heat_start"])
+        self.assertIsNone(await self.observer.current_target_program())
+        self.assertIn("physical_thermal_evidence",result["commissioning_blockers"])
+        self.assertEqual(self.observer.collector.samples,[])
+        result=await self.refresh(60,fault="stale")
+        self.assertIsNone(result["spa_last_reported_water"])
 
     async def test_legacy_client_remains_compatible(self):
         result=await self.refresh(water=36)

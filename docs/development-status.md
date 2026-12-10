@@ -1,6 +1,6 @@
 # Current implementation status
 
-Reviewed **10 December 2026**, including the dev.26 target-program, maintenance, Telegram and Frigate evidence changes. Current packaged preview: **0.1.0-dev.26**. The earlier [first-release scope](design-review-2026-12-05.md) remains the product boundary; its baseline findings are not a current feature inventory.
+Reviewed **10 December 2026**, including the dev.26 target-program, maintenance, Telegram and Frigate evidence changes. Current packaged preview: **0.1.0-dev.27**. The earlier [first-release scope](design-review-2026-12-05.md) remains the product boundary; its baseline findings are not a current feature inventory.
 
 **Normal operation remains observation-only with editable planning state. The optional administrator-only supervised test is disabled by default; there is no automatic thermostat or lighting writer. The optional Telegram planner replies only to explicitly authorized requests; it is disabled by default.** An accepted booking, a feasible forecast or a passing diagnostic checklist does not authorize a physical command. Existing heating automations remain responsible for operation.
 
@@ -19,6 +19,12 @@ Reviewed **10 December 2026**, including the dev.26 target-program, maintenance,
 | Manual gestures and pulse | Pure ownership/session rules and observer diagnostics | Exclusive-controller attribution, durable restoration and live adapter wiring remain. A setpoint-associated transition does not satisfy natural-switching evidence. |
 | Telegram, lights, maintenance | Pure parsing, authorization/replay and lighting foundations; local maintenance log, read-through of existing acknowledgement helpers, explicit migration, opt-in record service and dashboard | The optional bot-specific /htm planner adapter implements explicit chat/sender authorization, short-lived menu callbacks, and durable receipts. It is disabled by default; live bot acceptance, legacy namespace cutover, lighting adapter, reminder routing and ownership cleanup remain before removing old automations. Maintenance logging does not press existing helpers. |
 | Filtration | Intentionally remains with firmware and Spa Client | No manager scheduler or pump control is added. Shower control remains excluded. |
+
+## Packet-temperature continuity (dev.27)
+
+A healthy TCP connection, fresh status frame and matching setpoint do not prove that a current numeric water temperature is available. The observer now distinguishes missing water, missing heater state, legacy fields and unavailable transport. The last packet reporting a numeric temperature is retained only for diagnostics, with packet age, and is cleared on a detected source break. It is never used for forecast, calibration, or a target program. Numeric packet fields do not independently prove a recent probe measurement. The advisory readiness checklist and the dormant automatic acceptance path now require the packet thermal fields; they are rechecked after the durable intent and at the final transport boundary. The explicitly supervised downward test is unchanged. No automatic arming or scheduler is enabled.
+
+Native temperature-refresh cadence and the quality of water measurements must be verified before commissioning. Where the device has a period without temperature reports, a separate conservative advisory estimate or independently verified temperature source requires its own validation; never relabel a cached or estimated value as a fresh device measurement.
 
 ## Verification boundary
 

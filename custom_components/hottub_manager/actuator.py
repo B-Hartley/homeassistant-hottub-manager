@@ -20,6 +20,9 @@ class Reading:
     pump1: str|None=None
     pump2: str|None=None
     native_mode: str|None=None
+    water: float|None=None
+    heating: bool|None=None
+    thermal_supported: bool=False
 
 @dataclass(frozen=True)
 class Result:
@@ -34,6 +37,13 @@ def valid(r,target):
             and r.minimum<=target<=min(r.maximum,40)
             and abs((target-r.minimum)/r.step-round((target-r.minimum)/r.step))<1e-6)
 
+def packet_thermal_ready(r):
+    """Numeric thermal fields in a fresh Ready packet, not proof of a new probe sample."""
+    return (r.available is True and r.fresh is True and r.celsius is True
+            and r.native_mode=="ready" and r.thermal_supported is True
+            and type(r.water) in (int,float) and isfinite(r.water)
+            and 20<=r.water<=42 and type(r.heating) is bool)
+
 class PreTransmissionRejected(ValueError):
     """Transport guarantees no command was transmitted."""
 
@@ -46,7 +56,7 @@ class Actuator:
         self.lock=asyncio.Lock()
         self.faulted=False
 
-    async def apply(self,decision,*,expected_before=None):
+    async def apply(self,decision,*,expected_before=None,require_thermal=False):
         async with self.lock:
             if not decision.may_write or decision.target is None:
                 return Result("observation_or_inhibited")
@@ -69,6 +79,8 @@ class Actuator:
                 return Result("read_failed")
             if not valid(before,target):
                 return Result("invalid_or_unavailable")
+            if require_thermal and not packet_thermal_ready(before):
+                return Result("physical_thermal_unverified")
             if expected_before is not None and abs(before.target-expected_before)>1e-6:
                 return Result("physical_target_changed")
             if abs(before.target-target)<1e-6:
@@ -95,12 +107,18 @@ class Actuator:
                 if not valid(latest,target) or abs(latest.target-before.target)>1e-6:
                     await self.journal.complete(op,"not_sent")
                     return Result("physical_target_changed",op)
+                if require_thermal and not packet_thermal_ready(latest):
+                    await self.journal.complete(op,"not_sent")
+                    return Result("physical_thermal_unverified",op)
                 if not await self.authorize(decision):
                     await self.journal.complete(op,"not_sent")
                     return Result("authorization_changed",op)
                 try:
+                    kwargs={"expected_before":before.target}
+                    if require_thermal:
+                        kwargs["require_thermal"]=True
                     await asyncio.wait_for(self.transport.set_temperature(
-                        target,expected_before=before.target),self.timeout)
+                        target,**kwargs),self.timeout)
                 except PreTransmissionRejected:
                     await self.journal.complete(op,"not_sent")
                     return Result("pre_transmission_rejected",op)

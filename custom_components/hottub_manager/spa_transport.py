@@ -7,7 +7,7 @@ or last_reported, which may reflect a poll of cached data.
 import asyncio
 from dataclasses import dataclass
 from math import isfinite
-from .actuator import Reading,valid,PreTransmissionRejected
+from .actuator import Reading,valid,packet_thermal_ready,PreTransmissionRejected
 
 @dataclass(frozen=True)
 class Frame:
@@ -34,7 +34,8 @@ def reading(frame,now,max_age=10):
            and 0<=now-frame.received<=max_age)
     return Reading(frame.target,frame.minimum,frame.maximum,.5,
                    frame.connected is True and frame.range_name=="High",
-                   fresh,frame.scale=="Celsius",frame.pump1,frame.pump2,frame.native_mode)
+                   fresh,frame.scale=="Celsius",frame.pump1,frame.pump2,frame.native_mode,
+                   frame.water,frame.heating,frame.thermal_supported)
 
 class SpaTransport:
     def __init__(self,frames,send,clock,*,max_age=10,poll_interval=.25,require_native_ready=False):
@@ -49,7 +50,7 @@ class SpaTransport:
     async def read(self):
         return reading(await self.frames(),self.clock(),self.max_age)
 
-    async def set_temperature(self,target,*,expected_before=None):
+    async def set_temperature(self,target,*,expected_before=None,require_thermal=False):
         self.sent=None
         try:
             frame=await self.frames()
@@ -59,6 +60,8 @@ class SpaTransport:
                 raise ValueError("Spa status unavailable, stale or incompatible")
             if self.require_native_ready and current.native_mode!="ready":
                 raise ValueError("Native Ready mode not confirmed")
+            if require_thermal and not packet_thermal_ready(current):
+                raise ValueError("Current packet thermal evidence unavailable")
             if expected_before is not None and abs(current.target-expected_before)>1e-6:
                 raise ValueError("Physical target changed before transmission")
         except Exception as err:

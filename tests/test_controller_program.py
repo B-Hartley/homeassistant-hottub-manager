@@ -14,11 +14,17 @@ class Transport:
     def __init__(self):
         self.target=36
         self.sent=[]
+        self.water=37.0
+        self.heating=False
+        self.thermal_supported=True
+        self.thermal_requirements=[]
     async def read(self):
-        return Reading(self.target,26.5,40,.5,True,True,True,"Off","Off","ready")
-    async def set_temperature(self,target,*,expected_before=None):
+        return Reading(self.target,26.5,40,.5,True,True,True,"Off","Off","ready",
+                       self.water,self.heating,self.thermal_supported)
+    async def set_temperature(self,target,*,expected_before=None,require_thermal=False):
         if expected_before!=self.target:
             raise AssertionError("Expected physical baseline")
+        self.thermal_requirements.append(require_thermal)
         self.sent.append(target)
         self.target=target
     async def wait_readback(self,operation,target):
@@ -84,6 +90,27 @@ class RuntimeProgramTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.runtime.run_automatic()).status,"acknowledged")
         self.assertEqual(self.transport.sent,[35.5,38.5,28])
         self.assertEqual(self.journal.completed,["acknowledged"]*3)
+        self.assertEqual(self.transport.thermal_requirements,[False,True,True])
+    async def test_missing_water_prevents_arming_after_supervised_test(self):
+        await self.supervised()
+        self.transport.water=None
+        self.assertFalse(await self.runtime.arm_automatic("admin"))
+        self.assertEqual(self.transport.sent,[35.5])
+    async def test_thermal_evidence_lost_after_arm_revokes_automatic_permission(self):
+        await self.armed()
+        self.transport.heating=None
+        self.assertEqual((await self.runtime.run_automatic()).status,"automatic_source_unverified")
+        self.assertEqual((await self.runtime.run_automatic()).status,"automatic_disarmed")
+        self.assertEqual(self.transport.sent,[35.5])
+    async def test_thermal_evidence_lost_after_durable_intent_is_not_sent(self):
+        await self.armed()
+        async def changed():
+            self.transport.water=None
+        self.journal.after_begin=changed
+        self.assertEqual((await self.runtime.run_automatic()).status,"physical_thermal_unverified")
+        self.assertEqual(self.journal.completed,["acknowledged","not_sent"])
+        self.assertEqual(self.transport.sent,[35.5])
+        self.assertEqual((await self.runtime.run_automatic()).status,"automatic_disarmed")
     async def test_revision_change_during_durable_intent_save(self):
         await self.armed()
         async def changed():

@@ -52,3 +52,11 @@ class TelemetryTests(unittest.TestCase):
         data={"shadow_withheld_reasons":{"grid":2.5,"bad":float("nan"),"negative":-1,"flag":True}}
         self.assertEqual(telemetry(data,True)["shadow_withheld_reasons"],{"grid":2.5})
         self.assertEqual(telemetry(data,False)["shadow_withheld_reasons"],{})
+    def test_last_water_diagnostics_remain_separate_from_current(self):
+        data={"spa_thermal_status":"packet_water_unknown","spa_last_reported_water":37.5,
+              "spa_last_reported_water_age":3612,"water":None}
+        r=telemetry(data,True)
+        for key,value in data.items():
+            self.assertEqual(r[key],value)
+        for key in data:
+            self.assertIsNone(telemetry(data,False)[key])

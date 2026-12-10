@@ -1,5 +1,5 @@
 /* Hot Tub Manager advisory Lovelace card. No physical thermostat calls. */
-const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.26";
+const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.27";
 class HotTubManagerCard extends HTMLElement {
   constructor() {
     super();
@@ -253,6 +253,14 @@ class HotTubManagerCard extends HTMLElement {
       this.node("small","Updated "+stamp(t.observed_at),diagnostics,"muted");
       this.drawForecast(card,t,stamp,rate);
       this.node("p","Planning: "+(t.tariff_status||"Unknown")+" · "+(t.reason||"No forecast"),card);
+      if(t.spa_thermal_status==="packet_water_unknown"){
+        this.node("p","Spa connected, but the current packet reports no water temperature. Water-dependent forecasts are withheld.",card,"muted");
+        if(Number.isFinite(t.spa_last_reported_water)&&Number.isFinite(t.spa_last_reported_water_age)&&t.spa_last_reported_water_age>=0){
+          this.node("small","Last packet reporting water: "+fmt(t.spa_last_reported_water," °C")+" · "+Math.round(t.spa_last_reported_water_age/60)+" min before last update (not current temperature)",card,"muted");
+        }
+      }else if(t.spa_thermal_status==="packet_heating_unknown"){
+        this.node("p","Spa connected, but current heater state is unknown. Thermostat evidence is incomplete.",card,"muted");
+      }
       if(t.forecast_maintenance==="infeasible")this.node("p","No feasible session comfort forecast under the current thermostat and grid policy.",card,"error");
       this.node("small","Power Down: "+(t.power_down||"Unknown")+" · Outage: "+(t.outage||"Unknown"),diagnostics);
       this.node("small","Event feed: "+(t.event_feed_status||"Unknown")+" · "+(t.confirmed_event_count??"—")+" joined or confirmed events",diagnostics);
@@ -269,6 +277,8 @@ class HotTubManagerCard extends HTMLElement {
       this.node("small","Spa communication: "+(t.spa_status||"Unknown")+" · packet age "+fmt(t.spa_packet_age,"s"),diagnostics);
       this.node("small","Physical setpoint: "+fmt(t.spa_physical_target," °C")+" · HA agreement: "+(t.spa_target_agreement||"Unknown"),diagnostics);
       this.node("small","Thermal source: "+(t.spa_thermal_source||"Unknown")+" · native mode: "+(t.spa_native_mode||"Unknown"),diagnostics);
+      const thermalEvidence={packet_numeric:"Numeric packet fields (not proof of a new probe sample)",packet_water_unknown:"Water temperature unknown",packet_heating_unknown:"Heater state unknown",legacy_entity:"Legacy entity evidence only",unavailable:"Unavailable"};
+      this.node("small","Thermal evidence: "+(thermalEvidence[t.spa_thermal_status]||"Not reported"),diagnostics,"muted");
       if(t.validation_source==="packet")this.node("small","Legacy validation retained: "+(t.legacy_validation_cooling_count??0)+" cooling / "+(t.legacy_validation_heating_count??0)+" heating windows",diagnostics,"muted");
       if(t.hysteresis_source==="packet")this.node("small","Legacy switching retained: "+(t.legacy_hysteresis_start_count??0)+" starts / "+(t.legacy_hysteresis_stop_count??0)+" stops",diagnostics,"muted");
       const connection=t.spa_connection;

@@ -41,3 +41,17 @@ class SpaTests(unittest.IsolatedAsyncioTestCase):
     async def test_missing(self):
         self.frame=None
         self.assertFalse((await self.t.read()).available)
+    async def test_automatic_final_packet_requires_numeric_thermal_fields(self):
+        self.frame=replace(self.frame,native_mode="ready",thermal_supported=True,
+                           water=37.5,heating=False)
+        self.assertEqual((await self.t.read()).water,37.5)
+        for change in ({"water":None},{"heating":None},{"thermal_supported":False},
+                       {"native_mode":"rest"},{"water":float("nan")},{"water":True}):
+            original=self.frame
+            self.frame=replace(original,**change)
+            with self.assertRaises(ValueError):
+                await self.t.set_temperature(38.5,require_thermal=True)
+            self.frame=original
+        self.assertEqual(self.writes,[])
+        await self.t.set_temperature(38.5,require_thermal=True)
+        self.assertEqual(self.writes,[38.5])
