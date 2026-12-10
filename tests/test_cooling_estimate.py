@@ -84,3 +84,21 @@ class CoolingEstimateTests(unittest.TestCase):
         self.assertIsNotNone(self.step(160,False)["estimated_water"])
         self.assertIsNone(self.step(190,False,33)["estimated_water"])
         self.assertIsNone(self.step(220,False,None)["estimated_water"])
+
+    def test_numeric_report_in_first_off_packet_can_anchor(self):
+        self.step(100,True,None)
+        self.step(130,True,None)
+        r=self.step(160,False,37)
+        self.assertEqual(r["estimated_water"],37)
+        self.assertEqual(r["estimated_water_age"],0)
+        self.assertEqual(self.step(190,False,37)["estimated_water_age"],30)
+
+    def test_unsettled_cycle_cannot_anchor_from_off_packet(self):
+        self.step(100,True,None)
+        self.assertIsNone(self.step(130,False,37)["estimated_water"])
+
+    def test_changed_numeric_off_report_renews_anchor_only_once(self):
+        self.anchor()
+        r=self.step(160,False,36.5)
+        self.assertEqual(r["estimated_water"],36.5)
+        self.assertEqual(self.step(190,False,36.5)["estimated_water_age"],30)
