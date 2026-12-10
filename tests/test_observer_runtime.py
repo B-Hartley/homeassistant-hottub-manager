@@ -199,3 +199,25 @@ class ObserverRuntimeTests(unittest.IsolatedAsyncioTestCase):
         result = await self.refresh(30)
         self.assertEqual(result["spa_status"], "fresh_high_range")
         self.assertEqual(result["spa_connection"]["status"], "error")
+
+    async def test_packet_thermal_evidence_overrides_cached_entity(self):
+        self.client.raw.update(water=37.5,heating=False)
+        result=await self.refresh(water=36)
+        self.assertEqual(result["water"],37.5)
+        self.assertIs(result["heating"],False)
+        self.assertEqual(result["spa_thermal_source"],"packet")
+        self.assertEqual(self.observer.collector.samples[-1].water,37.5)
+        self.assertFalse(self.observer.collector.samples[-1].heating)
+
+    async def test_explicit_unknown_packet_temperature_never_uses_cache(self):
+        self.client.raw.update(water=None,heating=True)
+        result=await self.refresh(water=36)
+        self.assertIsNone(result["water"])
+        self.assertEqual(self.observer.collector.samples,[])
+        self.assertEqual(result["spa_thermal_source"],"packet")
+
+    async def test_legacy_client_remains_compatible(self):
+        result=await self.refresh(water=36)
+        self.assertEqual(result["spa_thermal_source"],"legacy_entity")
+        self.assertEqual(result["water"],36)
+        self.assertTrue(result["heating"])

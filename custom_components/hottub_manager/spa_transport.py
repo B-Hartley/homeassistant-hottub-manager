@@ -21,6 +21,9 @@ class Frame:
     range_name: str
     pump1: str|None=None
     pump2: str|None=None
+    water: float|None=None
+    heating: bool|None=None
+    thermal_supported: bool=False
 
 def reading(frame,now,max_age=10):
     if frame is None:

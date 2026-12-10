@@ -26,7 +26,13 @@ def decode_frame(raw):
         # Optional for older Spa Client releases; absent/invalid is unknown.
         pumps=tuple(raw.get(key) if raw.get(key) in ("Off","Low","High") else None
                     for key in ("pump1","pump2"))
-        return Frame(seq,received,target,minimum,maximum,connected,scale,range_name,*pumps)
+        supported="water" in raw or "heating" in raw
+        water=raw.get("water")
+        water=water if type(water) in (int,float) and 20<=water<=42 and isfinite(water) else None
+        heating=raw.get("heating")
+        heating=heating if type(heating) is bool else None
+        return Frame(seq,received,target,minimum,maximum,connected,scale,range_name,*pumps,
+                     water,heating,supported)
     except (KeyError,TypeError,ValueError):
         return None
 

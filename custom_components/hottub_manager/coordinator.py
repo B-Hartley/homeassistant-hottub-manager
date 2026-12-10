@@ -149,6 +149,8 @@ class Observer(DataUpdateCoordinator):
         water=numeric(source.attributes.get("current_temperature")) if available else None
         requested=numeric(source.attributes.get("temperature")) if available else None
         physical=observe(await self.spa_frames(),monotonic(),requested)
+        if physical["spa_thermal_source"]=="packet":
+            water=physical["spa_physical_water"]
         physical["spa_connection"]=self.spa_frames.connection_diagnostics()
         ambient=outside_temperature(self.hass.states,config.get("outside"))
         now=dt_util.now()
@@ -173,6 +175,8 @@ class Observer(DataUpdateCoordinator):
         activity=classify(signals,self.previously_occupied)
         profile="closed" if signals.lid=="closed" and signals.jets is False else observed_profile(signals).value
         heating=source.state=="heat" if available and source.state in ("heat","off") else None
+        if physical["spa_thermal_source"]=="packet":
+            heating=physical["spa_physical_heating"]
         # Collect only when the user explicitly opts in and has mapped the cover and jets.
         # The source must report actual heater activity via its mode (Spa Client semantics).
         sample=None
