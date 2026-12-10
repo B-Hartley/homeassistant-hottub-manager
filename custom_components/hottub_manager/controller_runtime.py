@@ -43,6 +43,11 @@ class ControllerRuntime:
             self.gate.disarm()
             return await self.supervised.execute(actor,token)
 
+    async def cancel(self):
+        async with self.lock:
+            self.gate.disarm()
+            await self.supervised.cancel()
+
     async def inspect_recovery(self):
         async with self.lock:
             if self.closed:

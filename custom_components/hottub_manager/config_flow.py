@@ -101,7 +101,7 @@ class ScheduleOptions(config_entries.OptionsFlow):
         return self._form(entry,current,errors)
 
     def _save(self,entry,user_input,updated,settings,inventory):
-            return self.async_create_entry(title="",data={**entry.options,**updated,**inventory,"schedule":settings,"octopus_repeating":user_input["octopus_repeating"],"outage_inverted":user_input["outage_inverted"],"auto_extend":user_input["auto_extend"],"auto_finish":user_input["auto_finish"],"fixed_rates_confirmed":user_input["fixed_rates_confirmed"],"currency":user_input["currency"],**{k:user_input.get(k) for k in BINDINGS},"cheap_rate":user_input["cheap_rate"],"standard_rate":user_input["standard_rate"],"heater_power":user_input["heater_power"],"activity_bindings":{key:user_input[key] for key in (*BINARY_FIELDS,"lid","jets_second") if user_input.get(key)}})
+            return self.async_create_entry(title="",data={**entry.options,**updated,**inventory,"schedule":settings,"supervised_test_enabled":user_input.get("supervised_test_enabled") is True,"octopus_repeating":user_input["octopus_repeating"],"outage_inverted":user_input["outage_inverted"],"auto_extend":user_input["auto_extend"],"auto_finish":user_input["auto_finish"],"fixed_rates_confirmed":user_input["fixed_rates_confirmed"],"currency":user_input["currency"],**{k:user_input.get(k) for k in BINDINGS},"cheap_rate":user_input["cheap_rate"],"standard_rate":user_input["standard_rate"],"heater_power":user_input["heater_power"],"activity_bindings":{key:user_input[key] for key in (*BINARY_FIELDS,"lid","jets_second") if user_input.get(key)}})
     def _form(self,entry,current,errors):
         return self.async_show_form(step_id="init",data_schema=vol.Schema({
             vol.Required("thermostat",default=current["thermostat"]):selector.EntitySelector(selector.EntitySelectorConfig(domain="climate")),
@@ -118,6 +118,7 @@ class ScheduleOptions(config_entries.OptionsFlow):
                 selector.EntitySelector(selector.EntitySelectorConfig(domain=["automation","script"],multiple=True)),
             # Do not carry a prior attestation forward implicitly on options edits.
             vol.Required("commissioning_inventory_reviewed",default=False):bool,
+            vol.Required("supervised_test_enabled",default=False):bool,
             vol.Required("octopus_repeating",default=entry.options.get("octopus_repeating",False)):bool,
             vol.Required("outage_inverted",default=entry.options.get("outage_inverted",False)):bool,
             vol.Required("auto_extend",default=entry.options.get("auto_extend",False)):bool,

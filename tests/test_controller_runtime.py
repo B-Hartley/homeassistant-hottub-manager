@@ -105,3 +105,10 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         await close
         self.assertFalse(await self.journal.pending())
         self.assertEqual(self.transport.sent,[35.5])
+
+    async def test_cancel_revokes_permit_without_writing(self):
+        permit=await self.runtime.prepare("admin",35.5)
+        await self.runtime.cancel()
+        self.assertEqual((await self.runtime.execute("admin",permit.token)).status,"invalid_permit")
+        self.assertFalse(self.gate.armed)
+        self.assertEqual(self.transport.sent,[])

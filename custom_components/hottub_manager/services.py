@@ -19,6 +19,36 @@ SCHEMA=vol.Schema({
 })
 
 def register(hass):
+    async def supervised_test(call):
+        from .ha_supervised_evidence import administrator
+        actor=call.context.user_id
+        if not await administrator(hass,actor):
+            raise Unauthorized()
+        data=dict(call.data)
+        entry=hass.config_entries.async_get_entry(data.pop("entry_id"))
+        if entry is None or entry.domain!=DOMAIN or entry.state!=ConfigEntryState.LOADED:
+            raise HomeAssistantError("Hot Tub Manager entry is not loaded")
+        owner=getattr(entry.runtime_data,"controller_owner",None)
+        if owner is None:
+            raise HomeAssistantError("Controller unavailable")
+        command=data.pop("command")
+        confirmed=data.pop("confirm",False)
+        from .supervised_request import validate_request
+        try:
+            validate_request(command,data,confirmed)
+            return await owner.supervised_action(actor,command,**data)
+        except PermissionError as err:
+            raise Unauthorized() from err
+        except (ValueError,RuntimeError,KeyError) as err:
+            raise HomeAssistantError(str(err)) from err
+    hass.services.async_register(DOMAIN,"supervised_test",supervised_test,
+        schema=vol.Schema({vol.Required("entry_id"):cv.string,
+            vol.Required("command"):vol.In(("prepare","execute","cancel","inspect_recovery","review_recovery")),
+            vol.Optional("target"):vol.All(vol.Coerce(float),vol.Range(min=28,max=40)),
+            vol.Optional("token"):cv.string,vol.Optional("operation"):cv.string,
+            vol.Optional("confirm",default=False):bool}),
+        supports_response=SupportsResponse.ONLY)
+
     async def history_import(call):
         user=await hass.auth.async_get_user(call.context.user_id) if call.context.user_id else None
         if user is None or not user.is_admin:

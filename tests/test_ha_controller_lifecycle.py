@@ -120,3 +120,29 @@ class OwnerTests(unittest.IsolatedAsyncioTestCase):
         await self.owner.close()
         result=await self.owner.diagnostics("admin",lambda:datetime.now(timezone.utc))
         self.assertIn("Controller closed",result["checks"]["controller"])
+
+    async def test_supervised_action_disabled_by_default(self):
+        self.owner.hass=SimpleNamespace(auth=SimpleNamespace(
+            async_get_user=AsyncMock(return_value=SimpleNamespace(is_admin=True,is_active=True))))
+        for command,data in (("prepare",{"target":35.5}),("execute",{"token":"old"})):
+            with self.assertRaisesRegex(ValueError,"disabled"):
+                await self.owner.supervised_action("admin",command,**data)
+        self.transport_factory.assert_not_called()
+
+    async def test_supervised_action_requires_active_admin_even_for_cancel(self):
+        self.owner.hass=SimpleNamespace(auth=SimpleNamespace(
+            async_get_user=AsyncMock(return_value=SimpleNamespace(is_admin=True,is_active=False))))
+        self.owner.entry.options["supervised_test_enabled"]=True
+        with self.assertRaises(PermissionError):
+            await self.owner.supervised_action("admin","prepare",target=35.5)
+        with self.assertRaises(PermissionError):
+            await self.owner.supervised_action("admin","cancel")
+        self.transport_factory.assert_not_called()
+
+    async def test_enabled_action_cannot_execute_old_token_without_runtime(self):
+        self.owner.hass=SimpleNamespace(auth=SimpleNamespace(
+            async_get_user=AsyncMock(return_value=SimpleNamespace(is_admin=True,is_active=True))))
+        self.owner.entry.options["supervised_test_enabled"]=True
+        result=await self.owner.supervised_action("admin","execute",token="old")
+        self.assertEqual(result["status"],"invalid_permit")
+        self.transport_factory.assert_not_called()

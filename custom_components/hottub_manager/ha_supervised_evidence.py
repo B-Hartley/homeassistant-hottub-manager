@@ -112,15 +112,18 @@ async def administrator(hass,actor):
     user=await hass.auth.async_get_user(actor)
     return bool(user is not None and user.is_admin is True and user.is_active is True)
 
-async def supervised_evidence(hass,entry,transport,actor,now):
+async def supervised_evidence(hass,entry,transport,actor,now,*,grid_reader=None):
     """Re-read evidence on each authorization; unknowns fail closed."""
     try:
         admin=await administrator(hass,actor)
         if not admin:
             return Evidence(False,False,False,False,False,False)
         entity=source_config(entry)["thermostat"]
+        # Finish the grid query before taking the final physical reading.
+        grid_sample=await grid_reader() if grid_reader is not None else None
+        admin=await administrator(hass,actor)
         physical=await transport.read()
-        evidence,_=evidence_report(hass.states,entry.options,entity,physical,admin,now())
+        evidence,_=evidence_report(hass.states,entry.options,entity,physical,admin,now(),grid_sample=grid_sample)
         return evidence
     except Exception:
         return Evidence(False,False,False,False,False,False)
