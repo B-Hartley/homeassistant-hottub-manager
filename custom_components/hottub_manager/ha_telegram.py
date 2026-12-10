@@ -25,6 +25,7 @@ class TelegramPlanner:
         self.options=runtime_options(entry.options)
         self.enabled,self.entity,self.allowed=normalize_options(entry.options)
         self.binding=None
+        self.source_identity=None
         self.remove=None
         self.inbound=None
         self.closed=False
@@ -47,6 +48,9 @@ class TelegramPlanner:
             return None
         bot_id=bot.id
         if type(bot_id) is not int or bot_id<=0:
+            return None
+        identity=(entry.entry_id,bot_id)
+        if self.source_identity is not None and identity!=self.source_identity:
             return None
         chats={sub.data.get("chat_id") for sub in entry.subentries.values()}
         if not all(chat in chats for chat,_ in self.allowed):
@@ -94,6 +98,7 @@ class TelegramPlanner:
                 self.status="bot_already_claimed"
                 return
             from homeassistant.components.telegram_bot.helpers import signal
+            self.source_identity=(binding[0].entry_id,binding[2])
             self.binding=binding
             self.inbound=Inbound(binding[0].entry_id,binding[2],self.allowed)
             owners[binding[2]]=self

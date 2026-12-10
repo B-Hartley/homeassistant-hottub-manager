@@ -15,6 +15,8 @@ class SessionStore:
             data=await self.storage.async_load()
             if data is not None:
                 self.state=decode(data)
+            elif self.save_uncertain or self.state.revision!=0:
+                raise ValueError("Missing session history after storage change")
             self.save_uncertain=False
             return self.state
 

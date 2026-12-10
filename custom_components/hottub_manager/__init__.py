@@ -18,9 +18,14 @@ async def async_setup_entry(hass, entry):
     try:
         await hass.config_entries.async_forward_entry_setups(entry, ["sensor"])
         if getattr(entry,"options",{}).get("telegram_planner_enabled") is True:
-            from .ha_telegram import TelegramPlanner
-            observer.telegram_planner=TelegramPlanner(hass,entry,observer)
-            observer.telegram_planner.reconcile()
+            try:
+                from .ha_telegram import TelegramPlanner
+                observer.telegram_planner=TelegramPlanner(hass,entry,observer)
+                observer.telegram_planner.reconcile()
+            except Exception:
+                # An optional bot adapter cannot prevent thermal observation.
+                # Never log raw bot errors (they can include credentials).
+                observer.telegram_setup_status="adapter_unavailable"
         entry.async_on_unload(entry.add_update_listener(_reload_options))
     except BaseException:
         telegram=getattr(observer,"telegram_planner",None)

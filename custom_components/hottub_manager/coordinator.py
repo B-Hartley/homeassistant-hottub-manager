@@ -62,6 +62,7 @@ class Observer(DataUpdateCoordinator):
         self.entry=entry
         self.target_program=None
         self.telegram_planner=None
+        self.telegram_setup_status="disabled"
         self.loaded_runtime_options=runtime_options(entry.options)
         self.spa_frames=create_frame_provider(hass,source_config(entry)['thermostat'])
         self.mutation_lock=asyncio.Lock()
@@ -181,14 +182,14 @@ class Observer(DataUpdateCoordinator):
                 await self.session_store.command(command,now.timestamp(),recurring,state.revision,
                     enabled=True,fresh=True,blocked=False,id=active.id,
                     occupied=evidence.occupied,confirmed_finish=evidence.finished)
-            except ValueError:
-                # Cap reached or conflicting booking: retain existing plan.
+            except (ValueError,RuntimeError,OSError):
+                # Cap reached, conflicting booking or uncertain storage: retain existing plan.
                 return
 
     async def current_target_program(self):
         """No stale program survives a session edit or a source option change."""
         p=self.target_program
-        if (p is None or not p.usable(monotonic())
+        if (self.session_store.save_uncertain or p is None or not p.usable(monotonic())
                 or self.entry.options.get("schedule_revision",0)!=p.schedule_revision
                 or self.session_store.state.revision!=p.session_revision
                 or runtime_options(self.entry.options)!=self.loaded_runtime_options
