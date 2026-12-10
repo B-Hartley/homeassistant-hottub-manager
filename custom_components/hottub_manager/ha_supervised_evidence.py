@@ -7,7 +7,7 @@ No state changes or service calls occur here.
 """
 from math import isfinite
 from time import monotonic
-from .automatic_evidence import read_evidence,source_evidence
+from .automatic_evidence import read_evidence,source_evidence,activity_source
 from .grid_inputs import read_grid
 from .event_inputs import read_events,active_down,control_events,Feed
 from .actuator import valid
@@ -80,10 +80,10 @@ def grid_clear(states,options,now):
 def evidence_report(states,options,entity,physical,admin,now,*,grid_sample=None):
     """Shared read-only explanation of the same conditions used for authorization."""
     bindings=options.get("activity_bindings",{})
-    activity=read_evidence(states,bindings,now)
-    sources={}
-    for key,source in (("people",bindings.get("people")),("lid",bindings.get("lid")),
-                       ("outage",options.get("outage_entity")),("power_down",options.get("power_down_entity"))):
+    atomic=options.get("activity_evidence_bindings",{})
+    activity=read_evidence(states,bindings,now,atomic_bindings=atomic)
+    sources={key:activity_source(states,bindings,atomic,key,now)[1] for key in ("people","lid")}
+    for key,source in (("outage",options.get("outage_entity")),("power_down",options.get("power_down_entity"))):
         _,reason,age=source_evidence(states,source,now)
         sources[key]={"entity":source,"status":reason,"age_seconds":age}
     if verified_grid_sample(grid_sample,options.get("outage_entity"),options):

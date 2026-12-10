@@ -164,3 +164,29 @@ class EvidenceTests(unittest.IsolatedAsyncioTestCase):
         for mode in (None,"rest","ready_in_rest","hold","standby","priming","unknown"):
             self.transport.read.return_value=replace(original,native_mode=mode)
             self.assertFalse((await self.evidence()).clear)
+
+
+    async def test_atomic_evidence_source_agreement_and_no_cached_fallback(self):
+        import json
+        for key in ("binary_sensor.people","sensor.lid"):
+            self.states[key].attributes={}
+        self.options["activity_evidence_bindings"]={"people":"sensor.people_frame","lid":"sensor.lid_frame"}
+        def packet(kind,value,at=None):
+            return SimpleNamespace(state=json.dumps({"v":1,"kind":kind,"value":value,
+                "at":self.now.timestamp() if at is None else at}),attributes={})
+        self.states["sensor.people_frame"]=packet("occupancy","off")
+        self.states["sensor.lid_frame"]=packet("classification","Closed")
+        self.assertTrue((await self.evidence()).clear)
+        _,report=evidence_report(self.states,self.options,"climate.spa",
+                                  self.transport.read.return_value,True,self.now)
+        self.assertEqual(report["sources"]["lid"]["method"],"atomic_frame")
+        self.assertEqual(report["sources"]["people"]["entity"],"sensor.people_frame")
+        # Even a fresh ordinary source timestamp cannot substitute for a bad
+        # explicitly selected frame feed.
+        self.states["sensor.lid"].attributes={"source_updated_at":self.now}
+        self.states["sensor.lid_frame"]=packet("classification","unknown")
+        self.assertFalse((await self.evidence()).clear)
+        self.states["sensor.lid_frame"]=packet("classification","Open")
+        self.assertFalse((await self.evidence()).clear)
+        self.states["sensor.lid_frame"]=packet("classification","Closed",self.now.timestamp()-91)
+        self.assertFalse((await self.evidence()).clear)

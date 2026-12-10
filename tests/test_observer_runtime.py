@@ -342,3 +342,33 @@ class ObserverRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(outcome.status,"duplicate")
         self.assertEqual(store.state.revision,1)
         self.hass.services.async_call.assert_not_awaited()
+
+
+    async def test_atomic_frame_sources_enable_only_qualified_advisory_finish(self):
+        import json
+        from custom_components.hottub_manager.schedule import Occurrence
+        begin=self.now
+        self.observer.recurring=lambda now:[Occurrence("test",begin,begin+timedelta(minutes=15),38.5)]
+        self.entry.options.update(auto_finish=True,activity_evidence_bindings={
+            "people":"sensor.people_frame","lid":"sensor.lid_frame"})
+        self.client.raw.update(water=38.5,heating=False,native_mode="ready",pump1="Off",pump2="Off")
+        for seconds in range(0,421,30):
+            stamp=(begin+timedelta(seconds=seconds)).timestamp()
+            occupied=seconds<=60
+            people="on" if occupied else "off"
+            lid="open" if occupied else "closed"
+            self.hass.states["binary_sensor.people"].state=people
+            self.hass.states["sensor.lid"].state=lid
+            for key,kind,value in (("people","occupancy",people),("lid","classification",lid)):
+                # Break the closed-lid continuity with an unverified
+                # classification after 120 seconds. No fallback.
+                if key=="lid" and seconds==180:
+                    value="unknown"
+                self.hass.states["sensor."+key+"_frame"]=SimpleNamespace(
+                    state=json.dumps({"v":1,"kind":kind,"at":stamp,"value":value}),attributes={})
+            result=await self.refresh(seconds,38.5)
+            if seconds<=360:
+                self.assertEqual(result["session_revision"],0)
+        self.assertEqual(result["session_revision"],1)
+        self.assertNotEqual(result["session_status"],"active")
+        self.hass.services.async_call.assert_not_awaited()

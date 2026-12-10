@@ -76,7 +76,9 @@
           "maintenance_logging_enabled": "Enable local maintenance logging after reviewing legacy reminder migration (does not press existing buttons)",
           "telegram_planner_enabled": "Enable separate /htm Telegram planner commands (no physical control; review existing handlers first)",
           "telegram_source": "Telegram bot event or notify entity",
-          "telegram_allowed_pairs": "Allowed chat_id:sender_id pairs, one per line"
+          "telegram_allowed_pairs": "Allowed chat_id:sender_id pairs, one per line",
+          "verified_people_source": "Optional source-frame occupancy JSON sensor (requires verified producer)",
+          "verified_lid_source": "Optional source-frame lid classification JSON sensor (requires verified producer)"
         }
       }
     },
@@ -89,7 +91,8 @@
       "invalid_preferences": "Check temperature preferences and existing schedule or booking targets",
       "invalid_inventory": "Select existing automation/script entities without duplicates. A reviewed inventory must include an automation.",
       "invalid_maintenance": "Select distinct existing input buttons and valid reminder intervals.",
-      "invalid_telegram": "Select a Telegram bot entity and valid, explicit chat/sender pairs."
+      "invalid_telegram": "Select a Telegram bot entity and valid, explicit chat/sender pairs.",
+      "invalid_frame_evidence": "Select distinct MQTT evidence sensors and their corresponding ordinary activity entities."
     }
   }
 }

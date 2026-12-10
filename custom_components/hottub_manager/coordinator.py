@@ -174,7 +174,8 @@ class Observer(DataUpdateCoordinator):
                      or feed.status not in ("fresh","not_configured")
                      or active_down(Feed(control_events(feed.events),feed.status),now))
             evidence=read_evidence(self.hass.states,options.get("activity_bindings",{}),now,
-                                   physical_pumps=(physical.get("spa_physical_pump1"),physical.get("spa_physical_pump2")))
+                                   physical_pumps=(physical.get("spa_physical_pump1"),physical.get("spa_physical_pump2")),
+                                   atomic_bindings=options.get("activity_evidence_bindings",{}))
             command=self.automatic_evidence.update(now,active,evidence,blocked)
             if not command or options.get(command) is not True:
                 return
