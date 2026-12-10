@@ -88,3 +88,10 @@ class FrameTests(unittest.IsolatedAsyncioTestCase):
         for value,expected in (("ready","ready"),("hold","hold"),("bad","unknown"),(None,"unknown"),([], "unknown")):
             c.raw["native_mode"]=value
             self.assertEqual(decode_frame(c.raw).native_mode,expected)
+
+    async def test_circulation_is_optional_and_boolean_only(self):
+        c=Client()
+        self.assertIsNone(decode_frame(c.raw).circulation)
+        for value in (True,False,None,0,1,"on"):
+            c.raw["circulation"]=value
+            self.assertIs(decode_frame(c.raw).circulation,value if type(value) is bool else None)
