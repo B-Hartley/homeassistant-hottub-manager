@@ -6,6 +6,7 @@ last_reported alone does not demonstrate device freshness.
 from dataclasses import dataclass
 from datetime import datetime
 from .activity_inputs import normalize_binary,normalize_lid,combine_jets
+from .frame_evidence import read_packet
 
 def source_evidence(states,entity,now,max_age=90):
     """Return value, reason and age using only a source-provided timestamp."""
@@ -55,12 +56,22 @@ def packet_jets(pumps):
     return combine_jets(True if value in ("Low","High") else False if value=="Off" else None
                         for value in pumps)
 
-def read_evidence(states,bindings,now,*,physical_pumps=None):
+def activity_source(states,bindings,atomic_bindings,role,now):
+    entity=(atomic_bindings or {}).get(role)
+    if entity:
+        value,reason,age=read_packet(states,entity,role,bindings.get(role),now)
+        return value,{"entity":entity,"status":reason,"age_seconds":age,"method":"atomic_frame"}
+    entity=bindings.get(role)
+    value,reason,age=source_evidence(states,entity,now)
+    return value,{"entity":entity,"status":reason,"age_seconds":age}
+
+def read_evidence(states,bindings,now,*,physical_pumps=None,atomic_bindings=None):
     jets=(packet_jets(physical_pumps) if physical_pumps is not None else
           combine_jets(normalize_binary(fresh_value(states,bindings.get(key),now))
                        for key in ("jets","jets_second") if bindings.get(key)))
-    return Evidence(normalize_binary(fresh_value(states,bindings.get("people"),now)),
-                    normalize_lid(fresh_value(states,bindings.get("lid"),now)),jets)
+    people,_=activity_source(states,bindings,atomic_bindings,"people",now)
+    lid,_=activity_source(states,bindings,atomic_bindings,"lid",now)
+    return Evidence(normalize_binary(people),normalize_lid(lid),jets)
 
 class AutomaticEvidence:
     def __init__(self):

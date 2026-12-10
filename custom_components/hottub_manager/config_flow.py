@@ -64,6 +64,12 @@ class ScheduleOptions(config_entries.OptionsFlow):
         if user_input is not None:
             try:
                 updated=preferences(user_input)
+                atomic={key:user_input['verified_'+key+'_source'] for key in ('people','lid') if user_input.get('verified_'+key+'_source')}
+                if len(set(atomic.values()))!=len(atomic) or any(
+                    not isinstance(e,str) or not e.startswith('sensor.') or not user_input.get(key)
+                    or e==user_input.get(key) or (source:=er.async_get(self.hass).async_get(e)) is None or source.platform!='mqtt'
+                    for key,e in atomic.items()):
+                    errors['base']='invalid_frame_evidence'
                 try:
                     telegram={"telegram_planner_enabled":user_input.get("telegram_planner_enabled",False),
                         "telegram_source":user_input.get("telegram_source"),
@@ -114,13 +120,13 @@ class ScheduleOptions(config_entries.OptionsFlow):
                     if any(b.end>now.timestamp() and b.target<minimum for b in observer.session_store.state.bookings):
                         raise ValueError("Existing booking below new minimum")
                     if not errors:
-                        return self._save(entry,user_input,updated,settings,inventory,maintenance,telegram)
+                        return self._save(entry,user_input,updated,settings,inventory,maintenance,telegram,atomic)
             except (ValueError,TypeError,KeyError):
                 errors["base"]="invalid_preferences"
         return self._form(entry,current,errors)
 
-    def _save(self,entry,user_input,updated,settings,inventory,maintenance,telegram):
-            return self.async_create_entry(title="",data={**entry.options,**updated,**inventory,**maintenance,**telegram,"schedule":settings,"supervised_test_enabled":user_input.get("supervised_test_enabled") is True,"octopus_repeating":user_input["octopus_repeating"],"outage_inverted":user_input["outage_inverted"],"auto_extend":user_input["auto_extend"],"auto_finish":user_input["auto_finish"],"fixed_rates_confirmed":user_input["fixed_rates_confirmed"],"currency":user_input["currency"],**{k:user_input.get(k) for k in BINDINGS},"cheap_rate":user_input["cheap_rate"],"standard_rate":user_input["standard_rate"],"heater_power":user_input["heater_power"],"activity_bindings":{key:user_input[key] for key in (*BINARY_FIELDS,"lid","jets_second") if user_input.get(key)}})
+    def _save(self,entry,user_input,updated,settings,inventory,maintenance,telegram,atomic):
+            return self.async_create_entry(title="",data={**entry.options,**updated,**inventory,**maintenance,**telegram,"activity_evidence_bindings":atomic,"schedule":settings,"supervised_test_enabled":user_input.get("supervised_test_enabled") is True,"octopus_repeating":user_input["octopus_repeating"],"outage_inverted":user_input["outage_inverted"],"auto_extend":user_input["auto_extend"],"auto_finish":user_input["auto_finish"],"fixed_rates_confirmed":user_input["fixed_rates_confirmed"],"currency":user_input["currency"],**{k:user_input.get(k) for k in BINDINGS},"cheap_rate":user_input["cheap_rate"],"standard_rate":user_input["standard_rate"],"heater_power":user_input["heater_power"],"activity_bindings":{key:user_input[key] for key in (*BINARY_FIELDS,"lid","jets_second") if user_input.get(key)}})
     def _form(self,entry,current,errors):
         try:
             maintenance_sources,maintenance_days,maintenance_enabled=maintenance_options(entry.options)
@@ -142,6 +148,8 @@ class ScheduleOptions(config_entries.OptionsFlow):
             # Do not carry a prior attestation forward implicitly on options edits.
             vol.Required("commissioning_inventory_reviewed",default=False):bool,
             vol.Required("supervised_test_enabled",default=False):bool,
+            **{vol.Optional("verified_"+k+"_source",**({"default":entry.options["activity_evidence_bindings"][k]} if k in entry.options.get("activity_evidence_bindings",{}) else {})):
+                selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor",integration="mqtt")) for k in ("people","lid")},
             vol.Required("telegram_planner_enabled",default=False):bool,
             vol.Optional("telegram_source",**({"default":entry.options["telegram_source"]} if entry.options.get("telegram_source") else {})):
                 selector.EntitySelector(selector.EntitySelectorConfig(domain=["event","notify"],integration="telegram_bot")),
