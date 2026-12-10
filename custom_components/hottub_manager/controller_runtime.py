@@ -13,13 +13,14 @@ class ControllerRuntime:
         self.closed=False
         self.lock=asyncio.Lock()
         self.generation=0
+        self.active_generation=None
         self.supervised=SupervisedTest(transport,journal,self._evidence,clock)
         self.evidence=evidence
         self.journal=journal
 
     async def _evidence(self,actor):
         generation=self.generation
-        if self.closed:
+        if self.closed or generation!=self.active_generation:
             return None
         result=await self.evidence(actor)
         return result if not self.closed and generation==self.generation else None
@@ -30,22 +31,32 @@ class ControllerRuntime:
                 raise RuntimeError("Controller closed")
             self.gate.disarm()
             generation=self.generation
-            permit=await self.supervised.prepare(actor,target)
-            if self.closed or generation!=self.generation:
-                await self.supervised.cancel()
-                raise RuntimeError("Controller revoked")
-            return permit
+            self.active_generation=generation
+            try:
+                permit=await self.supervised.prepare(actor,target)
+                if self.closed or generation!=self.generation:
+                    await self.supervised.cancel()
+                    raise RuntimeError("Controller revoked")
+                return permit
+            finally:
+                self.active_generation=None
 
     async def execute(self,actor,token):
         async with self.lock:
             if self.closed:
                 return Result("controller_closed")
             self.gate.disarm()
-            return await self.supervised.execute(actor,token)
+            self.active_generation=self.generation
+            try:
+                return await self.supervised.execute(actor,token)
+            finally:
+                self.active_generation=None
 
     async def cancel(self):
+        # Revoke an in-flight authorization before waiting for its lock.
+        self.generation+=1
+        self.gate.disarm()
         async with self.lock:
-            self.gate.disarm()
             await self.supervised.cancel()
 
     async def inspect_recovery(self):

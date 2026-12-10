@@ -58,3 +58,8 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         p=await self.test.prepare("admin",35.5)
         await self.test.cancel()
         self.assertEqual((await self.test.execute("admin",p.token)).status,"invalid_permit")
+
+    async def test_non_ascii_token_is_rejected_without_exception(self):
+        await self.test.prepare("admin",35.5)
+        self.assertEqual((await self.test.execute("admin","\u2603")).status,"invalid_permit")
+        self.assertEqual(self.transport.sent,[])

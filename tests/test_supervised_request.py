@@ -11,7 +11,7 @@ class RequestTests(unittest.TestCase):
         for command,data in (("execute",{}),("prepare",{"target":35.5,"token":"x"}),
                              ("cancel",{"target":35.5}),("prepare",{"target":35.2}),
                              ("prepare",{"target":True}),("execute",{"token":""}),
-                             ("execute",{"token":"x"*129}),("prepare",{"target":float("nan")})):
+                             ("execute",{"token":"x"*129}),("execute",{"token":"\u2603"}),("prepare",{"target":float("nan")})):
             with self.subTest(command=command,data=data),self.assertRaises(ValueError):
                 validate_request(command,data,True)
     def test_prepare_and_read_only_commands(self):

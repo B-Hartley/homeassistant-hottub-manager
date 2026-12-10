@@ -14,5 +14,5 @@ def validate_request(command,data,confirm):
         if type(target) not in (int,float) or not isfinite(target) or not 28<=target<=40 or abs(target*2-round(target*2))>1e-8:
             raise ValueError("Expected a half-degree Celsius target")
     for key in ("token","operation"):
-        if key in data and (not isinstance(data[key],str) or not 1<=len(data[key])<=128):
+        if key in data and (not isinstance(data[key],str) or not 1<=len(data[key])<=128 or not data[key].isascii()):
             raise ValueError("Invalid "+key)

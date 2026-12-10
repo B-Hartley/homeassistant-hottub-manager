@@ -146,3 +146,67 @@ class OwnerTests(unittest.IsolatedAsyncioTestCase):
         result=await self.owner.supervised_action("admin","execute",token="old")
         self.assertEqual(result["status"],"invalid_permit")
         self.transport_factory.assert_not_called()
+
+    async def test_full_owner_supervised_path_uses_real_evidence_and_single_write(self):
+        from datetime import datetime,timezone
+        from custom_components.hottub_manager.actuator import Reading
+        now=datetime.now(timezone.utc)
+        def state(value,**attrs):
+            return SimpleNamespace(state=value,attributes={"source_updated_at":now.isoformat(),**attrs})
+        self.owner.hass=SimpleNamespace(states={
+            "climate.spa":state("off",temperature=36),
+            "automation.writer":state("off",current=0),
+            "binary_sensor.outage":state("off"),
+            "binary_sensor.down":state("off"),
+            "binary_sensor.people":state("off"),
+            "sensor.lid":state("closed"),
+        },auth=SimpleNamespace(async_get_user=AsyncMock(
+            return_value=SimpleNamespace(is_admin=True,is_active=True))))
+        self.owner.entry.options.update(supervised_test_enabled=True,
+            commissioning_inventory_reviewed=True,commissioning_writers=["automation.writer"],
+            outage_entity="binary_sensor.outage",power_down_entity="binary_sensor.down",
+            activity_bindings={"people":"binary_sensor.people","lid":"sensor.lid"})
+        self.transport.read.return_value=Reading(36,26.5,40,.5,True,True,True,"Off","Off")
+        async def send(target,*,expected_before=None):
+            self.assertEqual(expected_before,36)
+            self.transport.read.return_value=Reading(target,26.5,40,.5,True,True,True,"Off","Off")
+        self.transport.set_temperature=AsyncMock(side_effect=send)
+        async def readback(operation,target):
+            return await self.transport.read()
+        self.transport.wait_readback=AsyncMock(side_effect=readback)
+        self.journal.begin=AsyncMock()
+        self.journal.complete=AsyncMock()
+        util=ModuleType("homeassistant.util")
+        dt=ModuleType("homeassistant.util.dt")
+        dt.now=lambda:now
+        util.dt=dt
+        with patch.dict(sys.modules,{util.__name__:util,dt.__name__:dt}):
+            permit=await self.owner.supervised_action("admin","prepare",target=35.5)
+            self.assertEqual(permit["status"],"prepared")
+            self.transport.set_temperature.assert_not_awaited()
+            wrong=await self.owner.supervised_action("other","execute",token=permit["token"])
+            self.assertEqual(wrong["status"],"invalid_permit")
+            self.owner.hass.states["automation.writer"].state="on"
+            denied=await self.owner.supervised_action("admin","execute",token=permit["token"])
+            self.assertEqual(denied["status"],"authorization_changed")
+            self.transport.set_temperature.assert_not_awaited()
+            self.owner.hass.states["automation.writer"].state="off"
+            permit=await self.owner.supervised_action("admin","prepare",target=35.5)
+            self.owner.entry.options["supervised_test_enabled"]=False
+            with self.assertRaises(ValueError):
+                await self.owner.supervised_action("admin","execute",token=permit["token"])
+            self.owner.entry.options["supervised_test_enabled"]=True
+            # Simulate an unrelated runtime option change while the entry reloads.
+            self.owner.entry.options["net_rate"]=3
+            denied=await self.owner.supervised_action("admin","execute",token=permit["token"])
+            self.assertEqual(denied["status"],"authorization_changed")
+            self.transport.set_temperature.assert_not_awaited()
+            del self.owner.entry.options["net_rate"]
+            permit=await self.owner.supervised_action("admin","prepare",target=35.5)
+            result=await self.owner.supervised_action("admin","execute",token=permit["token"])
+            self.assertEqual(result["status"],"acknowledged")
+            self.transport.set_temperature.assert_awaited_once_with(35.5,expected_before=36)
+            self.journal.begin.assert_awaited_once()
+            self.journal.complete.assert_awaited_once()
+            self.assertEqual((await self.owner.supervised_action("admin","execute",token=permit["token"]))["status"],"invalid_permit")
+            self.assertFalse(await self.owner.runtime.gate.permits())

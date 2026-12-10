@@ -144,3 +144,16 @@ class EvidenceTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result.clear)
         self.assertEqual(calls,["grid","physical"])
         self.assertFalse((await self.evidence()).clear)
+
+    async def test_direct_grid_sample_expires_during_evidence_collection(self):
+        from unittest.mock import patch
+        self.options["outage_inverted"]=True
+        self.states["binary_sensor.outage"].state="on"
+        del self.states["binary_sensor.outage"].attributes["source_updated_at"]
+        async def grid():
+            return {"entity":"binary_sensor.outage","method":"powerwall_direct_grid_status",
+                    "status":"fresh","age_seconds":.1}
+        with patch("custom_components.hottub_manager.ha_supervised_evidence.monotonic",side_effect=[100,106]):
+            result=await supervised_evidence(self.hass,self.entry,self.transport,"admin",
+                                             lambda:self.now,grid_reader=grid)
+        self.assertFalse(result.clear)

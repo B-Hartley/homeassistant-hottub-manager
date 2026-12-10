@@ -112,3 +112,22 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.runtime.execute("admin",permit.token)).status,"invalid_permit")
         self.assertFalse(self.gate.armed)
         self.assertEqual(self.transport.sent,[])
+
+    async def test_cancel_during_authorization_revokes_unsent_command(self):
+        permit=await self.runtime.prepare("admin",35.5)
+        entered=asyncio.Event()
+        release=asyncio.Event()
+        async def evidence(actor):
+            entered.set()
+            await release.wait()
+            return Evidence(True,True,True,True,True,True)
+        self.runtime.evidence=evidence
+        execute=asyncio.create_task(self.runtime.execute("admin",permit.token))
+        await entered.wait()
+        cancel=asyncio.create_task(self.runtime.cancel())
+        await asyncio.sleep(0)
+        self.assertFalse(cancel.done())
+        release.set()
+        self.assertEqual((await execute).status,"authorization_changed")
+        await cancel
+        self.assertEqual(self.transport.sent,[])

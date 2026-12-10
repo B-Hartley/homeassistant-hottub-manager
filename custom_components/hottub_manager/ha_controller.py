@@ -12,7 +12,7 @@ from .controller_runtime import ControllerRuntime
 from .ha_spa_frames import create_frame_provider
 from .ha_spa_transport import create_transport
 from .source_config import source_config,runtime_options
-from .ha_supervised_evidence import administrator,evidence_report,supervised_evidence
+from .ha_supervised_evidence import administrator,evidence_report,supervised_evidence,age_grid_sample
 from .spa_transport import reading
 
 async def deny(_actor):
@@ -71,6 +71,7 @@ class ControllerOwner:
                 entity=source_config(self.entry)["thermostat"]
                 if self.diagnostic_frames is None:
                     self.diagnostic_frames=create_frame_provider(self.hass,entity,follow_replacements=True)
+                grid_started=monotonic()
                 grid_sample=await self._grid_sample()
                 physical=None
                 try:
@@ -78,6 +79,7 @@ class ControllerOwner:
                     physical=reading(frame,monotonic())
                 except Exception:
                     pass
+                grid_sample=age_grid_sample(grid_sample,grid_started,monotonic())
                 _,report=evidence_report(self.hass.states,self.entry.options,entity,physical,admin,now(),grid_sample=grid_sample)
                 if self.closed:
                     report["checks"]["controller"]=["Controller closed"]
@@ -94,6 +96,7 @@ class ControllerOwner:
                 raise RuntimeError("Controller owner closed")
             if self.runtime is not None:
                 return self.runtime
+            pinned_options=runtime_options(self.entry.options)
             entity=source_config(self.entry)["thermostat"]
             frames=create_frame_provider(self.hass,entity,follow_replacements=False)
             transport=create_transport(self.hass,entity,frames,monotonic)
@@ -105,7 +108,9 @@ class ControllerOwner:
                 f"hottub_manager.{self.entry.entry_id}.commissioning"),entity,monotonic,deny)
             if self.closed:
                 raise RuntimeError("Controller owner closed")
-            pinned_options=runtime_options(self.entry.options)
+            await self.journal.pending()
+            if self.closed or runtime_options(self.entry.options)!=pinned_options:
+                raise RuntimeError("Controller configuration changed")
             def enabled():
                 return self.test_enabled() and runtime_options(self.entry.options)==pinned_options
             async def evidence(actor):
