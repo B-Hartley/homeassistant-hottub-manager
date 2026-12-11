@@ -18,3 +18,19 @@ class NormalizeTests(unittest.TestCase):
         self.assertEqual(r[-1].value,"half_open_no_jets")
     def test_units(self):
         self.assertIsNone(normalize({"a":[state("50",unit_of_measurement="°F")]},{"outside":"a"})[0].value)
+
+    def test_native_action_and_upgrade_boundary(self):
+        rows=[state("heat",current_temperature=38),
+              state("heat",current_temperature=38,hvac_action="idle"),
+              state("heat",current_temperature=38,hvac_action="idle"),
+              state("off",current_temperature=38,hvac_action="heating"),
+              state("heat",current_temperature=38),
+              state("heat",current_temperature=38,hvac_action=None)]
+        values=[x.value for x in normalize({"c":rows},{"climate":"c"}) if x.field=="heating"]
+        self.assertEqual(values,[True,None,False,True,None,None])
+
+    def test_modern_only_history(self):
+        rows=[state("heat",current_temperature=38,hvac_action="idle"),
+              state("heat",current_temperature=38,hvac_action="heating")]
+        values=[x.value for x in normalize({"c":rows},{"climate":"c"}) if x.field=="heating"]
+        self.assertEqual(values,[False,True])
