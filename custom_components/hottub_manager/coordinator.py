@@ -254,6 +254,8 @@ class Observer(DataUpdateCoordinator):
             sample=Sample(now.timestamp(),water,ambient,heating,profile)
         prior_model=self.calibration.model()
         cooling=self.cooling_estimate.update(packet_now,frame,physical,signals,ambient,prior_model)
+        held_water=cooling["spa_water_report_may_be_held"]
+        physical["spa_water_report_may_be_held"]=held_water
         validation_reading=None
         if (sample is not None and profile=="closed" and signals.jets is False
                 and physical["spa_status"]=="fresh_high_range" and physical["spa_target_agreement"]=="match"):
@@ -381,19 +383,25 @@ class Observer(DataUpdateCoordinator):
         commissioning=readiness(self.validator.summary(),audit,physical,grid,feed,event_down,
             bool(options.get('octopus_power_down_events')),advice['status'],self.hysteresis.summary(),
             maintenance_forecast=advice.get('maintenance_forecast'))
-        # A cooling estimate can extend the *display* forecast across missing
-        # packets. Never feed it into the physical program, shadow, learning,
-        # readiness checklist, or committed economic target.
+        # Use conservative display estimates for missing or possibly held
+        # idle reports; never substitute them into shadow, learning or programs.
         display_advice=advice
-        forecast_basis="reported_water" if water is not None else "unavailable"
+        forecast_basis="reported_water" if water is not None and not held_water else "unavailable"
         estimated_low=cooling.get("estimated_water_low")
-        if (water is None and session is not None and not planning_blocked
-                and not session_state.paused and estimated_low is not None and 28<=estimated_low<=40):
+        if held_water:
+            heat_at=ready_by=None
+        if ((water is None or held_water) and session is not None and not planning_blocked
+                and not session_state.paused and estimated_low is not None):
             display_advice=fallback(now,session,estimated_low,config["net_rate"],
                                     self.hass.config.time_zone,planning_events)
-            forecast_basis="estimated_cooling_lower"
-            reason="Provisional cooling estimate: planning from the lower allowance; not measured or authorized"
-            if (ambient is not None and model["loss"] is not None and model["gain"] is not None
+            usable_estimate=28<=estimated_low<=40
+            forecast_basis="estimated_cooling_lower" if usable_estimate else "unavailable"
+            reason=("Idle packet repeats the last circulation-associated temperature; "
+                    "lower provisional cooling estimate used for display only" if held_water else
+                    "Provisional cooling estimate: planning from the lower allowance; not measured or authorized")
+            if not usable_estimate:
+                reason="Cooling estimate outside planning range; water-dependent forecast withheld"
+            if (usable_estimate and ambient is not None and model["loss"] is not None and model["gain"] is not None
                     and rate_source!="native_unavailable" and power is not None and power>0
                     and (native_rates or (cheap is not None and standard is not None))):
                 try:
