@@ -102,3 +102,17 @@ class CoolingEstimateTests(unittest.TestCase):
         r=self.step(160,False,36.5)
         self.assertEqual(r["estimated_water"],36.5)
         self.assertEqual(self.step(190,False,36.5)["estimated_water_age"],30)
+
+    def test_duplicate_packet_does_not_reset_or_extend_anchor(self):
+        self.anchor()
+        first=self.step(160,False)
+        self.assertTrue(first["spa_water_report_may_be_held"])
+        self.assertEqual(self.step(160,False),first)
+        self.assertEqual(self.step(190,False)["estimated_water_age"],60)
+        self.assertIsNone(self.step(190,True)["estimated_water"])
+
+    def test_held_report_distinguished_from_missing_and_changed(self):
+        self.anchor()
+        self.assertTrue(self.step(160,False)["spa_water_report_may_be_held"])
+        self.assertFalse(self.step(190,False,None)["spa_water_report_may_be_held"])
+        self.assertFalse(self.step(220,False,36.5)["spa_water_report_may_be_held"])
