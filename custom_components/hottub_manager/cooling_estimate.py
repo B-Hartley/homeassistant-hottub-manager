@@ -25,13 +25,16 @@ class CoolingEstimate:
         self.estimate=None
         self.last=None
         self.circulation_since=None
+        self.last_output=None
 
-    def result(self,status,source=None,now=None):
+    def result(self,status,source=None,now=None,*,may_be_held=False):
         result={"cooling_estimate_status":status,"cooling_estimate_source":source,
                 "estimated_water":None,"estimated_water_low":None,"estimated_water_high":None,
-                "estimated_water_age":None,"cooling_estimate_checks":len(self.errors),
+                "estimated_water_age":None,"spa_water_report_may_be_held":False,
+                "cooling_estimate_checks":len(self.errors),
                 "cooling_estimate_mae":round(mean(abs(e) for e in self.errors),3) if self.errors else None}
         if status!="estimated" or self.anchor is None:
+            self.last_output=result.copy()
             return result
         age=now-self.anchor[0]
         # Engineering allowance for half-degree reporting, incomplete mixing
@@ -40,7 +43,9 @@ class CoolingEstimate:
         result.update(estimated_water=round(self.estimate,2),
                       estimated_water_low=round(self.estimate-margin,2),
                       estimated_water_high=round(self.estimate+margin,2),
-                      estimated_water_age=round(age,1))
+                      estimated_water_age=round(age,1),
+                      spa_water_report_may_be_held=may_be_held)
+        self.last_output=result.copy()
         return result
 
     def update(self,now,frame,physical,signals,ambient,model):
@@ -71,8 +76,18 @@ class CoolingEstimate:
             return self.result("cooling_model_unavailable",source)
         target=physical["spa_physical_target"]
         stamp=frame.received
+        water=physical.get("spa_physical_water")
         if self.last is not None:
-            previous,sequence,last_ambient,last_target,last_circ,last_source=self.last
+            previous,sequence,last_ambient,last_target,last_circ,last_source,last_water=self.last
+            if stamp==previous and frame.sequence==sequence:
+                # UI/session refreshes can reread a still-fresh physical frame.
+                # Do not integrate twice, renew an anchor, or count a comparison.
+                # Inconsistent values or changed mapped signals break continuity.
+                if (target==last_target and source==last_source and circulation==last_circ
+                        and water==last_water and self.last_output is not None):
+                    return self.last_output.copy()
+                self.reset()
+                return self.result("source_unverified",source)
             if (not 0<stamp-previous<=MAX_GAP or frame.sequence<=sequence
                     or target!=last_target or source!=last_source):
                 self.reset()
@@ -85,7 +100,7 @@ class CoolingEstimate:
                     self.estimate=midpoint+(self.estimate-midpoint)*exp(-k*(stamp-previous)/3600)
         previous_circ=self.last[4] if self.last is not None else None
         previous_stamp=self.last[0] if self.last is not None else None
-        self.last=(stamp,frame.sequence,ambient,target,circulation,source)
+        self.last=(stamp,frame.sequence,ambient,target,circulation,source,water)
         if circulation:
             if previous_circ is not True or self.circulation_since is None:
                 self.circulation_since=stamp
@@ -121,4 +136,7 @@ class CoolingEstimate:
         if number(water,28,40) and abs(water-self.estimate)>1.5:
             self.anchor=self.estimate=None
             return self.result("unexpected_temperature_change",source)
-        return self.result("estimated",source,stamp)
+        # An unchanged idle report may be retained by the spa controller.
+        # Equality alone is not proof of staleness; quantization can also explain it.
+        held=age>0 and number(water,28,40) and water==self.anchor[1]
+        return self.result("estimated",source,stamp,may_be_held=held)
