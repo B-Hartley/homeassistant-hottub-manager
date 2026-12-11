@@ -47,6 +47,10 @@ The manager must distinguish its own writes from external control. Its standby c
 
 ## 3. Heating and electricity decisions
 
+**Upstream-first, minimum complexity.** Let Spa Client and spa firmware manage communications, thermostat switching, pumps, circulation and filtration. The Manager decides when heat is useful and what temperature is needed; it does not independently regulate a heater or duplicate native firmware rules. Prefer one sustained setpoint per useful heating phase and avoid commands when the current physical target already matches. Keep the existing scheduler, planner and one serialized writer.
+
+Ready is the ordinary preparation/use mode. Rest permits heating during filtration, so it is not a hard Off. Retain the validated 28°C demand floor for idle, session finish and Power Down. Evaluate native Rest for extended idle or Away only if reduced circulation losses or consumption outweigh poorer temperature visibility and do not harm readiness. A deliberate external Rest/Hold or unexpected Ready in Rest must inhibit control. Automatic mode changes require physical acknowledgment, exclusive ownership and supervised recovery tests before enabling them; do not create a separate mode scheduler. Use native behaviour instead of an additional probe or pulse when it demonstrably meets the same requirement; retain the requested session-start pulse until its necessity is tested.
+
 Booking start means **ready to use**, not start heating. Work backwards from the desired temperature, accounting for outside conditions, credible model uncertainty, cover state and blocked intervals. Replan when material inputs change.
 
 The overnight window ends at **05:30 local time**. Its beginning comes from the configured tariff; the design does not assume a particular cheap-period start or price. Assign each cross-midnight window to its ending date. After midnight, test for bookings on that same date.
