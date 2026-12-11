@@ -10,7 +10,7 @@
           "normal_target": "Normal temperature (°C)",
           "finish_threshold": "Manual finish threshold (°C)",
           "net_rate": "Initial net warming rate (°C/hour)",
-          "learn_from_mode": "Learn from climate mode (only if heat/off reflects actual heater activity)"
+          "learn_from_mode": "Enable thermal learning (legacy climate mode requires verified heater semantics)"
         }
       }
     },
@@ -63,7 +63,7 @@
           "normal_target": "Normal temperature (°C)",
           "finish_threshold": "Manual finish threshold (°C)",
           "net_rate": "Initial net warming rate (°C/hour)",
-          "learn_from_mode": "Learn from climate mode (only if heat/off reflects actual heater activity)",
+          "learn_from_mode": "Enable thermal learning (legacy climate mode requires verified heater semantics)",
           "commissioning_writers": "Competing thermostat automations and scripts",
           "commissioning_inventory_reviewed": "I have reviewed the complete list of direct and indirect thermostat writers (does not enable control)",
           "supervised_test_enabled": "Allow explicitly confirmed supervised commissioning tests (no automatic control)",
