@@ -14,6 +14,8 @@ def readiness(validation,audit,physical,grid,feed,event_down,native_down,tariff_
         blockers.append("physical_readback")
     if thermal_status(physical)!="packet_numeric":
         blockers.append("physical_thermal_evidence")
+    if physical.get("spa_water_report_may_be_held") is True:
+        blockers.append("water_measurement_uncertain")
     if physical.get("spa_native_mode")!="ready":
         blockers.append("native_ready_mode")
     if (grid.outage!="clear" or event_down or feed.status not in ("fresh","not_configured")
