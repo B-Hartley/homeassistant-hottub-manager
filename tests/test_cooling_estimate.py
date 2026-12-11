@@ -116,3 +116,16 @@ class CoolingEstimateTests(unittest.TestCase):
         self.assertTrue(self.step(160,False)["spa_water_report_may_be_held"])
         self.assertFalse(self.step(190,False,None)["spa_water_report_may_be_held"])
         self.assertFalse(self.step(220,False,36.5)["spa_water_report_may_be_held"])
+
+    def test_expired_estimate_does_not_reclassify_held_report_as_reliable(self):
+        self.anchor()
+        for t in range(160,9221,30):
+            result=self.step(t,False,37)
+        self.assertIsNone(result["estimated_water"])
+        self.assertTrue(result["spa_water_report_may_be_held"])
+        result=self.step(9250,False,37)
+        self.assertTrue(result["spa_water_report_may_be_held"])
+        self.step(9280,True,36)
+        result=self.step(9310,True,36)
+        self.assertEqual(result["cooling_estimate_status"],"circulation_sample")
+        self.assertFalse(result["spa_water_report_may_be_held"])
