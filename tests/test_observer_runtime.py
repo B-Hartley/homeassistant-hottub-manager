@@ -470,3 +470,12 @@ class ObserverRuntimeTests(unittest.IsolatedAsyncioTestCase):
         result=await self.refresh()
         self.assertIsNone(result["heating"])
         self.assertEqual(self.observer.collector.samples,[])
+
+    async def test_native_action_loss_does_not_restore_legacy_inference(self):
+        self.climate.attributes["hvac_action"]="idle"
+        result=await self.refresh()
+        self.assertIs(result["heating"],False)
+        del self.climate.attributes["hvac_action"]
+        result=await self.refresh(30)
+        self.assertIsNone(result["heating"])
+        self.assertEqual(self.observer.collector.samples,[])
