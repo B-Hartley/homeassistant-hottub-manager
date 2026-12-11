@@ -59,3 +59,7 @@ Upgrade the component and bundled card together from the successful dev.29 previ
 ## dev.30 native heater activity compatibility
 
 Upgrade the component and bundled card from the successful dev.30 preview ZIP. No additional Spa Client fork modification or new configuration is needed for this fix. Existing calibration is retained. Review any historical imports made after the Spa Client 3.7 upgrade with an older manager before explicitly replacing calibration. Native heater action is preferred over climate mode, and physical packet evidence remains authoritative. Keep existing heating automations enabled.
+
+## dev.31 thermal history preview
+
+Upgrade the component and bundled card together. Before replacing existing calibration, run `hottub_manager.history_import` with the manager `entry_id`, `days: 14` and `dry_run: true`. This returns a current/candidate comparison without changing calibration. Review the warnings and model quality before requesting a real replacement; the apply step re-queries history and rejects concurrent calibration/source changes. See [dev.31 preview notes](dev31-preview.md). No new configuration or automatic control is enabled.

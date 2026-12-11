@@ -70,20 +70,22 @@ def register(hass):
 
     async def history_import(call):
         user=await hass.auth.async_get_user(call.context.user_id) if call.context.user_id else None
-        if user is None or not user.is_admin:
+        if user is None or not user.is_admin or not user.is_active:
             raise Unauthorized()
         entry=hass.config_entries.async_get_entry(call.data["entry_id"])
         if entry is None or entry.domain!=DOMAIN or entry.state!=ConfigEntryState.LOADED:
             raise HomeAssistantError("Hot Tub Manager entry is not loaded")
         from .recorder_import import import_history
         try:
-            return await import_history(hass,entry.runtime_data,call.data["days"],call.data["replace_existing"])
+            return await import_history(hass,entry.runtime_data,call.data["days"],call.data["replace_existing"],
+                                        dry_run=call.data["dry_run"])
         except (ValueError,RuntimeError) as err:
             raise HomeAssistantError(str(err)) from err
     hass.services.async_register(DOMAIN,"history_import",history_import,
         schema=vol.Schema({vol.Required("entry_id"):cv.string,
             vol.Optional("days",default=3):vol.All(int,vol.Range(min=1,max=14)),
-            vol.Optional("replace_existing",default=False):bool}),
+            vol.Optional("replace_existing",default=False):bool,
+            vol.Optional("dry_run",default=False):bool}),
         supports_response=SupportsResponse.ONLY)
 
     async def schedule_edit(call):

@@ -1,4 +1,4 @@
-"""Bounded administrator-requested Recorder backfill."""
+"""Bounded administrator-requested Recorder backfill and read-only preview."""
 from datetime import timedelta
 from .source_config import source_config
 from homeassistant.components.recorder import get_instance,history
@@ -9,53 +9,104 @@ from .historical_segments import segments
 from .learning import estimate,diagnostics
 from .hysteresis_learning import learn,from_recorder,historical_summary
 
-async def import_history(hass,observer,days,replace_existing=False):
-    entry=observer.entry
-    if not source_config(entry).get("learn_from_mode"):
-        raise ValueError("Confirm actual heater mode semantics before importing")
+
+def import_bindings(entry):
+    config=source_config(entry)
+    if config.get("learn_from_mode") is not True:
+        raise ValueError("Enable thermal learning and verify legacy heater semantics before importing")
     activity=entry.options.get("activity_bindings",{})
-    bindings={"climate":source_config(entry).get("thermostat"),"outside":source_config(entry).get("outside"),
+    bindings={"climate":config.get("thermostat"),"outside":config.get("outside"),
               "lid":activity.get("lid"),"jets":activity.get("jets")}
     if not all(bindings.values()):
         raise ValueError("Map thermostat, outside, lid and jets first")
     if activity.get("jets_second"):
         bindings["jets_second"]=activity["jets_second"]
-    # Import only once, before live calibration has accumulated, avoiding
-    # duplicate or overlapping training intervals with existing samples.
-    async with observer.calibration.lock:
-        if not replace_existing and (observer.calibration.episodes or observer.calibration.imported):
+    return bindings
+
+
+def comparison(existing,candidate,imported):
+    """Compare bounded cohorts without claiming that more episodes mean better accuracy."""
+    current=estimate(existing)
+    proposed=estimate(candidate)
+    warnings=[]
+    if not candidate:
+        warnings.append("no_qualified_episodes")
+    for key in ("loss","gain"):
+        if proposed[key] is None:
+            warnings.append("candidate_"+key+"_unavailable")
+        if current[key] is not None and proposed[key] is None:
+            warnings.append("replacement_would_lose_"+key)
+    return {"existing":{"episode_count":len(existing),"historically_imported":imported,
+                        **current},
+            "candidate":{"episode_count":len(candidate),**proposed},
+            "difference":{key:(proposed[key]-current[key]
+                               if proposed[key] is not None and current[key] is not None else None)
+                          for key in ("loss","gain","cooling_count","heating_count")},
+            "warnings":warnings}
+
+
+def query_history(hass,bindings,start,end):
+    histories=history.get_significant_states(hass,start,end,
+        entity_ids=list(bindings.values()),include_start_time_state=True,
+        significant_changes_only=False,minimal_response=False,no_attributes=False)
+    changes=normalize(histories,bindings)
+    # Recorder stores changes, not a heartbeat. Allow stable cover/pump
+    # classification for a bounded day; explicit unknown still breaks replay.
+    episodes=replay(changes,start.timestamp(),end.timestamp(),
+        {"water":900,"heating":900,"ambient":1800,"profile":86400})
+    sparse,rejections=segments(changes,start.timestamp(),end.timestamp())
+    base=estimate(episodes[-400:])
+    candidate=estimate(sparse[-400:])
+    score=lambda m:(m["loss"] is not None and m["gain"] is not None,
+                    m["loss"] is not None,m["cooling_count"],m["heating_count"])
+    method="bounded_segments" if score(candidate)>score(base) else "strict_replay"
+    chosen=sparse if method=="bounded_segments" else episodes
+    details={"history_method":method,"strict_episode_count":len(episodes),
+             "bounded_episode_count":len(sparse),"bounded_rejections":rejections,
+             "bounded_model":candidate,"strict_model":base}
+    observations=list(from_recorder(histories.get(bindings["climate"],())))
+    return chosen,{**learn(observations),**details,
+                   "historical_switching_provisional":historical_summary(observations)}
+
+
+async def import_history(hass,observer,days,replace_existing=False,*,dry_run=False):
+    """Preview is read-only even if replace_existing is also supplied.
+
+    Query Recorder without holding the live calibration lock. A real import
+    refuses to replace a cohort changed while querying, or one with changed
+    source bindings. Never reuse a preview as authority to write.
+    """
+    if type(days) is not int or not 1<=days<=14:
+        raise ValueError("History interval must be 1 to 14 days")
+    if type(replace_existing) is not bool or type(dry_run) is not bool:
+        raise ValueError("Invalid history import flags")
+    entry=observer.entry
+    bindings=import_bindings(entry)
+    calibration=observer.calibration
+    async with calibration.lock:
+        baseline=tuple(calibration.episodes)
+        imported=calibration.imported
+        if not dry_run and not replace_existing and (baseline or imported):
             raise ValueError("Calibration already contains observations or an import")
-        end=dt_util.utcnow()
-        start=end-timedelta(days=days)
-        def query():
-            histories=history.get_significant_states(hass,start,end,
-                entity_ids=list(bindings.values()),include_start_time_state=True,
-                significant_changes_only=False,minimal_response=False,no_attributes=False)
-            changes=normalize(histories,bindings)
-            # Recorder stores changes, not a heartbeat. Allow stable cover/pump
-            # classification for a bounded day; explicit unknown still breaks replay.
-            # Temperature and heater samples retain their stricter freshness limits.
-            episodes=replay(changes,start.timestamp(),end.timestamp(),
-                {"water":900,"heating":900,"ambient":1800,"profile":86400})
-            # Select one method, never combine overlapping observations.
-            sparse,rejections=segments(changes,start.timestamp(),end.timestamp())
-            base=estimate(episodes[-400:])
-            candidate=estimate(sparse[-400:])
-            score=lambda m:(m["loss"] is not None and m["gain"] is not None,
-                            m["loss"] is not None,m["cooling_count"],m["heating_count"])
-            method="bounded_segments" if score(candidate)>score(base) else "strict_replay"
-            chosen=sparse if method=="bounded_segments" else episodes
-            details={"history_method":method,"strict_episode_count":len(episodes),
-                     "bounded_episode_count":len(sparse),"bounded_rejections":rejections,
-                     "bounded_model":candidate,"strict_model":base}
-            observations=list(from_recorder(histories.get(bindings["climate"],())))
-            return chosen,{**learn(observations),**details,
-                           "historical_switching_provisional":historical_summary(observations)}
-        episodes,thresholds=await get_instance(hass).async_add_executor_job(query)
-        if not episodes:
-            return {"imported":0,"status":"no_qualified_episodes",**diagnostics([]),**thresholds}
-        await observer.calibration.save_locked(episodes,True)
+    end=dt_util.utcnow()
+    start=end-timedelta(days=days)
+    episodes,thresholds=await get_instance(hass).async_add_executor_job(
+        lambda:query_history(hass,bindings,start,end))
+    candidate=list(episodes)[-400:]
+    async with calibration.lock:
+        if import_bindings(entry)!=bindings or getattr(entry,"runtime_data",observer) is not observer:
+            raise ValueError("History sources changed during import; retry")
+        existing=tuple(calibration.episodes)
+        report={"imported":0,"status":"no_qualified_episodes" if not candidate else "preview",
+                "dry_run":dry_run,"candidate_count":len(candidate),
+                "window_start":start.isoformat(),"window_end":end.isoformat(),
+                "comparison":comparison(existing,candidate,calibration.imported),
+                **estimate(candidate),**diagnostics(candidate),**thresholds}
+        if dry_run or not candidate:
+            return report
+        if existing!=baseline or calibration.imported!=imported:
+            raise ValueError("Calibration changed during import; retry or use dry_run")
+        await calibration.save_locked(candidate,True)
         observer.collector.reset()
     await observer.async_request_refresh()
-    return {"imported":min(400,len(episodes)),"status":"imported",
-            **estimate(episodes[-400:]),**diagnostics(episodes[-400:]),**thresholds}
+    return {**report,"imported":len(candidate),"status":"imported"}

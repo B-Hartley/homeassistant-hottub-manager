@@ -52,8 +52,14 @@ schedule_edit:
 
 history_import:
   name: Import thermal history
-  description: Import qualified Recorder episodes; optionally replace existing calibration after successful replay.
+  description: Preview and compare qualified Recorder episodes without changing calibration, or explicitly import them.
   fields:
+    dry_run:
+      name: Preview only
+      description: Compare candidate and existing models; never writes or resets learning, even if replace_existing is selected.
+      default: false
+      selector:
+        boolean:
     replace_existing:
       name: Replace existing calibration
       description: Replace learned episodes only after a successful nonempty historical replay.
