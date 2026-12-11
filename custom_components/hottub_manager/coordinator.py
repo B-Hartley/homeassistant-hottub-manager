@@ -256,6 +256,14 @@ class Observer(DataUpdateCoordinator):
         cooling=self.cooling_estimate.update(packet_now,frame,physical,signals,ambient,prior_model)
         held_water=cooling["spa_water_report_may_be_held"]
         physical["spa_water_report_may_be_held"]=held_water
+        # A possibly held idle report remains visible, but is not a learning
+        # observation or a water-dependent control input.
+        reported_water=water
+        if held_water:
+            sample=None
+            water=None
+            heat_at=ready_by=None
+            reason="Idle water report may be held; awaiting circulation"
         validation_reading=None
         if (sample is not None and profile=="closed" and signals.jets is False
                 and physical["spa_status"]=="fresh_high_range" and physical["spa_target_agreement"]=="match"):
@@ -390,6 +398,7 @@ class Observer(DataUpdateCoordinator):
         estimated_low=cooling.get("estimated_water_low")
         if held_water:
             heat_at=ready_by=None
+            display_advice={"status":"water_measurement_uncertain","target":None,"cost":None,"heat_start":None}
         if ((water is None or held_water) and session is not None and not planning_blocked
                 and not session_state.paused and estimated_low is not None):
             display_advice=fallback(now,session,estimated_low,config["net_rate"],
@@ -440,7 +449,7 @@ class Observer(DataUpdateCoordinator):
             self.target_program=None
             program_status="configuration_changed"
         return {**physical,**cooling,"forecast_basis":forecast_basis,"target_program_status":program_status,"scheduled_pulse_shadow":"active" if scheduled_pulse else "inactive","gesture_observation":gesture_status,**self.hysteresis.summary(),**self.validator.summary(),**audit,**commissioning,"integration_version":VERSION,"expected_card_version":VERSION,"shadow_target":hypothetical.target,"shadow_reason":hypothetical.reason,"shadow_comparison":hypothetical.comparison,"forecast_blocking_reason":blocking_reason,"stored_calibration_count":len(self.calibration.episodes),"calibration_profile":profile,"event_feed_status":feed.status,"confirmed_event_count":len(feed.events),"usage_count":usage_summary["count"],"usage_total_minutes":usage_summary["minutes"],"usage_advice":usage.status,"observed_minutes":usage.duration_minutes,"lid_warning":"check_lid" if usage.lid_warning else "none","extension_until":usage.extension_until,"observed_at":now,"session_revision":session_state.revision,"session_status":"paused" if session_state.paused else "active" if active else "scheduled" if session else "idle","cheap_rate":cheap,"standard_rate":standard,"power_down":grid.power_down,"outage":grid.outage,"rate_source":rate_source,"tariff_status":display_advice["status"],"forecast_method":display_advice.get("method"),"forecast_maintenance":display_advice.get("maintenance_forecast"),"forecast_timeline":display_advice.get("timeline",[]),"forecast_cost":display_advice["cost"],"forecast_heat_start":display_advice["heat_start"],"policy_target":decision.target,"policy_reason":decision.reason,"loss":model["loss"],"gain":model["gain"],"cooling_count":model["cooling_count"],"heating_count":model["heating_count"],"activity":activity.value,"usage_profile":observed_profile(signals).value,
-                "lid":signals.lid,"water":water,"requested":requested,"outside":ambient,
+                "lid":signals.lid,"water":reported_water,"requested":requested,"outside":ambient,
                 "heating":heating,
                 "next_session":session.start if session else None,
                 "next_target":session.target if session else None,
