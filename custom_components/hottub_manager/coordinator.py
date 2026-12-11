@@ -4,7 +4,7 @@ from .episode_collection import Collector, Sample
 from .calibration_store import Calibration
 from .thermal import ThermalModel
 from .source_config import source_config, outside_temperature, runtime_options
-from .heater_activity import heater_activity, native_action_version
+from .heater_activity import heater_activity, has_action, native_action_version
 from .model_validation import Reading
 from .validation_store import ValidationStore
 from math import isfinite
@@ -64,6 +64,7 @@ class Observer(DataUpdateCoordinator):
         self.entry=entry
         self.target_program=None
         self.last_packet_water=LastPacketWater()
+        self.native_heater_action_seen=False
         self.cooling_estimate=CoolingEstimate()
         self.telegram_planner=None
         self.telegram_setup_status="disabled"
@@ -244,11 +245,16 @@ class Observer(DataUpdateCoordinator):
         signals=read_signals(self.hass.states,self.entry.options.get("activity_bindings",{}))
         activity=classify(signals,self.previously_occupied)
         profile="closed" if signals.lid=="closed" and signals.jets is False else observed_profile(signals).value
-        heating=heater_activity(source, allow_legacy=config.get("learn_from_mode",False) and not native_action_version(physical["spa_connection"].get("client_version"))) if available else None
+        # Do not reinterpret Ready as heating if an action or version temporarily disappears.
+        self.native_heater_action_seen = (self.native_heater_action_seen
+            or has_action(source)
+            or native_action_version(physical["spa_connection"].get("client_version")))
+        heating=heater_activity(source, allow_legacy=config.get("learn_from_mode",False)
+            and not self.native_heater_action_seen) if available else None
         if physical["spa_thermal_source"]=="packet":
             heating=physical["spa_physical_heating"]
         # Collect only when the user explicitly opts in and has mapped the cover and jets.
-        # The source must report actual heater activity via its mode (Spa Client semantics).
+        # Prefer packet evidence; legacy mode inference requires explicitly verified semantics.
         sample=None
         if (not native_blocked and config.get("learn_from_mode",False) and water is not None and ambient is not None and heating is not None
                 and physical["spa_status"]=="fresh_high_range" and physical["spa_target_agreement"]=="match"):
