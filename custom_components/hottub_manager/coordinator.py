@@ -4,6 +4,7 @@ from .episode_collection import Collector, Sample
 from .calibration_store import Calibration
 from .thermal import ThermalModel
 from .source_config import source_config, outside_temperature, runtime_options
+from .heater_activity import heater_activity, native_action_version
 from .model_validation import Reading
 from .validation_store import ValidationStore
 from math import isfinite
@@ -243,7 +244,7 @@ class Observer(DataUpdateCoordinator):
         signals=read_signals(self.hass.states,self.entry.options.get("activity_bindings",{}))
         activity=classify(signals,self.previously_occupied)
         profile="closed" if signals.lid=="closed" and signals.jets is False else observed_profile(signals).value
-        heating=source.state=="heat" if available and source.state in ("heat","off") else None
+        heating=heater_activity(source, allow_legacy=config.get("learn_from_mode",False) and not native_action_version(physical["spa_connection"].get("client_version"))) if available else None
         if physical["spa_thermal_source"]=="packet":
             heating=physical["spa_physical_heating"]
         # Collect only when the user explicitly opts in and has mapped the cover and jets.
