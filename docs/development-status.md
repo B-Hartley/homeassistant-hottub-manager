@@ -40,6 +40,12 @@ These are integration-boundary regressions, **not a complete installed Home Assi
 
 The diagnostic checklist remains advisory. More samples cannot resolve a policy mismatch, source outage or missing runtime wiring. No threshold was weakened in this review, and existing calibration/history was not replaced.
 
+## Upstream-first direction (11 December 2026)
+
+Spa Client v3.7.1 now implements native Ready/Rest control, event-driven entities, corrected heater activity and a realistic emulator. The fork's climate implementation matches upstream; the Manager already uses the public climate set-temperature service. Keep packet evidence and bounded connection recovery as narrow extensions, not alternative thermostat or pump logic. The [updated compatibility contract](implementation.md#spa-client-compatibility) defines the intended reuse and conditional Rest strategy.
+
+Current automatic target programs still require verified Ready, and the HA mode-transition writer is not implemented. Do not enable automatic Rest or return-to-Ready merely from an advisory forecast. Verify native filter heating, circulation/temperature-report cadence, idle energy and physical mode readback on the actual spa; only add a mode transition to the existing serialized actuator if it demonstrably improves ordinary operation. No new physical commands or commissioning permissions are introduced by this design update.
+
 ## Next acceptance work
 
 1. Validate the corrected preview in the installed HA runtime, including frontend registration and source reload/recovery. Separate device/network outages from manager lifecycle failures.
