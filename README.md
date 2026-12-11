@@ -8,7 +8,7 @@ Start with the [current implementation status](docs/development-status.md), [8 D
 
 ## Purpose
 
-The manager makes the tub ready for booked sessions, learns its heating and cooling behavior, and compares the cost of overnight stored heat with later top-ups. Spa Client retains responsibility for communicating with the equipment. The manager operates through Home Assistant's public entity/action interfaces.
+The manager makes the tub ready for booked sessions, learns its heating and cooling behavior, and compares the cost of overnight stored heat with later top-ups. Spa Client retains responsibility for communicating with the equipment. The manager operates through Home Assistant's public entity/action interfaces. Prefer upstream Spa Client v3.7.1 functionality; keep the fork narrowly focused on physical readback and connection evidence. See the [upstream-first control contract](docs/implementation.md#spa-client-compatibility).
 
 The proposed dashboard provides:
 
