@@ -424,3 +424,23 @@ class ObserverRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(result["estimated_water"])
         self.assertIsNone(result["forecast_heat_start"])
         self.assertEqual(result["forecast_basis"],"unavailable")
+
+    async def test_repeated_idle_numeric_water_uses_provisional_forecast(self):
+        from custom_components.hottub_manager.schedule import Occurrence
+        begin=self.now+timedelta(hours=3)
+        self.observer.recurring=lambda now:[Occurrence("test",begin,begin+timedelta(minutes=30),38.5)]
+        self.observer.calibration.episodes=[Episode(38,37,10,4,False,"closed"),
+            Episode(37.5,36.5,10,4,False,"closed"),Episode(37,36,10,4,False,"closed")]
+        self.client.raw.update(water=37.5,heating=False,native_mode="ready",pump1="Off",pump2="Off",circulation=True)
+        await self.refresh()
+        await self.refresh(30)
+        self.client.raw["circulation"]=False
+        result=await self.refresh(60)
+        self.assertEqual(result["water"],37.5)
+        self.assertTrue(result["spa_water_report_may_be_held"])
+        self.assertEqual(result["forecast_basis"],"estimated_cooling_lower")
+        self.assertIsNone(result["estimated_ready"])
+        self.assertIn("water_measurement_uncertain",result["commissioning_blockers"])
+        duplicate=await self.refresh(60)
+        self.assertEqual(duplicate["estimated_water"],result["estimated_water"])
+        self.hass.services.async_call.assert_not_awaited()
