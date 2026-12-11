@@ -51,3 +51,7 @@ Upgrade the component and bundled dashboard together. No new options, Spa Client
 ## dev.28 circulation cooling estimate
 
 Install the bundled dev.28 card and component together. Spa Client 3.6.1.dev2 adds packet-derived circulation evidence; dev1 can use the explicitly mapped circulation-pump entity under Configure for advisory estimation only. Wait for a normal eligible circulation cycle to anchor an estimate. Estimates are volatile and do not replace water reports or training/actuation evidence. They may inform a provisional forecast between numeric reports. No new device commands or forced circulation are introduced. Keep existing automations enabled.
+
+## dev.29 temperature-evidence continuity
+
+Upgrade the component and bundled card together from the successful dev.29 preview ZIP. No new configuration or history replacement is required. The dashboard labels an unchanged idle report as potentially held after a qualified circulation anchor; a valid lower cooling allowance can inform display forecasts only. No physical commissioning or deliberate circulation changes are included. Keep existing heating automations enabled.
