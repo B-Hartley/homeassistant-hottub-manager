@@ -26,11 +26,12 @@ class CoolingEstimate:
         self.last=None
         self.circulation_since=None
         self.last_output=None
+        self.last_anchor_water=None
 
     def result(self,status,source=None,now=None,*,may_be_held=False):
         result={"cooling_estimate_status":status,"cooling_estimate_source":source,
                 "estimated_water":None,"estimated_water_low":None,"estimated_water_high":None,
-                "estimated_water_age":None,"spa_water_report_may_be_held":False,
+                "estimated_water_age":None,"spa_water_report_may_be_held":may_be_held,
                 "cooling_estimate_checks":len(self.errors),
                 "cooling_estimate_mae":round(mean(abs(e) for e in self.errors),3) if self.errors else None}
         if status!="estimated" or self.anchor is None:
@@ -109,6 +110,7 @@ class CoolingEstimate:
                 if self.anchor is not None and stamp-self.anchor[0]>=MIN_COMPARISON_AGE:
                     self.errors=(self.errors+[water-self.estimate])[-40:]
                 self.anchor=(stamp,water,loss)
+                self.last_anchor_water=water
                 self.estimate=water
                 return self.result("circulation_sample",source)
             return self.result("waiting_for_circulation_sample",source)
@@ -124,14 +126,16 @@ class CoolingEstimate:
             if self.anchor is not None and stamp-self.anchor[0]>=MIN_COMPARISON_AGE:
                 self.errors=(self.errors+[water-self.estimate])[-40:]
             self.anchor=(stamp,water,loss)
+            self.last_anchor_water=water
             self.estimate=water
         self.circulation_since=None
         if self.anchor is None:
-            return self.result("waiting_for_circulation_sample",source)
+            held=number(water,28,40) and water==self.last_anchor_water
+            return self.result("waiting_for_circulation_sample",source,may_be_held=held)
         age=stamp-self.anchor[0]
         if not 0<=age<=MAX_AGE or not number(self.estimate,28,40):
             self.anchor=self.estimate=None
-            return self.result("estimate_expired",source)
+            return self.result("estimate_expired",source,may_be_held=number(water,28,40) and water==self.last_anchor_water)
         water=physical.get("spa_physical_water")
         if number(water,28,40) and abs(water-self.estimate)>1.5:
             self.anchor=self.estimate=None
