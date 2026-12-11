@@ -36,6 +36,11 @@ def replay(changes, start, end, max_age):
     while t<=end:
         while index<len(events) and events[index].timestamp<=t:
             c=events[index]
+            # An explicit unknown may begin and end between replay ticks.
+            # Break the collector even when a later event restores the value
+            # before the next 30-second sample. Retain disturbance quarantine.
+            if c.value is None:
+                collector.push(None)
             latest[c.field]=c
             index+=1
         values={k:c.value for k,c in latest.items() if t-c.timestamp<=max_age[k]}

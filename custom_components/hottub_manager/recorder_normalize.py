@@ -1,6 +1,7 @@
 """Convert recorder state histories into local thermal replay changes."""
 from math import isfinite
 from .history_import import Change
+from .heater_activity import heater_activity, has_action
 from .activity_inputs import normalize_lid,normalize_binary,combine_jets
 
 def numeric(v):
@@ -19,11 +20,21 @@ def normalize(histories,bindings):
     lid=None
     jet_states={key:None for key in ('jets','jets_second') if bindings.get(key)}
     result=[]
+    modern=False
+    legacy_seen=False
     for ts,field,s in events:
         known=s.state not in ("unknown","unavailable")
         if field=="climate":
+            boundary=has_action(s) and not modern and legacy_seen
+            modern=modern or has_action(s)
+            heating=heater_activity(s,allow_legacy=not modern)
+            if not modern and heating is not None:
+                legacy_seen=True
+            # Break historical continuity across the API upgrade.
+            if boundary:
+                heating=None
             result.append(Change(ts,"water",numeric(s.attributes.get("current_temperature")) if known else None))
-            result.append(Change(ts,"heating",{"heat":True,"off":False}.get(s.state)))
+            result.append(Change(ts,"heating",heating))
         elif field=="outside":
             result.append(Change(ts,"ambient",numeric(s.state) if known and s.attributes.get("unit_of_measurement")=="°C" else None))
         else:

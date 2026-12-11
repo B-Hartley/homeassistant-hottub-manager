@@ -447,3 +447,35 @@ class ObserverRuntimeTests(unittest.IsolatedAsyncioTestCase):
         duplicate=await self.refresh(60)
         self.assertEqual(duplicate["estimated_water"],result["estimated_water"])
         self.hass.services.async_call.assert_not_awaited()
+
+    async def test_native_action_fallback_and_packet_priority(self):
+        self.climate.attributes["hvac_action"]="idle"
+        result=await self.refresh()
+        self.assertIs(result["heating"],False)
+        self.climate.attributes["hvac_action"]="heating"
+        self.climate.state="off"
+        result=await self.refresh(30)
+        self.assertIs(result["heating"],True)
+        self.client.raw.update(water=37.5,heating=False,native_mode="ready")
+        result=await self.refresh(60)
+        self.assertIs(result["heating"],False)
+        self.client.raw["heating"]=None
+        result=await self.refresh(90)
+        self.assertIsNone(result["heating"])
+
+    async def test_modern_client_missing_action_cannot_infer_heater_mode(self):
+        self.client.get_connection_diagnostics=lambda: {
+            "client_version":"3.7.1.dev2","tcp_open":True,"status_connected":True,
+            "attempts":1,"tcp_failures":0,"status_losses":0}
+        result=await self.refresh()
+        self.assertIsNone(result["heating"])
+        self.assertEqual(self.observer.collector.samples,[])
+
+    async def test_native_action_loss_does_not_restore_legacy_inference(self):
+        self.climate.attributes["hvac_action"]="idle"
+        result=await self.refresh()
+        self.assertIs(result["heating"],False)
+        del self.climate.attributes["hvac_action"]
+        result=await self.refresh(30)
+        self.assertIsNone(result["heating"])
+        self.assertEqual(self.observer.collector.samples,[])

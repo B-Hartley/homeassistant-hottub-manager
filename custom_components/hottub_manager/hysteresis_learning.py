@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from math import isfinite
 from statistics import median
+from .heater_activity import heater_activity, has_action
 
 @dataclass(frozen=True)
 class Observation:
@@ -83,10 +84,20 @@ class LiveTransitions:
 
 def from_recorder(states):
     """Do not manufacture fresh samples from sparse Recorder state changes."""
+    modern=False
     for s in states:
+        # Never infer native mode as heater state after observing the new API.
+        # Break switching continuity at the upgrade and in Rest/Ready-in-Rest.
+        if has_action(s) and not modern:
+            modern=True
+            yield None
+        heating=heater_activity(s,allow_legacy=not modern)
+        if heating is None or (modern and s.state!="heat"):
+            yield None
+            continue
         try:
             yield Observation(s.last_updated.timestamp(),float(s.attributes["current_temperature"]),
-                float(s.attributes["temperature"]),{"heat":True,"off":False}[s.state])
+                float(s.attributes["temperature"]),heating)
         except (KeyError,TypeError,ValueError,AttributeError,OverflowError):
             yield None
 
