@@ -1,6 +1,7 @@
 """Convert recorder state histories into local thermal replay changes."""
 from math import isfinite
 from .history_import import Change
+from .heater_activity import heater_activity
 from .activity_inputs import normalize_lid,normalize_binary,combine_jets
 
 def numeric(v):
@@ -23,7 +24,7 @@ def normalize(histories,bindings):
         known=s.state not in ("unknown","unavailable")
         if field=="climate":
             result.append(Change(ts,"water",numeric(s.attributes.get("current_temperature")) if known else None))
-            result.append(Change(ts,"heating",{"heat":True,"off":False}.get(s.state)))
+            result.append(Change(ts,"heating",heater_activity(s)))
         elif field=="outside":
             result.append(Change(ts,"ambient",numeric(s.state) if known and s.attributes.get("unit_of_measurement")=="°C" else None))
         else:
