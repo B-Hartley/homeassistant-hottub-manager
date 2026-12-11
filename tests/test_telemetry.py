@@ -65,6 +65,7 @@ class TelemetryTests(unittest.TestCase):
         data={"water":None,"estimated_water":36.8,"estimated_water_low":36.1,
               "estimated_water_high":37.5,"estimated_water_age":3600,
               "cooling_estimate_status":"estimated","cooling_estimate_source":"packet_circulation",
-              "forecast_basis":"estimated_cooling_lower","spa_circulation":False}
+              "forecast_basis":"estimated_cooling_lower","spa_circulation":False,
+              "spa_water_report_may_be_held":True}
         self.assertTrue(all(telemetry(data,True)[key]==value for key,value in data.items()))
         self.assertTrue(all(telemetry(data,False)[key] is None for key in data))

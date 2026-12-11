@@ -294,3 +294,12 @@ test("estimated forecast is explicitly provisional and uses the lower estimate w
   assert.ok(!texts.some(t=>t.includes("Water-dependent forecasts are withheld.")));
   assert.equal(requests.length,0);
 });
+
+test("possibly held idle water is labelled without hiding reported water",()=>{
+  const {card,requests}=createCard({telemetry:{available:true,observed_at:new Date().toISOString(),
+    water:37.5,spa_water_report_may_be_held:true,forecast_basis:"estimated_cooling_lower"}});
+  const texts=descendants(card.shadowRoot).map(n=>n.textContent);
+  assert.ok(texts.includes("Reported water"));
+  assert.ok(texts.some(t=>t.includes("could be a held reading")));
+  assert.equal(requests.length,0);
+});

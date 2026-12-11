@@ -39,3 +39,10 @@ class ReadinessTests(unittest.TestCase):
             result=self.check(physical=physical|change)
             self.assertEqual(result["commissioning_status"],"collecting_or_blocked")
             self.assertIn("physical_thermal_evidence",result["commissioning_blockers"])
+
+    def test_held_numeric_packet_adds_measurement_blocker(self):
+        result=self.check(physical={"spa_status":"fresh_high_range","spa_target_agreement":"match",
+            "spa_native_mode":"ready","spa_thermal_source":"packet","spa_physical_water":37.5,
+            "spa_physical_heating":False,"spa_water_report_may_be_held":True})
+        self.assertEqual(result["commissioning_status"],"collecting_or_blocked")
+        self.assertIn("water_measurement_uncertain",result["commissioning_blockers"])

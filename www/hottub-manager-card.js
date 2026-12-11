@@ -1,5 +1,5 @@
 /* Hot Tub Manager advisory Lovelace card. No physical thermostat calls. */
-const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.28";
+const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.29";
 class HotTubManagerCard extends HTMLElement {
   constructor() {
     super();
@@ -159,7 +159,7 @@ class HotTubManagerCard extends HTMLElement {
     const rows=t.forecast_timeline||[];
     if(!rows.length)return;
     const start=Date.parse(rows[0].start),end=Date.parse(rows[rows.length-1].end);
-    const baseline=t.forecast_basis==="estimated_cooling_lower"?t.estimated_water_low:t.water;
+    const baseline=t.forecast_basis==="estimated_cooling_lower"?t.estimated_water_low:t.forecast_basis==="unavailable"?null:t.water;
     if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start||!Number.isFinite(baseline))return;
     if(rows.some(r=>!Number.isFinite(Date.parse(r.start))||!Number.isFinite(Date.parse(r.end))||!Number.isFinite(r.temperature)))return;
     this.node("h3","Predicted temperature and heating",card);
@@ -261,6 +261,9 @@ class HotTubManagerCard extends HTMLElement {
         this.node("small","Circulation-associated anchor "+Math.round(t.estimated_water_age/60)+" min before last update · "+(t.cooling_estimate_source==="packet_circulation"?"physical circulation packet":"mapped circulation entity"),card,"muted");
       }
       if(t.forecast_basis==="estimated_cooling_lower")this.node("p","Forecast uses the lower cooling estimate for planning only; automatic temperature changes remain blocked.",card,"muted");
+      if(t.spa_water_report_may_be_held===true){
+        this.node("p","The idle spa repeats its last circulation-associated temperature. This could be a held reading; wait for circulation to verify it.",card,"muted");
+      }
       if(t.spa_thermal_status==="packet_water_unknown"){
         this.node("p",t.forecast_basis==="estimated_cooling_lower"?"Spa connected, but the current packet reports no water temperature. Only an estimated forecast is available.":"Spa connected, but the current packet reports no water temperature. Water-dependent forecasts are withheld.",card,"muted");
         if(Number.isFinite(t.spa_last_reported_water)&&Number.isFinite(t.spa_last_reported_water_age)&&t.spa_last_reported_water_age>=0){

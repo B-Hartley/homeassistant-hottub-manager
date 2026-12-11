@@ -1,6 +1,6 @@
 # Current implementation status
 
-Reviewed **10 December 2026**, including the dev.26 target-program, maintenance, Telegram and Frigate evidence changes. Current packaged preview: **0.1.0-dev.28**. The earlier [first-release scope](design-review-2026-12-05.md) remains the product boundary; its baseline findings are not a current feature inventory.
+Reviewed **11 December 2026**, including the dev.26 target-program, maintenance, Telegram and Frigate evidence changes. Current packaged preview: **0.1.0-dev.29**. The earlier [first-release scope](design-review-2026-12-05.md) remains the product boundary; its baseline findings are not a current feature inventory.
 
 **Normal operation remains observation-only with editable planning state. The optional administrator-only supervised test is disabled by default; there is no automatic thermostat or lighting writer. The optional Telegram planner replies only to explicitly authorized requests; it is disabled by default.** An accepted booking, a feasible forecast or a passing diagnostic checklist does not authorize a physical command. Existing heating automations remain responsible for operation.
 
@@ -54,3 +54,7 @@ Current automatic target programs still require verified Ready, and the HA mode-
 4. Complete the required Telegram/light/maintenance parity and a private disable/retain/rollback inventory before making the manager the sole controller.
 
 Keep the scope on these operating requirements. Additional analytics, predictive profiles, battery dispatch, shower control or filtration management do not close the existing acceptance gaps.
+
+## dev.29 idle-temperature evidence
+
+Repeated reads of the same fresh packet do not advance or reset the cooling estimate. An unchanged idle water report following an eligible circulation anchor is flagged as potentially held and excluded from learning and new water-dependent heating programs. Its raw value remains available for display; the lower cooling estimate is advisory only. See [dev.29 preview notes](dev29-preview.md). No physical commissioning is included.

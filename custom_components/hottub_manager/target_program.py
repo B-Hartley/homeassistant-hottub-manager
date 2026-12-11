@@ -48,6 +48,9 @@ def build_program(shadow,physical,*,source,observed,now,schedule_revision,
         return None,"shadow_withheld"
     if shadow.reason not in REASONS:
         return None,"unsupported_temporary_objective"
+    if (shadow.reason in ("planned_preheat","authorized_session")
+            and physical.get("spa_water_report_may_be_held") is True):
+        return None,"water_measurement_uncertain"
     if shadow.reason=="planned_preheat" and (advice.get("status")!="advisory"
                                                or advice.get("method")!="thermostat"):
         return None,"thermostat_forecast_required"

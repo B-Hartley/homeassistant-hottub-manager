@@ -46,3 +46,9 @@ class ProgramTests(unittest.TestCase):
         self.assertIsNone(self.build(now=146)[0])
         p,_=self.build()
         self.assertFalse(replace(p,observed=None).usable(101))
+
+    def test_possibly_held_water_blocks_heating_program(self):
+        p=self.physical|{"spa_water_report_may_be_held":True}
+        self.assertEqual(self.build(physical=p),(None,"water_measurement_uncertain"))
+        self.assertEqual(self.build(reason="authorized_session",active_target=38.5,physical=p),(None,"water_measurement_uncertain"))
+        self.assertIsNotNone(self.build(reason="standby",target=28,physical=p)[0])
