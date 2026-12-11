@@ -55,3 +55,7 @@ Install the bundled dev.28 card and component together. Spa Client 3.6.1.dev2 ad
 ## dev.29 temperature-evidence continuity
 
 Upgrade the component and bundled card together from the successful dev.29 preview ZIP. No new configuration or history replacement is required. The dashboard labels an unchanged idle report as potentially held after a qualified circulation anchor; a valid lower cooling allowance can inform display forecasts only. No physical commissioning or deliberate circulation changes are included. Keep existing heating automations enabled.
+
+## dev.30 native heater activity compatibility
+
+Upgrade the component and bundled card from the successful dev.30 preview ZIP. No additional Spa Client fork modification or new configuration is needed for this fix. Existing calibration is retained. Review any historical imports made after the Spa Client 3.7 upgrade with an older manager before explicitly replacing calibration. Native heater action is preferred over climate mode, and physical packet evidence remains authoritative. Keep existing heating automations enabled.
