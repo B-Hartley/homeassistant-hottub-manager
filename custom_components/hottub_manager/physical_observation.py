@@ -41,7 +41,8 @@ def observe(frame,now,reported_target=None):
             "spa_physical_target":None,"spa_target_agreement":"unknown",
             "spa_physical_water":None,"spa_physical_heating":None,"spa_thermal_source":"unavailable",
             "spa_native_mode":"unavailable","spa_physical_pump1":None,"spa_physical_pump2":None,
-            "spa_thermal_status":"unavailable","spa_circulation":None}
+            "spa_thermal_status":"unavailable","spa_circulation":None,
+            "spa_physical_light1":None,"spa_physical_light2":None}
     if frame is None:
         return result
     r=reading(frame,now)
@@ -62,6 +63,8 @@ def observe(frame,now,reported_target=None):
         result["spa_physical_pump1"]=frame.pump1
         result["spa_physical_pump2"]=frame.pump2
         result["spa_circulation"]=frame.circulation
+        result["spa_physical_light1"]=frame.light1 if type(frame.light1) is bool else None
+        result["spa_physical_light2"]=frame.light2 if type(frame.light2) is bool else None
         if frame.thermal_supported:
             result["spa_physical_water"]=frame.water
             result["spa_physical_heating"]=frame.heating
