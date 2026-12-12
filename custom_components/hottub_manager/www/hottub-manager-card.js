@@ -1,5 +1,5 @@
 /* Hot Tub Manager advisory Lovelace card. No physical thermostat calls. */
-const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.31";
+const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.32";
 class HotTubManagerCard extends HTMLElement {
   constructor() {
     super();
@@ -262,7 +262,7 @@ class HotTubManagerCard extends HTMLElement {
       }
       if(t.forecast_basis==="estimated_cooling_lower")this.node("p","Forecast uses the lower cooling estimate for planning only; automatic temperature changes remain blocked.",card,"muted");
       if(t.spa_water_report_may_be_held===true){
-        this.node("p","The idle spa repeats its last circulation-associated temperature. This could be a held reading; wait for circulation to verify it.",card,"muted");
+        this.node("p","The spa's numeric water report could be a held reading or unsettled; wait for circulation to verify it.",card,"muted");
       }
       if(t.spa_thermal_status==="packet_water_unknown"){
         this.node("p",t.forecast_basis==="estimated_cooling_lower"?"Spa connected, but the current packet reports no water temperature. Only an estimated forecast is available.":"Spa connected, but the current packet reports no water temperature. Water-dependent forecasts are withheld.",card,"muted");
@@ -289,6 +289,10 @@ class HotTubManagerCard extends HTMLElement {
       this.node("small","Physical setpoint: "+fmt(t.spa_physical_target," °C")+" · HA agreement: "+(t.spa_target_agreement||"Unknown"),diagnostics);
       this.node("small","Thermal source: "+(t.spa_thermal_source||"Unknown")+" · native mode: "+(t.spa_native_mode||"Unknown"),diagnostics);
       this.node("small","Cooling estimate: "+(t.cooling_estimate_status||"Not reported")+" · comparison count "+(t.cooling_estimate_checks??0)+" · mean absolute error "+fmt(t.cooling_estimate_mae," °C"),diagnostics,"muted");
+      if(t.spa_water_sampling){
+        const sampling={flow_sample:"Numeric water during settled flow",post_flow_report:"Changed water report shortly after settled flow",flow_settling:"Waiting for settled flow",idle_report_unverified:"Idle water report unverified",flow_unverified:"Flow unverified",flow_water_unknown:"Water unknown during flow",water_unknown:"Water unknown",circulation_not_reported:"Packet circulation not reported",inconsistent_packet:"Inconsistent packet",unavailable:"Unavailable"};
+        this.node("small","Water sampling: "+(sampling[t.spa_water_sampling]||"Unknown")+" · last flow-associated sample age "+fmt(t.spa_last_flow_sample_age,"s"),diagnostics,"muted");
+      }
       const thermalEvidence={packet_numeric:"Numeric packet fields (not proof of a new probe sample)",packet_water_unknown:"Water temperature unknown",packet_heating_unknown:"Heater state unknown",legacy_entity:"Legacy entity evidence only",unavailable:"Unavailable"};
       this.node("small","Thermal evidence: "+(thermalEvidence[t.spa_thermal_status]||"Not reported"),diagnostics,"muted");
       if(t.validation_source==="packet")this.node("small","Legacy validation retained: "+(t.legacy_validation_cooling_count??0)+" cooling / "+(t.legacy_validation_heating_count??0)+" heating windows",diagnostics,"muted");
@@ -298,7 +302,7 @@ class HotTubManagerCard extends HTMLElement {
         this.node("small","Spa Client: "+(connection.client_version||"version not reported")+" · "+(connection.tcp_open?"TCP open":"TCP closed")+" · "+(connection.status_connected?"status received":"awaiting status"),diagnostics);
         this.node("small","Connection attempts: "+connection.attempts+" · TCP failures: "+connection.tcp_failures+" · status losses: "+connection.status_losses+" (since Spa Client loaded)",diagnostics,"muted");
         this.node("small","Status age: "+fmt(connection.status_age_seconds,"s")+" · current outage: "+(connection.outage_seconds===null&&connection.status_connected?"none reported":fmt(connection.outage_seconds,"s")),diagnostics);
-        const reasons={connect_error:"Connection failed",read_timeout:"Read timed out",read_eof:"Connection closed by peer",read_error:"Read failed",write_error:"Write failed",write_timeout:"Write timed out",request_timeout:"Request timed out",validation_timeout:"Initial status timed out"};
+        const reasons={connect_error:"Connection failed",read_timeout:"Read timed out",read_eof:"Connection closed by peer",read_error:"Read failed",write_error:"Write failed",write_timeout:"Write timed out",request_timeout:"Request timed out",validation_timeout:"Initial status timed out",status_timeout:"Physical status heartbeat timed out"};
         this.node("small","Last TCP error: "+(connection.last_tcp_error_type||"none reported")+" · last interruption: "+(reasons[connection.last_disconnect_reason]||"none reported"),diagnostics,"muted");
       }else{
         const messages={unsupported:"Connection diagnostics are not provided by this Spa Client build.",error:"Connection diagnostics could not be read.",invalid:"Connection diagnostics were not valid."};
