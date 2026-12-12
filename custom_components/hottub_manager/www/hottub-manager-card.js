@@ -1,5 +1,5 @@
 /* Hot Tub Manager advisory Lovelace card. No physical thermostat calls. */
-const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.37";
+const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.38";
 class HotTubManagerCard extends HTMLElement {
   constructor() {
     super();
@@ -399,7 +399,10 @@ class HotTubManagerCard extends HTMLElement {
     for(const [label,cmd] of [["Extend +15","extend"],["End session","end"],["Skip next","skip_next"],["Boost","boost"],[p.paused?"Resume":"Pause",p.paused?"resume":"pause"]]){
       this.button(label,controls,()=>{
         if((cmd==="end"||cmd==="skip_next")&&!window.confirm(label+"?"))return;
-        this.command(cmd);
+        const selected=cmd==="skip_next"?upcoming:["extend","end","boost"].includes(cmd)?active:null;
+        const named=["extend","end","boost","skip_next"].includes(cmd);
+        if(named&&(!selected||typeof selected.id!=="string"||!selected.id))return;
+        this.command(cmd,named?{booking_id:selected.id,schedule_revision:p.schedule_revision,revision:p.session_revision}:{});
       },(p.paused && !["resume","end","skip_next"].includes(cmd))
         || (["extend","end","boost"].includes(cmd) && !active)
         || (cmd==="skip_next" && !upcoming));
