@@ -105,7 +105,8 @@ class FlashRunner:
 
     async def allowed(self,request,target):
         return (not self.closed and eligible(request,self.wall_clock())
-                and await self.authorize(request,target) is True and not self.closed)
+                and await self.authorize(request,target) is True and not self.closed
+                and eligible(request,self.wall_clock()))
 
     async def run(self,request):
         async with self.lock:
@@ -151,7 +152,8 @@ class FlashRunner:
                         possible_write=True
                         async with asyncio.timeout(5):
                             after=await self.transport.readback(edge,target)
-                        if not valid(after,self.transport.clock(),target):
+                        if (not valid(after,self.transport.clock(),target)
+                                or after.sequence<=edge[0] or after.received<=edge[1]):
                             self.faulted=True
                             return "unconfirmed_review_required"
                         expected=target
