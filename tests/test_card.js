@@ -224,6 +224,97 @@ test("refresh wait and external takeover have distinct read-only explanations",(
   assert.equal(waiting.requests.length+changed.requests.length,0);
 });
 
+test("standby release progress explains the stop without adding a control action",()=>{
+  for(const [reason,explanation] of [
+    ["program_unavailable","The heating plan is unavailable."],
+    ["authorization_changed","Permission to continue heating changed."],
+    ["automatic_source_unverified","Current spa observations could not be verified."],
+  ]){
+    const {card,requests}=createCard({controller:{state:"disarmed",automatic_demand:{
+      state:"review_required",last_acknowledged_target:38.5,review_required:true,
+      release_reason:reason,release_status:"checking",release_in_progress:true}}});
+    const nodes=descendants(card.shadowRoot),texts=nodes.map(n=>n.textContent);
+    assert.ok(texts.includes("Release reason: "+explanation));
+    assert.ok(texts.includes("Standby release in progress: one time-limited attempt to return the managed target to 28.0 °C."));
+    assert.ok(!nodes.some(n=>n.tagName==="button"&&/release|standby/i.test(n.textContent)));
+    assert.ok(!texts.some(t=>t.startsWith("Standby release was confirmed")));
+    assert.equal(requests.length,0);
+  }
+});
+
+test("acknowledged standby release is distinct from thermostat history and remains disarmed",()=>{
+  const {card,requests}=createCard({controller:{state:"disarmed",
+    last_acknowledged_command:{operation:"release",target:28,source:"private-source"},
+    automatic_demand:{state:"standby",last_acknowledged_target:28,review_required:false,
+      release_reason:"program_unavailable",release_status:"acknowledged",release_in_progress:false}}});
+  const texts=descendants(card.shadowRoot).map(n=>n.textContent);
+  assert.ok(texts.includes("Last confirmed thermostat command: 28.0 °C (history; current target and ownership must be checked)"));
+  assert.ok(texts.includes("Standby release was confirmed at 28.0 °C. Automatic control remains disarmed."));
+  assert.ok(!texts.some(t=>t.includes("private-source")));
+  assert.equal(requests.length,0);
+});
+
+test("refused standby release requests review without claiming a successful setback",()=>{
+  for(const status of ["authorization_changed","pre_transmission_rejected","physical_target_changed","read_failed"]){
+    const {card,requests}=createCard({controller:{state:"disarmed",automatic_demand:{
+      state:"review_required",last_acknowledged_target:38.5,review_required:true,
+      release_reason:"program_unavailable",release_status:status,release_in_progress:false}}});
+    const texts=descendants(card.shadowRoot).map(n=>n.textContent);
+    assert.ok(texts.includes("Standby release was withheld. Check the current thermostat before resuming."));
+    assert.ok(!texts.some(t=>t.startsWith("Standby release was confirmed")));
+    assert.equal(requests.length,0);
+  }
+});
+
+test("uncertain release and cancellation after possible transmission keep the recovery warning",()=>{
+  for(const [status,state] of [["unacknowledged","review_required"],["write_uncertain","uncertain"],["cancelled","uncertain"]]){
+    const {card,requests}=createCard({controller:{state:"recovery_required",automatic_demand:{
+      state,last_acknowledged_target:38.5,review_required:true,
+      release_status:status,release_in_progress:false}}});
+    const texts=descendants(card.shadowRoot).map(n=>n.textContent);
+    assert.ok(texts.includes("Standby release outcome is uncertain. Review the current thermostat and pending operation before resuming."));
+    assert.ok(!texts.some(t=>t.startsWith("Standby release was confirmed")||t.startsWith("Standby release was withheld")));
+    assert.equal(requests.length,0);
+  }
+});
+
+test("cancelled and failed standby releases do not offer automatic recovery",()=>{
+  for(const [status,message] of [
+    ["cancelled","Standby release was cancelled. Check the current thermostat before resuming."],
+    ["failed","Standby release was not confirmed. Check the current thermostat before resuming."],
+  ]){
+    const {card,requests}=createCard({controller:{state:"disarmed",automatic_demand:{
+      state:"review_required",last_acknowledged_target:38.5,review_required:true,
+      release_status:status,release_in_progress:false}}});
+    assert.ok(descendants(card.shadowRoot).some(n=>n.textContent===message));
+    assert.equal(requests.length,0);
+  }
+});
+
+test("a release success label requires the acknowledged standby target and state",()=>{
+  for(const [target,state] of [[38.5,"standby"],[28,"review_required"],[28,"external_override"],["28","standby"]]){
+    const {card}=createCard({controller:{state:"disarmed",automatic_demand:{
+      state,last_acknowledged_target:target,release_status:"acknowledged",release_in_progress:false}}});
+    const texts=descendants(card.shadowRoot).map(n=>n.textContent);
+    assert.ok(!texts.some(t=>t.startsWith("Standby release was confirmed")));
+    assert.ok(texts.includes("Standby release was not confirmed. Check the current thermostat before resuming."));
+  }
+});
+
+test("unknown or hostile release fields are never interpreted as HTML or displayed as technical identifiers",()=>{
+  for(const hostile of ["<img src=x onerror=alert(1)>","__proto__","toString"]){
+    const {card,requests}=createCard({controller:{state:"disarmed",automatic_demand:{
+      state:"review_required",last_acknowledged_target:38.5,
+      release_reason:hostile,release_status:hostile,release_in_progress:false}}});
+    const nodes=descendants(card.shadowRoot),texts=nodes.map(n=>n.textContent);
+    assert.ok(texts.includes("Release reason: Control prerequisites changed."));
+    assert.ok(texts.includes("Standby release was not confirmed. Check the current thermostat before resuming."));
+    assert.ok(!texts.some(t=>t.includes(hostile)));
+    assert.ok(!nodes.some(n=>n.tagName==="img"||n.innerHTML||n.onerror));
+    assert.equal(requests.length,0);
+  }
+});
+
 test("connection health separates TCP status, counters and current outage", () => {
   const {card,requests}=createCard({telemetry:{available:true,observed_at:new Date().toISOString(),
     spa_connection:{status:"available",client_version:"3.4.1.dev1",tcp_open:true,status_connected:false,

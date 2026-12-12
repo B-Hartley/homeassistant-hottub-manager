@@ -333,6 +333,55 @@ class OwnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await cancel)["status"],"cancelled")
         self.transport.set_temperature.assert_not_awaited()
 
+    async def test_cancel_during_initialization_survives_cancel_task_cancellation(self):
+        from custom_components.hottub_manager.actuator import Reading
+        self.owner.hass=SimpleNamespace(auth=SimpleNamespace(
+            async_get_user=AsyncMock(return_value=SimpleNamespace(is_admin=True,is_active=True))))
+        self.owner.entry.options["supervised_test_enabled"]=True
+        entered,release=asyncio.Event(),asyncio.Event()
+        async def read():
+            entered.set()
+            await release.wait()
+            return Reading(36,26.5,40,.5,True,True,True,native_mode="ready")
+        self.transport.read.side_effect=read
+        initialize=self.owner.initialize
+        async def initialize_with_evidence():
+            runtime=await initialize()
+            runtime.evidence=AsyncMock(return_value=Evidence(True,True,True,True,True,True))
+            return runtime
+        self.owner.initialize=initialize_with_evidence
+        prepare=asyncio.create_task(self.owner.supervised_action("admin","prepare",target=35.5))
+        await entered.wait()
+        self.assertIsNone(self.owner.runtime)
+        cancel=asyncio.create_task(self.owner.supervised_action("admin","cancel"))
+        await asyncio.sleep(0)
+        self.assertFalse(cancel.done())
+        cancel.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await cancel
+        release.set()
+        with self.assertRaisesRegex(RuntimeError,"cancelled"):
+            await prepare
+        self.assertIsNotNone(self.owner.runtime)
+        self.assertIsNone(self.owner.runtime.supervised.permit)
+        # An explicit new request after the cancellation can prepare normally.
+        result=await self.owner.supervised_action("admin","prepare",target=35.5)
+        self.assertEqual(result["status"],"prepared")
+
+    async def test_cancel_invalidates_already_queued_prepare_requests(self):
+        runtime,_=await self._prepared_runtime()
+        async with self.owner.action_lock:
+            prepare=asyncio.create_task(self.owner.supervised_action("admin","prepare",target=35.5))
+            await asyncio.sleep(0)
+            cancel=asyncio.create_task(self.owner.supervised_action("admin","cancel"))
+            await asyncio.sleep(0)
+            self.assertIsNone(runtime.supervised.permit)
+        with self.assertRaisesRegex(RuntimeError,"cancelled"):
+            await prepare
+        self.assertEqual((await cancel)["status"],"cancelled")
+        self.assertIsNone(runtime.supervised.permit)
+        self.transport.set_temperature.assert_not_awaited()
+
     async def test_owner_close_revokes_before_waiting_for_action_lock(self):
         runtime,_=await self._prepared_runtime()
         generation=runtime.generation
@@ -345,6 +394,38 @@ class OwnerTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(close.done())
         await close
         self.assertTrue(runtime.closed)
+        self.transport.set_temperature.assert_not_awaited()
+
+    async def test_failed_light_close_still_drains_thermostat_runtime(self):
+        runtime,_=await self._prepared_runtime()
+        light=SimpleNamespace(revoke=unittest.mock.Mock(),
+            close=AsyncMock(side_effect=OSError("light cleanup failed")))
+        self.owner.light_owner=light
+        with self.assertRaisesRegex(OSError,"light cleanup failed"):
+            await self.owner.close()
+        light.revoke.assert_called_once()
+        light.close.assert_awaited_once()
+        self.assertTrue(self.owner.closed)
+        self.assertTrue(runtime.closed)
+        self.assertIsNone(runtime.supervised.permit)
+        self.transport.set_temperature.assert_not_awaited()
+
+    async def test_cancelled_light_close_still_drains_thermostat_runtime(self):
+        runtime,_=await self._prepared_runtime()
+        entered=asyncio.Event()
+        async def close_light():
+            entered.set()
+            await asyncio.Event().wait()
+        light=SimpleNamespace(revoke=unittest.mock.Mock(),close=AsyncMock(side_effect=close_light))
+        self.owner.light_owner=light
+        close=asyncio.create_task(self.owner.close())
+        await entered.wait()
+        close.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await close
+        self.assertTrue(self.owner.closed)
+        self.assertTrue(runtime.closed)
+        self.assertIsNone(runtime.supervised.permit)
         self.transport.set_temperature.assert_not_awaited()
 
     async def test_lighting_cancel_revokes_before_waiting_for_outer_action_lock(self):
@@ -361,6 +442,83 @@ class OwnerTests(unittest.IsolatedAsyncioTestCase):
             light.cancel.assert_not_awaited()
         self.assertEqual(await cancel,{"status":"cancelled"})
         light.cancel.assert_awaited_once()
+
+    async def test_lighting_cancel_invalidates_queued_prepare_without_existing_owner(self):
+        self.owner.hass=SimpleNamespace(auth=SimpleNamespace(
+            async_get_user=AsyncMock(return_value=SimpleNamespace(is_admin=True,is_active=True))))
+        light=SimpleNamespace(prepare=AsyncMock(return_value={"status":"prepared","token":"new"}),
+            cancel_pending=unittest.mock.Mock(),cancel=AsyncMock(return_value={"status":"cancelled"}))
+        def lighting():
+            self.owner.light_owner=light
+            return light
+        self.owner.lighting=unittest.mock.Mock(side_effect=lighting)
+        async with self.owner.action_lock:
+            prepare=asyncio.create_task(self.owner.lighting_action("admin","prepare"))
+            await asyncio.sleep(0)
+            cancel=asyncio.create_task(self.owner.lighting_action("admin","cancel"))
+            await asyncio.sleep(0)
+            self.assertIsNone(self.owner.light_owner)
+            cancel.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await cancel
+        with self.assertRaisesRegex(RuntimeError,"cancelled"):
+            await prepare
+        self.owner.lighting.assert_not_called()
+        light.prepare.assert_not_awaited()
+        # A later explicit request belongs to the new generation.
+        self.assertEqual((await self.owner.lighting_action("admin","prepare"))["status"],"prepared")
+        light.prepare.assert_awaited_once()
+
+    async def test_lighting_cancel_during_admin_lookup_prevents_owner_creation(self):
+        entered,release=asyncio.Event(),asyncio.Event()
+        calls=0
+        async def admin(actor):
+            nonlocal calls
+            calls+=1
+            if calls==1:
+                entered.set()
+                await release.wait()
+            return SimpleNamespace(is_admin=True,is_active=True)
+        self.owner.hass=SimpleNamespace(auth=SimpleNamespace(async_get_user=AsyncMock(side_effect=admin)))
+        self.owner.lighting=unittest.mock.Mock(return_value=SimpleNamespace(
+            prepare=AsyncMock(return_value={"status":"prepared","token":"late"})))
+        prepare=asyncio.create_task(self.owner.lighting_action("admin","prepare"))
+        await entered.wait()
+        cancel=asyncio.create_task(self.owner.lighting_action("admin","cancel"))
+        await asyncio.sleep(0)
+        cancel.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await cancel
+        release.set()
+        with self.assertRaisesRegex(RuntimeError,"cancelled"):
+            await prepare
+        self.owner.lighting.assert_not_called()
+
+    async def test_lighting_prepare_result_is_withheld_after_cancellation(self):
+        self.owner.hass=SimpleNamespace(auth=SimpleNamespace(
+            async_get_user=AsyncMock(return_value=SimpleNamespace(is_admin=True,is_active=True))))
+        entered,release=asyncio.Event(),asyncio.Event()
+        light=SimpleNamespace(permit=None,cancel=AsyncMock(return_value={"status":"cancelled"}))
+        async def prepare_light(actor):
+            entered.set()
+            await release.wait()
+            light.permit="late"
+            return {"status":"prepared","token":"late"}
+        light.prepare=AsyncMock(side_effect=prepare_light)
+        light.cancel_pending=unittest.mock.Mock(side_effect=lambda:setattr(light,"permit",None))
+        self.owner.light_owner=light
+        prepare=asyncio.create_task(self.owner.lighting_action("admin","prepare"))
+        await entered.wait()
+        cancel=asyncio.create_task(self.owner.lighting_action("admin","cancel"))
+        await asyncio.sleep(0)
+        light.cancel_pending.assert_called_once()
+        cancel.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await cancel
+        release.set()
+        with self.assertRaisesRegex(RuntimeError,"cancelled"):
+            await prepare
+        self.assertIsNone(light.permit)
 
     async def test_unauthorized_lighting_cancel_cannot_revoke_another_actor(self):
         self.owner.hass=SimpleNamespace(auth=SimpleNamespace(

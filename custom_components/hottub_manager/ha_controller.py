@@ -27,6 +27,8 @@ class ControllerOwner:
         self.action_lock=asyncio.Lock()
         self.light_owner=None
         self.closed=False
+        self.generation=0
+        self.light_generation=0
         self.runtime=None
         self.diagnostic_frames=None
         self.powerwall_evidence=None
@@ -143,20 +145,27 @@ class ControllerOwner:
 
     async def supervised_action(self,actor,command,**data):
         """Serialize thermostat and light commissioning actions on this entry."""
+        generation=self.generation
         if command=="cancel":
             if not await administrator(self.hass,actor):
                 raise PermissionError("Active administrator required")
+            # Invalidate queued requests and an initialization that has not
+            # constructed its runtime yet, even if this caller stops waiting.
+            self.generation+=1
+            generation=self.generation
             if self.runtime is not None:
                 self.runtime.revoke()
         async with self.action_lock:
-            return await self._supervised_action(actor,command,**data)
+            return await self._supervised_action(actor,command,generation,**data)
 
-    async def _supervised_action(self,actor,command,**data):
+    async def _supervised_action(self,actor,command,generation,**data):
         """Only explicit authenticated actions can reach the single-test harness."""
         if not await administrator(self.hass,actor):
             raise PermissionError("Active administrator required")
         if self.closed:
             raise RuntimeError("Controller closed")
+        if generation!=self.generation:
+            raise RuntimeError("Controller request cancelled")
         if command in ("prepare","execute") and not self.test_enabled():
             raise ValueError("Supervised test is disabled in integration options")
         if command=="cancel":
@@ -170,11 +179,18 @@ class ControllerOwner:
             result=await self.runtime.execute(actor,data["token"])
         elif command=="prepare":
             runtime=await self.initialize()
+            if generation!=self.generation:
+                raise RuntimeError("Controller request cancelled")
             permit=await runtime.prepare(actor,data["target"])
+            if generation!=self.generation:
+                runtime.revoke()
+                raise RuntimeError("Controller request cancelled")
             return {"status":"prepared","token":permit.token,"before":permit.before,
                     "target":permit.target,"expires_in_seconds":60}
         elif command in ("inspect_recovery","review_recovery"):
             runtime=await self.initialize()
+            if generation!=self.generation:
+                raise RuntimeError("Controller request cancelled")
             if command=="inspect_recovery":
                 result=await runtime.inspect_recovery()
             else:
@@ -203,17 +219,26 @@ class ControllerOwner:
                     "blockers":["Lighting diagnostics unavailable"]}
 
     async def lighting_action(self,actor,command,**data):
+        generation=self.light_generation
         if command=="cancel":
             if self.closed or not await administrator(self.hass,actor):
                 raise PermissionError("Active administrator required")
+            self.light_generation+=1
+            generation=self.light_generation
             if self.light_owner is not None:
                 self.light_owner.cancel_pending()
         async with self.action_lock:
             if self.closed or not await administrator(self.hass,actor):
                 raise PermissionError("Active administrator required")
+            if generation!=self.light_generation:
+                raise RuntimeError("Lighting request cancelled")
             owner=self.lighting()
             if command=="prepare":
-                return await owner.prepare(actor)
+                result=await owner.prepare(actor)
+                if generation!=self.light_generation:
+                    owner.cancel_pending()
+                    raise RuntimeError("Lighting request cancelled")
+                return result
             if command=="execute":
                 return await owner.execute(actor,data["token"])
             if command=="cancel":
@@ -226,13 +251,19 @@ class ControllerOwner:
 
     async def close(self):
         self.closed=True
+        self.generation+=1
+        self.light_generation+=1
         if self.runtime is not None:
             self.runtime.revoke()
         if self.light_owner is not None:
             self.light_owner.revoke()
         async with self.action_lock:
-            if self.light_owner is not None:
-                await self.light_owner.close()
-            async with self.lock:
-                if self.runtime is not None:
-                    await self.runtime.close()
+            try:
+                if self.light_owner is not None:
+                    await self.light_owner.close()
+            finally:
+                # A failed or cancelled optional light drain must not leave
+                # the thermostat owner alive during entry retirement.
+                async with self.lock:
+                    if self.runtime is not None:
+                        await self.runtime.close()
