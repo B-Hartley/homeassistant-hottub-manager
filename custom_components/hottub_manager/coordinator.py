@@ -12,6 +12,7 @@ from time import monotonic
 from .ha_spa_frames import create_frame_provider
 from .physical_observation import observe,LastPacketWater
 from .cooling_estimate import CoolingEstimate
+from .water_sampling import WaterSampling
 from .gesture_observation import GestureObservation
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
@@ -66,6 +67,7 @@ class Observer(DataUpdateCoordinator):
         self.last_packet_water=LastPacketWater()
         self.native_heater_action_seen=False
         self.cooling_estimate=CoolingEstimate()
+        self.water_sampling=WaterSampling()
         self.telegram_planner=None
         self.telegram_setup_status="disabled"
         self.loaded_runtime_options=runtime_options(entry.options)
@@ -217,6 +219,7 @@ class Observer(DataUpdateCoordinator):
         packet_now=monotonic()
         physical=observe(frame,packet_now,requested)
         physical.update(self.last_packet_water.update(frame,packet_now,physical))
+        physical.update(self.water_sampling.update(frame,physical,packet_now))
         if physical["spa_thermal_source"]=="packet":
             water=physical["spa_physical_water"]
         physical["spa_connection"]=self.spa_frames.connection_diagnostics()
@@ -261,7 +264,8 @@ class Observer(DataUpdateCoordinator):
             sample=Sample(now.timestamp(),water,ambient,heating,profile)
         prior_model=self.calibration.model()
         cooling=self.cooling_estimate.update(packet_now,frame,physical,signals,ambient,prior_model)
-        held_water=cooling["spa_water_report_may_be_held"]
+        held_water=(cooling["spa_water_report_may_be_held"] or physical["spa_sampling_uncertain"])
+        cooling["spa_water_report_may_be_held"]=held_water
         physical["spa_water_report_may_be_held"]=held_water
         # A possibly held idle report remains visible, but is not a learning
         # observation or a water-dependent control input.
@@ -270,7 +274,7 @@ class Observer(DataUpdateCoordinator):
             sample=None
             water=None
             heat_at=ready_by=None
-            reason="Idle water report may be held; awaiting circulation"
+            reason="Water report may be held or unsettled; awaiting circulation evidence"
         validation_reading=None
         if (sample is not None and profile=="closed" and signals.jets is False
                 and physical["spa_status"]=="fresh_high_range" and physical["spa_target_agreement"]=="match"):
@@ -412,7 +416,7 @@ class Observer(DataUpdateCoordinator):
                                     self.hass.config.time_zone,planning_events)
             usable_estimate=28<=estimated_low<=40
             forecast_basis="estimated_cooling_lower" if usable_estimate else "unavailable"
-            reason=("Idle packet repeats the last circulation-associated temperature; "
+            reason=("Water report is not independently qualified by settled circulation; "
                     "lower provisional cooling estimate used for display only" if held_water else
                     "Provisional cooling estimate: planning from the lower allowance; not measured or authorized")
             if not usable_estimate:

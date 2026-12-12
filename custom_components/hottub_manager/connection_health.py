@@ -16,7 +16,7 @@ ERROR_TYPES = frozenset((
 ))
 DISCONNECT_REASONS = frozenset((
     "connect_error", "read_timeout", "read_eof", "read_error", "write_error",
-    "write_timeout", "request_timeout", "validation_timeout",
+    "write_timeout", "request_timeout", "validation_timeout", "status_timeout",
 ))
 COUNTERS = ("attempts", "tcp_failures", "status_losses")
 AGES = ("outage_seconds", "status_age_seconds")

@@ -303,3 +303,13 @@ test("possibly held idle water is labelled without hiding reported water",()=>{
   assert.ok(texts.some(t=>t.includes("could be a held reading")));
   assert.equal(requests.length,0);
 });
+
+test("flow-associated temperature evidence is labeled separately from the cooling model",()=>{
+  const {card,requests}=createCard({telemetry:{available:true,observed_at:new Date().toISOString(),
+    water:37.5,spa_water_sampling:"idle_report_unverified",spa_last_flow_sample_age:120,
+    spa_water_report_may_be_held:true}});
+  const texts=descendants(card.shadowRoot).map(n=>n.textContent);
+  assert.ok(texts.some(t=>t.includes("Water sampling: Idle water report unverified")));
+  assert.ok(texts.some(t=>t.includes("could be a held reading")));
+  assert.equal(requests.length,0);
+});

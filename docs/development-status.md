@@ -1,6 +1,6 @@
 # Current implementation status
 
-Reviewed **11 December 2026**, including the dev.26 target-program, maintenance, Telegram and Frigate evidence changes. Current packaged preview: **0.1.0-dev.31**. The earlier [first-release scope](design-review-2026-12-05.md) remains the product boundary; its baseline findings are not a current feature inventory.
+Reviewed **11 December 2026**, including the dev.26 target-program, maintenance, Telegram and Frigate evidence changes. Current packaged preview: **0.1.0-dev.32**. The earlier [first-release scope](design-review-2026-12-05.md) remains the product boundary; its baseline findings are not a current feature inventory.
 
 **Normal operation remains observation-only with editable planning state. The optional administrator-only supervised test is disabled by default; there is no automatic thermostat or lighting writer. The optional Telegram planner replies only to explicitly authorized requests; it is disabled by default.** An accepted booking, a feasible forecast or a passing diagnostic checklist does not authorize a physical command. Existing heating automations remain responsible for operation.
 
@@ -66,3 +66,7 @@ Spa Client 3.7 Ready/Rest mode is distinct from actual heater action. Live entit
 ## dev.31 thermal history preview
 
 Administrator-requested history import supports `dry_run: true`, a non-mutating candidate comparison even when calibration already exists. It reports the currently stored and candidate loss, gain and qualified episode counts with warnings when replacement would lose a fitted coefficient. Live calibration remains unlocked during the bounded Recorder query. Real imports refuse changed source bindings, a replaced observer or concurrent changes to the stored cohort; empty results leave storage untouched. See [dev.31 preview notes](dev31-preview.md). Historical evidence remains provisional; no automatic replacement or physical commissioning is included.
+
+## dev.32 passive water sampling
+
+Physical circulation and pump evidence now qualifies numeric water reports independently of the cooling model. Idle, unsettled or unverified flow reports are not water-dependent learning or heating-program evidence. A changed post-flow report can be plausible shortly after settled flow. The dashboard exposes sampling status and last flow-associated sample age. No forced sampling, Rest-mode automation or physical commissioning is enabled. See [dev.32 preview notes](dev32-preview.md).
