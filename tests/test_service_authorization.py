@@ -80,3 +80,16 @@ class ServiceAuthorizationTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(RuntimeError):
                 await self.handlers["session_command"](call)
         observer.session_command.assert_not_awaited()
+
+    async def test_named_current_action_requires_schedule_revision(self):
+        observer=SimpleNamespace(session_command=AsyncMock(),session_store=SimpleNamespace(state=SimpleNamespace(revision=2)))
+        self.lookup.return_value=SimpleNamespace(domain="hottub_manager",state="loaded",runtime_data=observer)
+        self.hass.auth.async_get_user.return_value=SimpleNamespace(is_admin=True,is_active=True)
+        data={"entry_id":"manager","command":"end","revision":1,"booking_id":"current"}
+        call=SimpleNamespace(context=SimpleNamespace(user_id="admin"),data=data)
+        with self.assertRaises(RuntimeError):
+            await self.handlers["session_command"](call)
+        observer.session_command.assert_not_awaited()
+        call.data=data|{"schedule_revision":4}
+        await self.handlers["session_command"](call)
+        observer.session_command.assert_awaited_once_with("end",1,id="current",schedule_revision=4)
