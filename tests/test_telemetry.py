@@ -69,3 +69,10 @@ class TelemetryTests(unittest.TestCase):
               "spa_water_report_may_be_held":True}
         self.assertTrue(all(telemetry(data,True)[key]==value for key,value in data.items()))
         self.assertTrue(all(telemetry(data,False)[key] is None for key in data))
+
+    def test_physical_light_fields_preserve_unknown_and_false(self):
+        for value in (True,False,None,0,1,"on"):
+            data={"spa_physical_light1":value,"spa_physical_light2":value}
+            for key in data:
+                self.assertIs(telemetry(data,True)[key],value if type(value) is bool else None)
+                self.assertIsNone(telemetry(data,False)[key])
