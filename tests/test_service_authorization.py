@@ -49,7 +49,7 @@ class ServiceAuthorizationTests(unittest.IsolatedAsyncioTestCase):
             module.register(self.hass)
 
     async def test_all_service_handlers_reject_inactive_or_unauthenticated_contexts(self):
-        self.assertEqual(set(self.handlers),{"supervised_test","maintenance_command","history_import",
+        self.assertEqual(set(self.handlers),{"supervised_test","lighting_test","maintenance_command","history_import",
             "schedule_edit","planner_snapshot","session_command"})
         for actor,user in ((None,None),("admin",None),
                            ("admin",SimpleNamespace(is_admin=True,is_active=False)),
@@ -93,3 +93,22 @@ class ServiceAuthorizationTests(unittest.IsolatedAsyncioTestCase):
         call.data=data|{"schedule_revision":4}
         await self.handlers["session_command"](call)
         observer.session_command.assert_awaited_once_with("end",1,id="current",schedule_revision=4)
+
+    async def test_lighting_service_requires_exact_confirmed_command(self):
+        owner=SimpleNamespace(lighting_action=AsyncMock(return_value={"status":"prepared"}))
+        self.lookup.return_value=SimpleNamespace(domain="hottub_manager",state="loaded",
+            runtime_data=SimpleNamespace(controller_owner=owner))
+        self.hass.auth.async_get_user.return_value=SimpleNamespace(is_admin=True,is_active=True)
+        call=SimpleNamespace(context=SimpleNamespace(user_id="admin"),
+            data={"entry_id":"manager","command":"prepare"})
+        self.assertEqual(await self.handlers["lighting_test"](call),{"status":"prepared"})
+        owner.lighting_action.assert_awaited_once_with("admin","prepare")
+        owner.lighting_action.reset_mock()
+        for data in ({"command":"execute","token":"permit"},{"command":"prepare","token":"permit"},
+                     {"command":"review_recovery","event":"evt","observed":0,"confirm":True}):
+            call.data={"entry_id":"manager",**data}
+            with self.assertRaises(RuntimeError): await self.handlers["lighting_test"](call)
+        owner.lighting_action.assert_not_awaited()
+        call.data={"entry_id":"manager","command":"execute","token":"permit","confirm":True}
+        await self.handlers["lighting_test"](call)
+        owner.lighting_action.assert_awaited_once_with("admin","execute",token="permit")
