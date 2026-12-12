@@ -75,3 +75,7 @@ Upgrade the integration and bundled card together. No configuration or calibrati
 ## dev.34 commissioning preflight
 
 Upgrade the component and bundled card together. The Controller commissioning disclosure now lists the configured writers with their live execution status and a possible supervised downward test setpoint. This is read-only, not authorization. The separate repository-local audit script helps locate candidate references in a private configuration checkout, without declaring an inventory complete. Keep legacy automations running while reviewing mixed outage/notification workflows and source timestamps. See [dev.34 preview notes](dev34-preview.md).
+
+## dev.35 switching candidates
+
+Install the integration and bundled card together. A separate diagnostic reports possible natural starts/stops after idle-water gaps with bounded sampling delay. Existing calibration and thermostat-learning cohorts are unchanged; the candidates do not authorize heating. No new configuration is needed. Keep existing heating automations enabled. See [dev.35 preview notes](dev35-preview.md).
