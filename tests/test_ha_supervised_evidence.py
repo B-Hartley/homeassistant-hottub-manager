@@ -190,3 +190,22 @@ class EvidenceTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse((await self.evidence()).clear)
         self.states["sensor.lid_frame"]=packet("classification","Closed",self.now.timestamp()-91)
         self.assertFalse((await self.evidence()).clear)
+
+    async def test_preflight_candidate_is_never_authorization(self):
+        from dataclasses import replace
+        physical=self.transport.read.return_value
+        _,report=evidence_report(self.states,self.options,"climate.spa",physical,True,self.now)
+        self.assertEqual(report["test_preview"],{"before":36,"target":35.5,
+            "candidate_available":True,"evidence_clear":True,"enabled":False,"authorization":False})
+        self.assertEqual(len(report["writer_inventory"]["writers"]),2)
+        self.options["supervised_test_enabled"]=True
+        self.states["automation.writer"].state="on"
+        _,report=evidence_report(self.states,self.options,"climate.spa",physical,True,self.now)
+        self.assertFalse(report["test_preview"]["evidence_clear"])
+        self.assertTrue(report["test_preview"]["candidate_available"])
+        self.assertFalse(report["test_preview"]["authorization"])
+        self.assertEqual(report["checks"]["writers"],report["writer_inventory"]["blockers"])
+        self.states["climate.spa"].attributes["temperature"]=28
+        _,report=evidence_report(self.states,self.options,"climate.spa",replace(physical,target=28),True,self.now)
+        self.assertIsNone(report["test_preview"]["target"])
+        self.assertFalse(report["test_preview"]["candidate_available"])
