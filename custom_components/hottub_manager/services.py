@@ -175,7 +175,9 @@ def register(hass):
                 if command=="edit_booking" and not {"target","minutes"}<=set(data):
                     raise ValueError("Edit requires target, duration and start")
             elif booking_id is not None:
-                raise ValueError("Unexpected booking identity")
+                if command not in ("end","extend","boost","skip_next") or not booking_id or len(booking_id)>128 or "schedule_revision" not in data:
+                    raise ValueError("Named current/next action requires booking identity and schedule revision")
+                data["id"]=booking_id
             if command in ("ready_by","edit_booking"):
                 from .booking_time import local_booking_time
                 local=data.pop("local_start",None)
