@@ -498,3 +498,41 @@ class ObserverRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result["spa_water_report_may_be_held"])
         self.assertEqual(len(self.observer.collector.samples),1)
         self.hass.services.async_call.assert_not_awaited()
+
+    async def test_idle_packets_bridge_cooling_validation_not_learning(self):
+        self.observer.calibration.episodes=[Episode(38,37,10,4,False,"closed"),
+            Episode(37.5,36.5,10,4,False,"closed"),Episode(37,36,10,4,False,"closed")]+[
+            Episode(35,37,10,1,True,"closed")]*3
+        initial=list(self.observer.calibration.episodes)
+        self.client.raw.update(water=37.5,heating=False,native_mode="ready",
+                               pump1="Off",pump2="Off",circulation=True)
+        await self.refresh()
+        await self.refresh(30)
+        self.client.raw.update(circulation=False,water=None)
+        for t in range(60,1860,30):
+            result=await self.refresh(t)
+            self.assertEqual(result["validation_cooling_endpoint_count"],0)
+            self.assertEqual(self.observer.collector.samples,[])
+        self.client.raw.update(circulation=True,water=37.5)
+        await self.refresh(1860)
+        result=await self.refresh(1890)
+        self.assertEqual(result["validation_cooling_endpoint_count"],1)
+        self.assertEqual(result["validation_cooling_count"],1)
+        self.assertEqual(self.observer.calibration.episodes,initial)
+        self.assertEqual(self.hass.storage["hottub_manager.manager.validation.packet"]["cooling_endpoint_flags"],[True])
+        self.hass.services.async_call.assert_not_awaited()
+
+    async def test_occupancy_interrupts_unmeasured_cooling_validation(self):
+        self.observer.calibration.episodes=[Episode(38,37,10,4,False,"closed")]*3+[
+            Episode(35,37,10,1,True,"closed")]*3
+        self.client.raw.update(water=37.5,heating=False,native_mode="ready",
+                               pump1="Off",pump2="Off",circulation=True)
+        await self.refresh()
+        await self.refresh(30)
+        self.client.raw.update(circulation=False,water=None)
+        await self.refresh(60)
+        self.assertIsNotNone(self.observer.validator.packet.start)
+        self.hass.states["binary_sensor.people"].state="on"
+        await self.refresh(90)
+        self.assertIsNone(self.observer.validator.packet.start)
+        self.hass.services.async_call.assert_not_awaited()

@@ -276,13 +276,32 @@ class Observer(DataUpdateCoordinator):
             heat_at=ready_by=None
             reason="Water report may be held or unsettled; awaiting circulation evidence"
         validation_reading=None
-        if (sample is not None and profile=="closed" and signals.jets is False
+        # Condition-only packets can bridge a cooling validation window, not
+        # a learning episode or control decision. Endpoints still require
+        # independently qualified flow-associated numeric water.
+        endpoint_cooling=(config.get("learn_from_mode") is True and frame is not None
+            and physical["spa_status"]=="fresh_high_range"
+            and physical["spa_thermal_source"]=="packet"
+            and physical["spa_target_agreement"]=="match"
+            and physical["spa_native_mode"]=="ready"
+            and type(frame.circulation) is bool and heating is False
+            and signals.lid=="closed" and signals.jets is False and signals.people is False
+            and physical["spa_physical_pump1"]=="Off" and physical["spa_physical_pump2"]=="Off"
+            and ambient is not None)
+        if endpoint_cooling:
+            measured=(sample.water if sample is not None and physical["spa_water_sampling"]
+                      in ("flow_sample","post_flow_report") else None)
+            validation_reading=Reading(frame.received,measured,ambient,False,
+                                       frame.target,frame.sequence)
+        elif (sample is not None and profile=="closed" and signals.jets is False
                 and physical["spa_status"]=="fresh_high_range" and physical["spa_target_agreement"]=="match"):
-            validation_reading=Reading(sample.timestamp,sample.water,sample.ambient,sample.heating)
+            stamp=frame.received if physical["spa_thermal_source"]=="packet" else sample.timestamp
+            validation_reading=Reading(stamp,sample.water,sample.ambient,sample.heating)
         episode=self.collector.push(sample)
         if self.collector.quarantine_until is not None and now.timestamp()<self.collector.quarantine_until:
             validation_reading=None
-        await self.validator.observe(validation_reading,prior_model["loss"],prior_model["gain"],source=physical["spa_thermal_source"])
+        await self.validator.observe(validation_reading,prior_model["loss"],prior_model["gain"],
+            source=physical["spa_thermal_source"],allow_unmeasured_cooling=endpoint_cooling)
         if episode is not None:
             await self.calibration.add(episode)
         model=self.calibration.model()

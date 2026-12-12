@@ -1,5 +1,5 @@
 /* Hot Tub Manager advisory Lovelace card. No physical thermostat calls. */
-const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.32";
+const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.33";
 class HotTubManagerCard extends HTMLElement {
   constructor() {
     super();
@@ -293,6 +293,7 @@ class HotTubManagerCard extends HTMLElement {
         const sampling={flow_sample:"Numeric water during settled flow",post_flow_report:"Changed water report shortly after settled flow",flow_settling:"Waiting for settled flow",idle_report_unverified:"Idle water report unverified",flow_unverified:"Flow unverified",flow_water_unknown:"Water unknown during flow",water_unknown:"Water unknown",circulation_not_reported:"Packet circulation not reported",inconsistent_packet:"Inconsistent packet",unavailable:"Unavailable"};
         this.node("small","Water sampling: "+(sampling[t.spa_water_sampling]||"Unknown")+" · last flow-associated sample age "+fmt(t.spa_last_flow_sample_age,"s"),diagnostics,"muted");
       }
+      if(Number.isFinite(t.validation_cooling_endpoint_count))this.node("small","Cooling validation: "+t.validation_cooling_endpoint_count+" completed windows spanning unmeasured idle water (actual flow-associated endpoints).",diagnostics,"muted");
       const thermalEvidence={packet_numeric:"Numeric packet fields (not proof of a new probe sample)",packet_water_unknown:"Water temperature unknown",packet_heating_unknown:"Heater state unknown",legacy_entity:"Legacy entity evidence only",unavailable:"Unavailable"};
       this.node("small","Thermal evidence: "+(thermalEvidence[t.spa_thermal_status]||"Not reported"),diagnostics,"muted");
       if(t.validation_source==="packet")this.node("small","Legacy validation retained: "+(t.legacy_validation_cooling_count??0)+" cooling / "+(t.legacy_validation_heating_count??0)+" heating windows",diagnostics,"muted");

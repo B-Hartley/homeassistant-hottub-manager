@@ -67,3 +67,7 @@ Upgrade the component and bundled card together. Before replacing existing calib
 ## dev.32 passive water sampling
 
 Upgrade the component and bundled card together. No calibration replacement is required. Observe the sampling status, raw water, advisory estimate and last flow-associated age during ordinary circulation. Compatible with Spa Client 3.7.1.dev2; the separately packaged dev3 fork adds a physical-status heartbeat recovery deadline. Neither package enables automatic physical control. Keep existing heating automations enabled.
+
+## dev.33 flow-endpoint cooling validation
+
+Upgrade the integration and bundled card together. No configuration or calibration replacement is required. The diagnostics report completed cooling validation windows spanning idle water gaps; these require actual qualified flow-associated start/end temperatures and continuous condition evidence. The existing calibration is not modified by these checks. Keep existing heating automations enabled.
