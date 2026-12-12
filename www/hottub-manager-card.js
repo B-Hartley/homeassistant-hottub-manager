@@ -1,5 +1,5 @@
 /* Hot Tub Manager advisory Lovelace card. No physical thermostat calls. */
-const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.38";
+const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.39";
 class HotTubManagerCard extends HTMLElement {
   constructor() {
     super();
@@ -329,6 +329,13 @@ class HotTubManagerCard extends HTMLElement {
       this.node("small","Physical setpoint: "+fmt(t.spa_physical_target," °C")+" · HA agreement: "+(t.spa_target_agreement||"Unknown"),diagnostics);
       this.node("small","Thermal source: "+(t.spa_thermal_source||"Unknown")+" · native mode: "+(t.spa_native_mode||"Unknown"),diagnostics);
       this.node("small","Cooling estimate: "+(t.cooling_estimate_status||"Not reported")+" · comparison count "+(t.cooling_estimate_checks??0)+" · mean absolute error "+fmt(t.cooling_estimate_mae," °C"),diagnostics,"muted");
+      const lightLabel=value=>value===true?"On":value===false?"Off":"Unknown";
+      this.node("small","Physical spa light channels: 1 "+lightLabel(t.spa_physical_light1)+" / 2 "+lightLabel(t.spa_physical_light2),diagnostics,"muted");
+      const light=p.lighting_evidence;
+      if(light){
+        const statuses={not_mapped:"Not mapped",source_unverified:"Source not verified",packet_unavailable:"Packet unavailable",entity_unavailable:"Entity unavailable",sample_match:"Sample agrees with entity",sample_mismatch:"Sample differs from entity"};
+        this.node("small","Mapped spa light: "+(statuses[light.status]||"Unknown")+" · channel "+(light.channel??"—")+" · physical "+lightLabel(light.physical)+" / HA "+lightLabel(light.reported)+" (observation only)",diagnostics,"muted");
+      }
       if(t.spa_water_sampling){
         const sampling={flow_sample:"Numeric water during settled flow",post_flow_report:"Changed water report shortly after settled flow",flow_settling:"Waiting for settled flow",idle_report_unverified:"Idle water report unverified",flow_unverified:"Flow unverified",flow_water_unknown:"Water unknown during flow",water_unknown:"Water unknown",circulation_not_reported:"Packet circulation not reported",inconsistent_packet:"Inconsistent packet",unavailable:"Unavailable"};
         this.node("small","Water sampling: "+(sampling[t.spa_water_sampling]||"Unknown")+" · last flow-associated sample age "+fmt(t.spa_last_flow_sample_age,"s"),diagnostics,"muted");
