@@ -83,12 +83,14 @@ class FlashRequest:
     event_id: str
     created: float
     count: int
+    source: str|None=None
 
 def eligible(request,now):
     return (isinstance(request,FlashRequest) and isinstance(request.event_id,str)
             and 1<=len(request.event_id)<=128 and number(request.created)
             and number(now) and 0<=now-request.created<=30
-            and type(request.count) is int and request.count in (1,2))
+            and type(request.count) is int and request.count in (1,2)
+            and (request.source is None or isinstance(request.source,str) and 1<=len(request.source)<=128))
 
 class FlashRunner:
     """Serialize one or two flashes. Journal the event before any write.

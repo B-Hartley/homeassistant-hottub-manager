@@ -9,6 +9,7 @@ from .activity_inputs import BINARY_FIELDS
 from .grid_inputs import BINDINGS
 from .source_config import source_config,preferences
 from .writer_inventory import inventory_options
+from .ha_light_commissioning import lighting_options
 from .maintenance import KINDS,DEFAULT_INTERVALS,maintenance_options,options_from_form
 from .telegram_adapter import normalize_options as telegram_options
 from .schedule_edit import validate_live
@@ -94,6 +95,17 @@ class ScheduleOptions(config_entries.OptionsFlow):
                         raise ValueError("Unknown writer")
                 except ValueError:
                     errors["commissioning_writers"]="invalid_inventory"
+                try:
+                    lighting=lighting_options(user_input.get("lighting_writers",[]),
+                        user_input.get("lighting_inventory_reviewed",False),
+                        user_input.get("lighting_test_enabled",False))
+                    if any(self.hass.states.get(e) is None for e in lighting["lighting_writers"]):
+                        raise ValueError("Unknown light writer")
+                    if lighting["lighting_test_enabled"] and (user_input.get("supervised_test_enabled") is True
+                            or not str(user_input.get("lights","")).startswith("light.")):
+                        raise ValueError("Lighting test needs a mapped light and exclusive test mode")
+                except ValueError:
+                    errors["lighting_writers"]="invalid_lighting_inventory"
                 # An entry's identity and learned history belong to one physical spa.
                 registry=er.async_get(self.hass)
                 selected=registry.async_get(updated["thermostat"])
@@ -120,13 +132,13 @@ class ScheduleOptions(config_entries.OptionsFlow):
                     if any(b.end>now.timestamp() and b.target<minimum for b in observer.session_store.state.bookings):
                         raise ValueError("Existing booking below new minimum")
                     if not errors:
-                        return self._save(entry,user_input,updated,settings,inventory,maintenance,telegram,atomic)
+                        return self._save(entry,user_input,updated,settings,inventory,maintenance,telegram,atomic,lighting)
             except (ValueError,TypeError,KeyError):
                 errors["base"]="invalid_preferences"
         return self._form(entry,current,errors)
 
-    def _save(self,entry,user_input,updated,settings,inventory,maintenance,telegram,atomic):
-            return self.async_create_entry(title="",data={**entry.options,**updated,**inventory,**maintenance,**telegram,"activity_evidence_bindings":atomic,"schedule":settings,"supervised_test_enabled":user_input.get("supervised_test_enabled") is True,"octopus_repeating":user_input["octopus_repeating"],"outage_inverted":user_input["outage_inverted"],"auto_extend":user_input["auto_extend"],"auto_finish":user_input["auto_finish"],"fixed_rates_confirmed":user_input["fixed_rates_confirmed"],"currency":user_input["currency"],**{k:user_input.get(k) for k in BINDINGS},"cheap_rate":user_input["cheap_rate"],"standard_rate":user_input["standard_rate"],"heater_power":user_input["heater_power"],"activity_bindings":{key:user_input[key] for key in (*BINARY_FIELDS,"lid","jets_second") if user_input.get(key)}})
+    def _save(self,entry,user_input,updated,settings,inventory,maintenance,telegram,atomic,lighting):
+            return self.async_create_entry(title="",data={**entry.options,**updated,**inventory,**maintenance,**telegram,**lighting,"activity_evidence_bindings":atomic,"schedule":settings,"supervised_test_enabled":user_input.get("supervised_test_enabled") is True,"octopus_repeating":user_input["octopus_repeating"],"outage_inverted":user_input["outage_inverted"],"auto_extend":user_input["auto_extend"],"auto_finish":user_input["auto_finish"],"fixed_rates_confirmed":user_input["fixed_rates_confirmed"],"currency":user_input["currency"],**{k:user_input.get(k) for k in BINDINGS},"cheap_rate":user_input["cheap_rate"],"standard_rate":user_input["standard_rate"],"heater_power":user_input["heater_power"],"activity_bindings":{key:user_input[key] for key in (*BINARY_FIELDS,"lid","jets_second") if user_input.get(key)}})
     def _form(self,entry,current,errors):
         try:
             maintenance_sources,maintenance_days,maintenance_enabled=maintenance_options(entry.options)
@@ -148,6 +160,10 @@ class ScheduleOptions(config_entries.OptionsFlow):
             # Do not carry a prior attestation forward implicitly on options edits.
             vol.Required("commissioning_inventory_reviewed",default=False):bool,
             vol.Required("supervised_test_enabled",default=False):bool,
+            vol.Optional("lighting_writers",default=entry.options.get("lighting_writers",[])):
+                selector.EntitySelector(selector.EntitySelectorConfig(domain=["automation","script"],multiple=True)),
+            vol.Required("lighting_inventory_reviewed",default=False):bool,
+            vol.Required("lighting_test_enabled",default=False):bool,
             **{vol.Optional("verified_"+k+"_source",**({"default":entry.options["activity_evidence_bindings"][k]} if k in entry.options.get("activity_evidence_bindings",{}) else {})):
                 selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor",integration="mqtt")) for k in ("people","lid")},
             vol.Required("telegram_planner_enabled",default=False):bool,

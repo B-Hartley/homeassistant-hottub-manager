@@ -24,13 +24,16 @@ class ControllerOwner:
         self.entry=entry
         self.journal=Journal(hass,entry.entry_id)
         self.lock=asyncio.Lock()
+        self.action_lock=asyncio.Lock()
+        self.light_owner=None
         self.closed=False
         self.runtime=None
         self.diagnostic_frames=None
         self.powerwall_evidence=None
 
     def test_enabled(self):
-        return not self.closed and self.entry.options.get("supervised_test_enabled") is True
+        return (not self.closed and self.entry.options.get("supervised_test_enabled") is True
+                and self.entry.options.get("lighting_test_enabled") is not True)
 
     async def _grid_sample(self):
         if self.entry.options.get("outage_inverted") is not True:
@@ -129,6 +132,11 @@ class ControllerOwner:
             return self.runtime
 
     async def supervised_action(self,actor,command,**data):
+        """Serialize thermostat and light commissioning actions on this entry."""
+        async with self.action_lock:
+            return await self._supervised_action(actor,command,**data)
+
+    async def _supervised_action(self,actor,command,**data):
         """Only explicit authenticated actions can reach the single-test harness."""
         if not await administrator(self.hass,actor):
             raise PermissionError("Active administrator required")
@@ -162,8 +170,47 @@ class ControllerOwner:
             raise ValueError("Unknown supervised command")
         return {"status":result.status,"operation":result.operation}
 
+    def lighting(self):
+        if self.closed:
+            raise RuntimeError("Controller closed")
+        if self.light_owner is None:
+            from .ha_light_commissioning import create_owner
+            self.light_owner=create_owner(self.hass,self.entry,self._grid_sample,lambda:not self.closed)
+        return self.light_owner
+
+    async def lighting_status(self,now):
+        from .ha_light_commissioning import preflight
+        try:
+            report=preflight(self.hass.states,self.entry.options,now())
+            return {**report,**await self.lighting().status()}
+        except Exception:
+            return {"state":"unavailable","authorization":False,"enabled":False,
+                    "blockers":["Lighting diagnostics unavailable"]}
+
+    async def lighting_action(self,actor,command,**data):
+        async with self.action_lock:
+            if self.closed or not await administrator(self.hass,actor):
+                raise PermissionError("Active administrator required")
+            owner=self.lighting()
+            if command=="prepare":
+                return await owner.prepare(actor)
+            if command=="execute":
+                return await owner.execute(actor,data["token"])
+            if command=="cancel":
+                return await owner.cancel()
+            if command=="inspect_recovery":
+                return await owner.recovery(actor)
+            if command=="review_recovery":
+                return await owner.recovery(actor,event=data["event"],observed=data["observed"],review=True)
+            raise ValueError("Unknown lighting command")
+
     async def close(self):
         self.closed=True
-        async with self.lock:
-            if self.runtime is not None:
-                await self.runtime.close()
+        if self.light_owner is not None:
+            self.light_owner.revoke()
+        async with self.action_lock:
+            if self.light_owner is not None:
+                await self.light_owner.close()
+            async with self.lock:
+                if self.runtime is not None:
+                    await self.runtime.close()

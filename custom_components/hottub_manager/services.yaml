@@ -157,3 +157,34 @@ maintenance_command:
       default: false
       selector:
         boolean:
+
+lighting_test:
+  name: Supervised spa light test
+  description: Explicit administrator-only single flash; disabled by default. Review all competing light writers and suspend them before testing. Never enables automatic lighting.
+  fields:
+    entry_id:
+      required: true
+      selector:
+        text:
+    command:
+      required: true
+      selector:
+        select:
+          options: [prepare, execute, cancel, inspect_recovery, review_recovery]
+    token:
+      description: Single-use token from prepare; expires after 60 seconds.
+      selector:
+        text:
+    event:
+      description: Pending event identifier returned by inspect_recovery.
+      selector:
+        text:
+    observed:
+      description: Current physical light state from recovery inspection; true is on, false is off.
+      selector:
+        boolean:
+    confirm:
+      description: Explicitly confirm execution or a no-write recovery review.
+      default: false
+      selector:
+        boolean:

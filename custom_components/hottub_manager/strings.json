@@ -78,7 +78,10 @@
           "telegram_source": "Telegram bot event or notify entity",
           "telegram_allowed_pairs": "Allowed chat_id:sender_id pairs, one per line",
           "verified_people_source": "Optional source-frame occupancy JSON sensor (requires verified producer)",
-          "verified_lid_source": "Optional source-frame lid classification JSON sensor (requires verified producer)"
+          "verified_lid_source": "Optional source-frame lid classification JSON sensor (requires verified producer)",
+          "lighting_writers": "Competing spa light automations and scripts",
+          "lighting_inventory_reviewed": "I have reviewed all light writers and will prevent external/manual light changes during testing",
+          "lighting_test_enabled": "Enable explicit supervised one-flash test (not automatic lighting)"
         }
       }
     },
@@ -92,7 +95,8 @@
       "invalid_inventory": "Select existing automation/script entities without duplicates. A reviewed inventory must include an automation.",
       "invalid_maintenance": "Select distinct existing input buttons and valid reminder intervals.",
       "invalid_telegram": "Select a Telegram bot entity and valid, explicit chat/sender pairs.",
-      "invalid_frame_evidence": "Select distinct MQTT evidence sensors and their corresponding ordinary activity entities."
+      "invalid_frame_evidence": "Select distinct MQTT evidence sensors and their corresponding ordinary activity entities.",
+      "invalid_lighting_inventory": "Review the separate list of existing spa light writers, map a spa light, and disable thermostat testing before enabling lighting commissioning."
     }
   }
 }

@@ -54,6 +54,34 @@ def register(hass):
             vol.Optional("confirm",default=False):bool}),
         supports_response=SupportsResponse.ONLY)
 
+    async def lighting_test(call):
+        actor=call.context.user_id
+        if not await administrator(hass,actor):
+            raise Unauthorized()
+        data=dict(call.data)
+        entry=hass.config_entries.async_get_entry(data.pop("entry_id"))
+        if entry is None or entry.domain!=DOMAIN or entry.state!=ConfigEntryState.LOADED:
+            raise HomeAssistantError("Hot Tub Manager entry is not loaded")
+        owner=getattr(entry.runtime_data,"controller_owner",None)
+        if owner is None:
+            raise HomeAssistantError("Controller unavailable")
+        command=data.pop("command")
+        confirmed=data.pop("confirm",False)
+        from .light_commissioning import validate_request
+        try:
+            validate_request(command,data,confirmed)
+            return await owner.lighting_action(actor,command,**data)
+        except PermissionError as err:
+            raise Unauthorized() from err
+        except (ValueError,RuntimeError,KeyError,OSError,TimeoutError) as err:
+            raise HomeAssistantError(str(err)) from err
+    hass.services.async_register(DOMAIN,"lighting_test",lighting_test,
+        schema=vol.Schema({vol.Required("entry_id"):cv.string,
+            vol.Required("command"):vol.In(("prepare","execute","cancel","inspect_recovery","review_recovery")),
+            vol.Optional("token"):cv.string,vol.Optional("event"):cv.string,
+            vol.Optional("observed"):bool,vol.Optional("confirm",default=False):bool}),
+        supports_response=SupportsResponse.ONLY)
+
     async def maintenance_command(call):
         if not await administrator(hass,call.context.user_id):
             raise Unauthorized()
@@ -143,6 +171,8 @@ def register(hass):
         result["controller"]=await owner.status() if owner is not None else {"state":"not_initialized","physical_commands_enabled":False}
         if owner is not None:
             result["controller"]["diagnostics"]=await owner.diagnostics(call.context.user_id,dt_util.now)
+        if owner is not None:
+            result["lighting_commissioning"]=await owner.lighting_status(dt_util.now)
         try:
             result["maintenance"]=await observer.maintenance_snapshot()
         except Exception:
