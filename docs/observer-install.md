@@ -79,3 +79,7 @@ Upgrade the component and bundled card together. The Controller commissioning di
 ## dev.35 switching candidates
 
 Install the integration and bundled card together. A separate diagnostic reports possible natural starts/stops after idle-water gaps with bounded sampling delay. Existing calibration and thermostat-learning cohorts are unchanged; the candidates do not authorize heating. No new configuration is needed. Keep existing heating automations enabled. See [dev.35 preview notes](dev35-preview.md).
+
+## dev.36 independent planning status
+
+Upgrade the component and bundled card together. An empty schedule can describe standby without measured water; current grid/native-mode/pause statuses remain visible. All planner services require an active administrator. No new settings or controller permissions. See [dev.36 preview notes](dev36-preview.md).
