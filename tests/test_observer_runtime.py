@@ -479,3 +479,22 @@ class ObserverRuntimeTests(unittest.IsolatedAsyncioTestCase):
         result=await self.refresh(30)
         self.assertIsNone(result["heating"])
         self.assertEqual(self.observer.collector.samples,[])
+
+    async def test_idle_numeric_packet_uncertain_without_learned_model(self):
+        self.client.raw.update(water=37.5,heating=False,native_mode="ready",pump1="Off",pump2="Off",circulation=False)
+        result=await self.refresh()
+        self.assertEqual(result["water"],37.5)
+        self.assertEqual(result["spa_water_sampling"],"idle_report_unverified")
+        self.assertTrue(result["spa_water_report_may_be_held"])
+        self.assertIsNone(result["estimated_water"])
+        self.assertEqual(self.observer.collector.samples,[])
+        self.assertIn("water_measurement_uncertain",result["commissioning_blockers"])
+        self.client.raw["circulation"]=True
+        result=await self.refresh(30)
+        self.assertEqual(result["spa_water_sampling"],"flow_settling")
+        self.assertTrue(result["spa_water_report_may_be_held"])
+        result=await self.refresh(60)
+        self.assertEqual(result["spa_water_sampling"],"flow_sample")
+        self.assertFalse(result["spa_water_report_may_be_held"])
+        self.assertEqual(len(self.observer.collector.samples),1)
+        self.hass.services.async_call.assert_not_awaited()
