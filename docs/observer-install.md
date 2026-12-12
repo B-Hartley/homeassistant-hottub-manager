@@ -91,3 +91,7 @@ Back up HA configuration and session storage before installing the matching inte
 ## dev.38 long-running reliability
 
 Install the matching component and card. Accepted planning mutations retire old dated records; backup any historical planning records you wish to retain. Old dashboard actions cannot silently affect a successor booking after a session boundary. No new options or physical permissions. See [dev.38 preview notes](dev38-preview.md). Keep existing heating and lighting automations active.
+
+## dev.39 physical lighting evidence
+
+Install the matching component and card. A full Home Assistant restart is required after replacing Python files; verify the running version sensor and planner snapshot, not merely the manifest. Spa Client dev4 adds the optional physical light channels; dev3 remains compatible with unknown readback. No lighting commands or new permissions. See [dev.39 preview notes](dev39-preview.md).
