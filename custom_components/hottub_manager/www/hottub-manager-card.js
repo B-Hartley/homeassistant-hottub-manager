@@ -1,5 +1,5 @@
 /* Hot Tub Manager advisory Lovelace card. No physical thermostat calls. */
-const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.33";
+const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.34";
 class HotTubManagerCard extends HTMLElement {
   constructor() {
     super();
@@ -329,6 +329,19 @@ class HotTubManagerCard extends HTMLElement {
           if(!Array.isArray(issues))continue;
           this.node("small",(names[key]||key)+": "+(issues.length?issues.join("; "):"Clear"),section,issues.length?"error":"muted");
         }
+      }
+      const inventory=controller.diagnostics?.writer_inventory;
+      if(inventory&&Array.isArray(inventory.writers)){
+        this.node("small","Writer inventory: "+(inventory.reviewed===true&&inventory.valid===true?"reviewed":"review required")+" · "+inventory.writers.length+" listed",section,"muted");
+        for(const writer of inventory.writers){
+          const status=writer.state==="off"?(writer.kind==="automation"?"Disabled":"Idle"):writer.state==="on"?(writer.kind==="automation"?"Enabled":"Running"):"Unavailable";
+          this.node("small",writer.entity+" · "+status+" · active runs "+(Number.isInteger(writer.current)?writer.current:"unknown"),section,writer.clear===true?"muted":"error");
+        }
+      }
+      const preview=controller.diagnostics?.test_preview;
+      if(preview){
+        this.node("small",preview.candidate_available===true&&Number.isFinite(preview.target)&&Number.isFinite(preview.before)?"Possible supervised test: "+fmt(preview.before," °C")+" to "+fmt(preview.target," °C")+" (not authorized)":"No eligible downward half-degree test setpoint",section,"muted");
+        this.node("small","Test prerequisites: "+(preview.evidence_clear===true?"evidence currently clear":"blocked")+" · "+(preview.enabled===true?"option enabled":"option disabled"),section,"muted");
       }
       this.node("small","Diagnostic checks do not grant permission to control the spa.",section,"muted");
     }
