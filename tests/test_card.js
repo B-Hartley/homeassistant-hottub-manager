@@ -406,3 +406,13 @@ test("current and next session actions send the exact displayed identity and bot
     assert.equal(data.schedule_revision,9);
   }
 });
+
+test("physical light observation labels unknown and never implies ownership",()=>{
+  const {card,requests}=createCard({telemetry:{available:true,observed_at:new Date().toISOString(),
+    spa_physical_light1:false,spa_physical_light2:null},
+    lighting_evidence:{status:"sample_mismatch",channel:1,physical:false,reported:true,authorization:false}});
+  const texts=descendants(card.shadowRoot).map(n=>n.textContent);
+  assert.ok(texts.includes("Physical spa light channels: 1 Off / 2 Unknown"));
+  assert.ok(texts.includes("Mapped spa light: Sample differs from entity · channel 1 · physical Off / HA On (observation only)"));
+  assert.equal(requests.length,0);
+});
