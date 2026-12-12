@@ -576,3 +576,46 @@ class ObserverRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.hass.states["binary_sensor.people"].state="off"
         result=await self.refresh(390)
         self.assertEqual(result["switch_candidate_start_count"],0)
+
+    async def test_no_booking_with_uncertain_water_remains_advisory_standby(self):
+        self.client.raw.update(water=37.5,heating=False,native_mode="ready",
+                               pump1="Off",pump2="Off",circulation=False)
+        result=await self.refresh()
+        self.assertTrue(result["spa_water_report_may_be_held"])
+        self.assertEqual(result["tariff_status"],"no_booking")
+        self.assertEqual(result["shadow_reason"],"standby")
+        self.assertEqual(result["shadow_target"],28)
+        self.assertEqual(result["reason"],"No upcoming session")
+        self.assertIsNone(result["forecast_heat_start"])
+        self.assertIsNone(result["estimated_ready"])
+        self.client.raw["water"]=None
+        result=await self.refresh(30)
+        self.assertEqual(result["tariff_status"],"no_booking")
+        self.assertEqual(result["target_program_status"],"physical_evidence")
+        self.assertIsNone(await self.observer.current_target_program())
+
+    async def test_water_uncertainty_does_not_hide_grid_pause_or_native_mode(self):
+        from custom_components.hottub_manager.schedule import Occurrence
+        from dataclasses import replace
+        start=self.now+timedelta(hours=3)
+        self.observer.recurring=lambda now:[Occurrence("test",start,start+timedelta(minutes=30),38.5)]
+        self.client.raw.update(water=37.5,heating=False,native_mode="ready",
+                               pump1="Off",pump2="Off",circulation=False)
+        result=await self.refresh()
+        self.assertEqual(result["tariff_status"],"water_measurement_uncertain")
+        self.assertEqual(result["shadow_reason"],"economic_water_measurement_uncertain")
+        self.assertIsNone(result["shadow_target"])
+        self.hass.states["binary_sensor.down"].state="on"
+        result=await self.refresh(30)
+        self.assertEqual(result["tariff_status"],"grid_blocked_or_unknown")
+        self.hass.states["binary_sensor.down"].state="off"
+        self.client.raw["native_mode"]="hold"
+        result=await self.refresh(60)
+        self.assertEqual(result["tariff_status"],"native_mode_inhibited")
+        self.client.raw["native_mode"]="ready"
+        self.observer.session_store.state=replace(self.observer.session_store.state,paused=True)
+        result=await self.refresh(90)
+        self.assertEqual(result["tariff_status"],"paused")
+        self.assertEqual(result["shadow_reason"],"manual_finish_or_pause")
+        self.assertIsNone(result["estimated_ready"])
+        self.hass.services.async_call.assert_not_awaited()

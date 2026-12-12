@@ -48,7 +48,7 @@ def shadow(now, *, physical, grid, feed, event_down, paused, active_target,
         elif advice.get("status") not in ("advisory","no_booking"):
             status=advice.get("status")
             known=("infeasible","native_rates_unavailable","native_rates_incomplete",
-                   "invalid_planning_inputs","awaiting_calibration_or_tariffs","grid_blocked_or_unknown","packet_water_unknown")
+                   "invalid_planning_inputs","awaiting_calibration_or_tariffs","grid_blocked_or_unknown","packet_water_unknown","water_measurement_uncertain")
             reason="economic_"+status if status in known else "economic_plan_unavailable"
             return Shadow(None,reason,"withheld")
         elif advice.get("status")=="advisory":

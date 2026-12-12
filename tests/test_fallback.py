@@ -24,3 +24,13 @@ class FallbackTests(unittest.TestCase):
         start=now+timedelta(hours=25)
         s=Occurrence("a",start,start+timedelta(minutes=30),38.5)
         self.assertEqual(fallback(now,s,28,.1,"Europe/London")["target"],28)
+
+    def test_no_booking_needs_no_thermal_inputs(self):
+        r=fallback(self.now,None,None,None,"Europe/London")
+        self.assertEqual((r["status"],r["target"],r["method"]),("no_booking",28,None))
+        self.assertIsNone(r["heat_start"])
+        self.assertEqual(fallback(self.now.replace(tzinfo=None),None,None,None,"Europe/London")["status"],"fallback_unavailable")
+
+    def test_expired_booking_needs_no_thermal_inputs(self):
+        s=Occurrence("a",self.now-timedelta(hours=2),self.now-timedelta(hours=1),38.5)
+        self.assertEqual(fallback(self.now,s,None,None,"Europe/London")["status"],"no_booking")

@@ -19,8 +19,8 @@ SCHEMA=vol.Schema({
 })
 
 def register(hass):
+    from .ha_supervised_evidence import administrator
     async def supervised_test(call):
-        from .ha_supervised_evidence import administrator
         actor=call.context.user_id
         if not await administrator(hass,actor):
             raise Unauthorized()
@@ -50,7 +50,6 @@ def register(hass):
         supports_response=SupportsResponse.ONLY)
 
     async def maintenance_command(call):
-        from .ha_supervised_evidence import administrator
         if not await administrator(hass,call.context.user_id):
             raise Unauthorized()
         data=dict(call.data)
@@ -69,8 +68,7 @@ def register(hass):
         supports_response=SupportsResponse.ONLY)
 
     async def history_import(call):
-        user=await hass.auth.async_get_user(call.context.user_id) if call.context.user_id else None
-        if user is None or not user.is_admin or not user.is_active:
+        if not await administrator(hass,call.context.user_id):
             raise Unauthorized()
         entry=hass.config_entries.async_get_entry(call.data["entry_id"])
         if entry is None or entry.domain!=DOMAIN or entry.state!=ConfigEntryState.LOADED:
@@ -89,8 +87,7 @@ def register(hass):
         supports_response=SupportsResponse.ONLY)
 
     async def schedule_edit(call):
-        user=await hass.auth.async_get_user(call.context.user_id) if call.context.user_id else None
-        if user is None or not user.is_admin:
+        if not await administrator(hass,call.context.user_id):
             raise Unauthorized()
         data=dict(call.data)
         entry=hass.config_entries.async_get_entry(data.pop("entry_id"))
@@ -111,8 +108,7 @@ def register(hass):
         supports_response=SupportsResponse.ONLY)
 
     async def planner_snapshot(call):
-        user=await hass.auth.async_get_user(call.context.user_id) if call.context.user_id else None
-        if user is None or not user.is_admin:
+        if not await administrator(hass,call.context.user_id):
             raise Unauthorized()
         if call.data.get("entry_id"):
             entry=hass.config_entries.async_get_entry(call.data["entry_id"])
@@ -155,8 +151,7 @@ def register(hass):
 
     async def handle(call):
         # Reject unowned automation/system contexts too during this preview.
-        user=await hass.auth.async_get_user(call.context.user_id) if call.context.user_id else None
-        if user is None or not user.is_admin:
+        if not await administrator(hass,call.context.user_id):
             raise Unauthorized()
         data=dict(call.data)
         entry=hass.config_entries.async_get_entry(data.pop("entry_id"))

@@ -57,3 +57,14 @@ class ShadowTests(unittest.TestCase):
             for extra in ({"active_target":38.5},{"event_down":True}):
                 result=self.check(physical=physical,**extra)
                 self.assertEqual((result.target,result.reason),(None,"native_mode_inhibited"))
+
+    def test_uncertain_water_has_precise_reason_and_no_target(self):
+        r=self.check(advice={"status":"water_measurement_uncertain"},water=None)
+        self.assertEqual((r.target,r.reason,r.comparison),(None,"economic_water_measurement_uncertain","withheld"))
+
+    def test_no_booking_is_standby_without_water_but_respects_grid(self):
+        r=self.check(advice={"status":"no_booking"},water=None,session_target=None)
+        self.assertEqual((r.target,r.reason),(28,"standby"))
+        r=self.check(advice={"status":"no_booking"},water=None,session_target=None,
+                     grid=GridInputs(.1,.3,"unknown","clear"))
+        self.assertIsNone(r.target)
