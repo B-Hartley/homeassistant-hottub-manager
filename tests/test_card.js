@@ -32,6 +32,9 @@ class Element {
     root.activeElement = this;
   }
   checkValidity() { return true; }
+  showModal() { this.open=true; }
+  close() { this.open=false; }
+  remove() { if(this.parentNode)this.parentNode.children=this.parentNode.children.filter(n=>n!==this); }
 }
 
 function descendants(node) { return node.children.flatMap(child => [child, ...descendants(child)]); }
@@ -340,4 +343,52 @@ test("additional natural switching candidates are explicitly not used for contro
   assert.ok(texts.includes("Additional physical switching candidates (not used for control): 2 starts / 3 stops"));
   assert.ok(texts.some(t=>t.includes("median sample lag 30.0 s / 0.0 s")));
   assert.equal(requests.length,0);
+});
+
+test("Ready By submits home-local time without browser timezone conversion",()=>{
+  const {card,requests}=createCard();
+  enter(inputs(card).start,"2030-06-12T19:00");
+  button(card,"Ready by").dispatch("click");
+  const data=requests.find(r=>r.service==="session_command").service_data;
+  assert.equal(data.local_start,"2030-06-12T19:00");
+  assert.equal(data.schedule_revision,1);
+  assert.equal(data.start,undefined);
+  assert.ok(descendants(card.shadowRoot).some(n=>n.textContent==="Ready by (Europe/London) "));
+});
+test("later one-off edit captures booking identity and both revisions",()=>{
+  const extra={id:"once:later",start:"2030-06-12T19:00:00+01:00",end:"2030-06-12T19:30:00+01:00",target:38.5,duration_minutes:30,editable:true,cancellable:true};
+  const {card,requests}=createCard({later_bookings:[extra]});
+  button(card,"Edit booking").dispatch("click");
+  const dialog=descendants(card.shadowRoot).find(n=>n.tagName==="dialog");
+  assert.ok(dialog.open);
+  const fields=descendants(dialog).filter(n=>n.tagName==="input");
+  assert.equal(fields[0].value,"2030-06-12T19:00");
+  fields[0].value="2030-06-12T20:00";fields[1].value="45";fields[2].value="39";
+  button(card,"Save booking").dispatch("click");
+  const data=requests.find(r=>r.service==="session_command").service_data;
+  assert.equal(data.command,"edit_booking");
+  assert.equal(data.booking_id,extra.id);
+  assert.equal(data.local_start,"2030-06-12T20:00");
+  assert.equal(data.minutes,45);
+  assert.equal(data.target,39);
+  assert.equal(data.revision,1);
+  assert.equal(data.schedule_revision,1);
+});
+test("restore future skip sends exact identity rather than next booking",()=>{
+  const slot={id:"2030-06-12:2:0",index:0,enabled:true,start:"06:00",end:"06:30",target:38.5,cancelled:true,can_restore:true};
+  const {card,requests}=createCard({days:[{date:"2030-06-12",slots:[slot],extra:[]}]});
+  button(card,"Restore booking").dispatch("click");
+  const data=requests.find(r=>r.service==="session_command").service_data;
+  assert.equal(data.command,"restore_booking");
+  assert.equal(data.booking_id,slot.id);
+  assert.equal(data.revision,1);
+  assert.equal(data.schedule_revision,1);
+});
+test("cancel later one-off retains its identity",()=>{
+  const extra={id:"once:later",start:"2030-06-12T19:00:00+01:00",end:"2030-06-12T19:30:00+01:00",target:38.5,cancellable:true};
+  const {card,requests}=createCard({later_bookings:[extra]});
+  button(card,"Cancel booking").dispatch("click");
+  const data=requests.find(r=>r.service==="session_command").service_data;
+  assert.equal(data.command,"cancel_booking");
+  assert.equal(data.booking_id,extra.id);
 });

@@ -61,3 +61,23 @@ class PlannerViewTests(unittest.TestCase):
         result=self.view()
         self.assertIsNone(result["active_session"])
         self.assertIsNone(result["next_session"])
+
+    def test_future_skip_and_oneoff_restore_metadata(self):
+        t=self.now.timestamp()+7200
+        b=Booking("once:test",t,t+1800,38)
+        slot="2026-12-07:0:0"
+        slot_time=self.now.replace(hour=6).timestamp()
+        r=self.view(State(bookings=(b,),cancelled=(b.id,slot),restorable=((b.id,t),(slot,slot_time))))
+        self.assertTrue(r["days"][0]["slots"][0]["can_restore"])
+        self.assertTrue(r["days"][0]["extra"][0]["can_restore"])
+        self.assertTrue(r["days"][0]["extra"][0]["cancelled"])
+        self.assertFalse(r["days"][0]["extra"][0]["editable"])
+        self.assertFalse(self.view(State(cancelled=(slot,)))["days"][0]["slots"][0]["can_restore"])
+
+    def test_oneoff_beyond_seven_day_grid_remains_visible(self):
+        t=self.now.timestamp()+10*86400+7200
+        r=self.view(State(bookings=(Booking("once:later",t,t+1800,38),)))
+        self.assertEqual(len(r["days"]),7)
+        self.assertEqual(r["later_bookings"][0]["id"],"once:later")
+        self.assertTrue(r["later_bookings"][0]["editable"])
+        self.assertEqual(r["later_bookings"][0]["duration_minutes"],30)

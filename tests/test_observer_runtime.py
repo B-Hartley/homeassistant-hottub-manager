@@ -619,3 +619,17 @@ class ObserverRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["shadow_reason"],"manual_finish_or_pause")
         self.assertIsNone(result["estimated_ready"])
         self.hass.services.async_call.assert_not_awaited()
+
+    async def test_named_booking_edit_rejects_stale_schedule_revision(self):
+        self.entry.options["schedule_revision"]=3
+        t=self.now.timestamp()+7200
+        await self.observer._session_command_locked("ready_by",0,id="once:test",start=t,target=38)
+        before=self.observer.session_store.state
+        with self.assertRaisesRegex(ValueError,"Stale schedule revision"):
+            await self.observer._session_command_locked("edit_booking",before.revision,
+                schedule_revision=2,id="once:test",start=t+1800,minutes=45,target=39)
+        self.assertEqual(self.observer.session_store.state,before)
+        await self.observer._session_command_locked("edit_booking",before.revision,
+            schedule_revision=3,id="once:test",start=t+1800,minutes=45,target=39)
+        self.assertEqual(self.observer.session_store.state.bookings[0].target,39)
+        self.hass.services.async_call.assert_not_awaited()

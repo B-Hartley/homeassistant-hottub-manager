@@ -10,7 +10,7 @@ session_command:
       required: true
       selector:
         select:
-          options: [use_now, ready_by, extend, end, skip_next, pause, resume, boost]
+          options: [use_now, ready_by, extend, end, skip_next, pause, resume, boost, edit_booking, cancel_booking, restore_booking]
     revision:
       required: true
       selector:
@@ -32,9 +32,24 @@ session_command:
           max: 360
           mode: box
     start:
-      description: Timezone-aware Ready By timestamp supplied via YAML or API.
+      description: Timezone-aware booking timestamp supplied via YAML or API. Do not combine with local_start.
       selector:
         text:
+    local_start:
+      description: Local YYYY-MM-DDTHH:MM in the configured Home Assistant timezone, not the browser timezone.
+      selector:
+        text:
+    booking_id:
+      description: Exact future booking ID from the planner snapshot, required for edit, cancel and restore.
+      selector:
+        text:
+    schedule_revision:
+      description: Current schedule revision, required for named future booking changes.
+      selector:
+        number:
+          min: 0
+          max: 1000000000
+          mode: box
 
 planner_snapshot:
   name: Planner snapshot

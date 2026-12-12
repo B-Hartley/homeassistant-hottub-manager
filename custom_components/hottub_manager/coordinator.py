@@ -156,7 +156,10 @@ class Observer(DataUpdateCoordinator):
             await self._session_command_locked(command,revision,**args)
         await self.async_request_refresh()
 
-    async def _session_command_locked(self,command,revision,**args):
+    async def _session_command_locked(self,command,revision,*,schedule_revision=None,**args):
+        if (schedule_revision is not None and (type(schedule_revision) is not int
+                or schedule_revision!=self.entry.options.get("schedule_revision",0))):
+            raise ValueError("Stale schedule revision; refresh the planner")
         now=dt_util.now()
         if 'target' in args and not source_config(self.entry)['finish_threshold']<=args['target']<=40:
             raise ValueError('Target outside configured session range')

@@ -8,7 +8,8 @@ from homeassistant.config_entries import ConfigEntryState
 from . import DOMAIN
 from .source_config import source_config
 
-COMMANDS=("use_now","ready_by","extend","end","skip_next","pause","resume","boost")
+COMMANDS=("use_now","ready_by","extend","end","skip_next","pause","resume","boost",
+          "edit_booking","cancel_booking","restore_booking")
 SCHEMA=vol.Schema({
     vol.Required("entry_id"):cv.string,
     vol.Required("command"):vol.In(COMMANDS),
@@ -16,6 +17,9 @@ SCHEMA=vol.Schema({
     vol.Optional("target"):vol.All(vol.Coerce(float),vol.Range(min=28,max=40)),
     vol.Optional("minutes"):vol.All(vol.Coerce(int),vol.Range(min=1,max=360)),
     vol.Optional("start"):cv.datetime,
+    vol.Optional("local_start"):cv.string,
+    vol.Optional("booking_id"):cv.string,
+    vol.Optional("schedule_revision"):vol.All(int,vol.Range(min=0)),
 })
 
 def register(hass):
@@ -162,12 +166,31 @@ def register(hass):
         if command in ("use_now","ready_by"):
             data["id"]="once:"+uuid.uuid4().hex
             data.setdefault("target",source_config(entry)["normal_target"])
-        if command=="ready_by":
-            start=data.get("start")
-            if start is None or start.tzinfo is None or start.utcoffset() is None:
-                raise HomeAssistantError("Ready By requires a timezone-aware start")
-            data["start"]=start.timestamp()
         try:
+            booking_id=data.pop("booking_id",None)
+            if command in ("edit_booking","cancel_booking","restore_booking"):
+                if not booking_id or len(booking_id)>128 or "schedule_revision" not in data:
+                    raise ValueError("Booking identity and schedule revision required")
+                data["id"]=booking_id
+                if command=="edit_booking" and not {"target","minutes"}<=set(data):
+                    raise ValueError("Edit requires target, duration and start")
+            elif booking_id is not None:
+                raise ValueError("Unexpected booking identity")
+            if command in ("ready_by","edit_booking"):
+                from .booking_time import local_booking_time
+                local=data.pop("local_start",None)
+                start=data.get("start")
+                if local is not None:
+                    if start is not None:
+                        raise ValueError("Provide local_start or start, not both")
+                    start=local_booking_time(local,hass.config.time_zone)
+                if start is None or start.tzinfo is None or start.utcoffset() is None:
+                    raise ValueError("Ready By requires home local time or a timezone-aware start")
+                data["start"]=start.timestamp()
+            elif "local_start" in data or "start" in data:
+                raise ValueError("Unexpected booking time")
+            if command in ("cancel_booking","restore_booking") and ("target" in data or "minutes" in data):
+                raise ValueError("Cancel/restore does not accept temperature or duration")
             await entry.runtime_data.session_command(command,revision,**data)
         except (ValueError,KeyError,TypeError) as err:
             raise HomeAssistantError(str(err)) from err

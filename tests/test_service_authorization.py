@@ -42,7 +42,8 @@ class ServiceAuthorizationTests(unittest.IsolatedAsyncioTestCase):
         self.lookup=Mock()
         self.hass=SimpleNamespace(services=SimpleNamespace(async_register=register),
             auth=SimpleNamespace(async_get_user=AsyncMock()),
-            config_entries=SimpleNamespace(async_get_entry=self.lookup,async_entries=self.lookup))
+            config_entries=SimpleNamespace(async_get_entry=self.lookup,async_entries=self.lookup),
+            config=SimpleNamespace(time_zone="Europe/London"))
         with patch.dict(sys.modules,modules):
             spec.loader.exec_module(module)
             module.register(self.hass)
@@ -60,3 +61,22 @@ class ServiceAuthorizationTests(unittest.IsolatedAsyncioTestCase):
                     with self.assertRaises(Unauthorized):
                         await handler(call)
         self.lookup.assert_not_called()
+
+    async def test_edit_uses_home_timezone_and_exact_booking(self):
+        from datetime import datetime,timezone
+        observer=SimpleNamespace(session_command=AsyncMock(),session_store=SimpleNamespace(state=SimpleNamespace(revision=2)))
+        self.lookup.return_value=SimpleNamespace(domain="hottub_manager",state="loaded",runtime_data=observer)
+        self.hass.auth.async_get_user.return_value=SimpleNamespace(is_admin=True,is_active=True)
+        data={"entry_id":"manager","command":"edit_booking","revision":1,"schedule_revision":4,
+              "booking_id":"once:example","local_start":"2026-07-15T19:00","target":39,"minutes":45}
+        call=SimpleNamespace(context=SimpleNamespace(user_id="admin"),data=data)
+        result=await self.handlers["session_command"](call)
+        self.assertEqual(result,{"revision":2})
+        observer.session_command.assert_awaited_once_with("edit_booking",1,schedule_revision=4,id="once:example",
+            start=datetime(2026,7,15,18,tzinfo=timezone.utc).timestamp(),target=39,minutes=45)
+        observer.session_command.reset_mock()
+        for bad in ({"local_start":"2026-10-25T01:30"},{"booking_id":""},{"start":datetime.now(timezone.utc)}):
+            call.data=data|bad
+            with self.assertRaises(RuntimeError):
+                await self.handlers["session_command"](call)
+        observer.session_command.assert_not_awaited()

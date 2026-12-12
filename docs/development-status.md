@@ -1,6 +1,6 @@
 # Current implementation status
 
-Reviewed **11 December 2026**, including the dev.26 target-program, maintenance, Telegram and Frigate evidence changes. Current packaged preview: **0.1.0-dev.36**. The earlier [first-release scope](design-review-2026-12-05.md) remains the product boundary; its baseline findings are not a current feature inventory.
+Reviewed **11 December 2026**, including the dev.26 target-program, maintenance, Telegram and Frigate evidence changes. Current packaged preview: **0.1.0-dev.37**. The earlier [first-release scope](design-review-2026-12-05.md) remains the product boundary; its baseline findings are not a current feature inventory.
 
 **Normal operation remains observation-only with editable planning state. The optional administrator-only supervised test is disabled by default; there is no automatic thermostat or lighting writer. The optional Telegram planner replies only to explicitly authorized requests; it is disabled by default.** An accepted booking, a feasible forecast or a passing diagnostic checklist does not authorize a physical command. Existing heating automations remain responsible for operation.
 
@@ -86,3 +86,7 @@ Continuously observed physical target/heater conditions may bridge unmeasured id
 ## dev.36 planning status and service authorization
 
 Empty schedules no longer depend on a thermal or tariff estimate to describe standby. Uncertain water does not overwrite a more specific grid, pause, native-mode or unavailable tariff-source status. Missing packet water still blocks the physical program; no authorization thresholds changed. All six registered manager services use the shared active-administrator check. See [dev.36 preview notes](dev36-preview.md). The Frigate Docker overlay preparation kit is separately verified against pinned source and does not deploy or replace the running image.
+
+## dev.37 complete future booking journeys
+
+Ready By is interpreted in the configured HA timezone, with ambiguous and nonexistent local times rejected. Future one-offs can be edited or cancelled by identity with both revisions checked, including beyond the seven-day grid. Explicit future skips can be restored only before the original unchanged start; ended and legacy unclassified cancellations are not revivable. Stored cancellation metadata is optional for older stores; a downgrade after persisting it requires the original session backup. See [dev.37 preview notes](dev37-preview.md). No physical control permissions change.
