@@ -95,3 +95,14 @@ class FrameTests(unittest.IsolatedAsyncioTestCase):
         for value in (True,False,None,0,1,"on"):
             c.raw["circulation"]=value
             self.assertIs(decode_frame(c.raw).circulation,value if type(value) is bool else None)
+
+    async def test_light_fields_are_optional_and_strictly_boolean(self):
+        c=Client()
+        for value in (True,False,None,0,1,"on"):
+            c.raw.update(light1=value,light2=value)
+            f=decode_frame(c.raw)
+            expected=value if type(value) is bool else None
+            self.assertIs(f.light1,expected)
+            self.assertIs(f.light2,expected)
+        c.raw.pop("light1")
+        self.assertIsNone(decode_frame(c.raw).light1)
