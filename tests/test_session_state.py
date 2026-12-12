@@ -143,3 +143,18 @@ class SessionTests(unittest.TestCase):
                     {"cancelled":["x"],"restorable":[["x",True]]}):
             with self.assertRaises(ValueError):
                 decode(raw)
+
+    def test_named_actions_cannot_select_a_successor_after_clock_advance(self):
+        future=Booking("later",self.evening.end+3600,self.evening.end+5400,38)
+        state=State()
+        for command in ("end","extend","boost"):
+            with self.subTest(command=command),self.assertRaisesRegex(ValueError,"Displayed booking"):
+                apply(state,command,self.evening.start+60,(self.morning,self.evening,future),
+                      expected_revision=0,id=self.morning.id)
+        with self.assertRaisesRegex(ValueError,"Displayed booking"):
+            apply(state,"skip_next",self.evening.start+60,(self.morning,self.evening,future),
+                  expected_revision=0,id=self.evening.id)
+        ended=self.command(state,"end",id=self.morning.id)
+        self.assertEqual(ended.cancelled,(self.morning.id,))
+        skipped=self.command(state,"skip_next",id=self.evening.id)
+        self.assertEqual(skipped.cancelled,(self.evening.id,))
