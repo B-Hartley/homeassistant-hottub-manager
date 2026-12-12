@@ -87,3 +87,7 @@ Upgrade the component and bundled card together. An empty schedule can describe 
 ## dev.37 booking journeys
 
 Back up HA configuration and session storage before installing the matching integration and card. Future booking cancellation may add metadata that older versions cannot load; restore the original session backup if downgrading after such changes. Ready By and Edit booking use the HA timezone, not the phone timezone. Cancel or restore a specific future booking without changing the weekly schedule. See [dev.37 preview notes](dev37-preview.md). Keep existing heating automations active.
+
+## dev.38 long-running reliability
+
+Install the matching component and card. Accepted planning mutations retire old dated records; backup any historical planning records you wish to retain. Old dashboard actions cannot silently affect a successor booking after a session boundary. No new options or physical permissions. See [dev.38 preview notes](dev38-preview.md). Keep existing heating and lighting automations active.

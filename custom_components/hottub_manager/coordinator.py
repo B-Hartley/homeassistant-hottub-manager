@@ -103,7 +103,8 @@ class Observer(DataUpdateCoordinator):
     def recurring(self,now):
         config=source_config(self.entry)
         # Two bounded expansions cover yesterday through the full one-off booking horizon.
-        first=now.date()-timedelta(days=1)
+        from zoneinfo import ZoneInfo
+        first=now.astimezone(ZoneInfo(self.hass.config.time_zone)).date()-timedelta(days=1)
         args=(self.hass.config.time_zone,config['finish_threshold'],40)
         return expand(self.settings,first,14,*args)+expand(self.settings,first+timedelta(days=14),3,*args)
 
@@ -144,7 +145,7 @@ class Observer(DataUpdateCoordinator):
             now=dt_util.now()
             minimum=source_config(self.entry)["finish_threshold"]
             zone=self.hass.config.time_zone
-            updated=edit(self.settings,scope,day,index,patch,minimum,40,zone)
+            updated=edit(self.settings,scope,day,index,patch,minimum,40,zone,now=now)
             validate_live(updated,self.session_store.state,now,zone,minimum,40)
             # No await between revision check and options update.
             self.hass.config_entries.async_update_entry(self.entry,options={**options,"schedule":updated,"schedule_revision":revision+1})

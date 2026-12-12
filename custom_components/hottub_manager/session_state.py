@@ -5,6 +5,8 @@ authorization, and no replay of expired temporary requests after restart.
 """
 from dataclasses import dataclass, replace, asdict
 from math import isfinite
+from datetime import date
+import re
 
 MAX_SESSION=6*3600
 MAX_FUTURE=14*86400
@@ -100,22 +102,63 @@ def expired(state,now):
             changes.update({name+"_id":None,name+"_until":None})
     return replace(state,**changes)
 
+DATED_RETENTION=30*86400
+DATED_ID=re.compile(r"(\d{4}-\d{2}-\d{2}):([0-6]):([01])")
+
+def dated_occurrence_retired(ident,now):
+    """Only canonical calendar identities can expire without a booking record.
+
+    Allow three extra UTC days for any home timezone and overnight booking.
+    Unknown legacy identities remain protected; never evict live replay
+    markers merely because a capacity limit is approaching.
+    """
+    match=DATED_ID.fullmatch(ident)
+    if match is None:
+        return False
+    try:
+        day=date.fromisoformat(match[1])
+    except ValueError:
+        return False
+    if day.weekday()!=int(match[2]):
+        return False
+    boundary=((day-date(1970,1,1)).days+3)*86400
+    return boundary<=now-DATED_RETENTION
+
+def retained(state,now,recurring=()):
+    """Retire completed records on an accepted mutation, never on a read."""
+    if not number(now):
+        raise ValueError("Invalid clock")
+    state=expired(state,now)
+    protected={state.pulse_id,state.boost_id}
+    recent={b.id for b in (*recurring,*state.bookings) if b.end>now-86400}
+    markers=set(state.cancelled)|set(state.scheduled_pulse_consumed)
+    dated={key for key in markers|{b.id for b in state.bookings}
+           if key not in protected and key not in recent and dated_occurrence_retired(key,now)}
+    old_ids={b.id for b in state.bookings if b.end<=now-86400 and b.id not in protected and b.id not in recent
+             and b.id.startswith(("once:","telegram:"))}
+    retired=dated|old_ids
+    return replace(state,bookings=tuple(b for b in state.bookings if b.id not in retired),
+                   cancelled=tuple(k for k in state.cancelled if k not in retired),
+                   scheduled_pulse_consumed=tuple(k for k in state.scheduled_pulse_consumed if k not in retired),
+                   restorable=tuple(row for row in state.restorable
+                                    if row[0] not in retired and row[1]>now))
+
 def apply(state, command, now, recurring=(), *, expected_revision, **args):
     if not number(now) or type(expected_revision) is not int or expected_revision!=state.revision:
         raise ValueError("Stale revision or invalid clock")
-    state=expired(state,now)
-    # Completed one-offs cannot affect future scheduling. Keep recent
-    # records for reconciliation, but never prune an owned temporary request.
-    cutoff=now-86400
+    recurring=tuple(recurring)
+    state=retained(state,now,recurring)
     protected={state.pulse_id,state.boost_id}
-    old_ids={b.id for b in state.bookings if b.end<=cutoff and b.id not in protected
-             and b.id.startswith(("once:","telegram:"))}
-    state=replace(state,bookings=tuple(b for b in state.bookings if b.id not in old_ids),
-                  cancelled=tuple(k for k in state.cancelled if k not in old_ids),
-                  restorable=tuple(row for row in state.restorable if row[0] not in old_ids and row[1]>now))
     current=effective(state,recurring,now)
     active=next((b for b in current if b.start<=now<b.end),None)
     upcoming=next((b for b in current if b.start>now),None)
+    # A rendered current/next booking can expire while the page is open
+    # without changing either stored revision. Named actions must never
+    # apply to its successor merely because that successor is now current.
+    if command in ("end","extend","boost","skip_next") and "id" in args:
+        expected=upcoming if command=="skip_next" else active
+        if expected is None or args["id"]!=expected.id:
+            raise ValueError("Displayed booking is no longer current; refresh the planner")
     changes={}
     if command in ("pause","resume"):
         changes["paused"]=command=="pause"

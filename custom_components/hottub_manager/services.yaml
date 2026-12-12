@@ -40,11 +40,11 @@ session_command:
       selector:
         text:
     booking_id:
-      description: Exact future booking ID from the planner snapshot, required for edit, cancel and restore.
+      description: Exact booking ID from the planner snapshot. Required for edit, cancel and restore; recommended for End, Extend, Boost and Skip next.
       selector:
         text:
     schedule_revision:
-      description: Current schedule revision, required for named future booking changes.
+      description: Current schedule revision, required for all named booking actions.
       selector:
         number:
           min: 0
