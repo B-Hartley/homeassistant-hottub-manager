@@ -1,5 +1,5 @@
 /* Hot Tub Manager advisory Lovelace card. No physical thermostat calls. */
-const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.36";
+const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.37";
 class HotTubManagerCard extends HTMLElement {
   constructor() {
     super();
@@ -154,6 +154,46 @@ class HotTubManagerCard extends HTMLElement {
     this.button("Cancel",actions,close);
     dialog.addEventListener("cancel",e=>{e.preventDefault();close();});
     dialog.showModal();
+  }
+  editBooking(extra){
+    if(this.busy||this.editing||this.plan.paused||extra.editable!==true)return;
+    this.editing=true;
+    const revision=this.plan.session_revision,schedule_revision=this.plan.schedule_revision;
+    const dialog=this.node("dialog",null,this.shadowRoot);
+    this.node("h3","Edit one-off booking",dialog);
+    const field=(label,type,value)=>{
+      const l=this.node("label",label,dialog,"field");
+      const i=this.node("input",null,l);i.type=type;i.value=String(value);i.required=true;return i;
+    };
+    const start=field("Ready by ("+this.plan.timezone+")","datetime-local",extra.start.slice(0,16));
+    const duration=field("Minutes","number",extra.duration_minutes);
+    duration.min=5;duration.max=360;duration.step=1;
+    const target=field("Temperature °C","number",extra.target);
+    target.min=this.plan.minimum_target??35.5;target.max=40;target.step=.5;
+    const error=this.node("p","",dialog,"error");
+    const actions=this.node("div",null,dialog,"actions");
+    const close=()=>{dialog.close();dialog.remove();this.editing=false;};
+    this.button("Save booking",actions,()=>{
+      if(!start.value||!duration.value||!target.value||!start.checkValidity()||!duration.checkValidity()||!target.checkValidity()){
+        error.textContent="Check date, duration and temperature";return;
+      }
+      const args={booking_id:extra.id,revision,schedule_revision,local_start:start.value,minutes:Number(duration.value),target:Number(target.value)};
+      close();this.command("edit_booking",args);
+    });
+    this.button("Cancel edit",actions,close);
+    dialog.addEventListener("cancel",e=>{e.preventDefault();close();});
+    dialog.showModal();
+  }
+  renderExtra(parent,extra,later=false){
+    const p=this.plan;
+    const label=(later?extra.start.slice(0,10)+" · ":"")+extra.start.slice(11,16)+" – "+extra.end.slice(11,16)+" · "+extra.target+" °C";
+    this.node("div",label+(extra.cancelled?" · Cancelled":""),parent);
+    const args={booking_id:extra.id,schedule_revision:p.schedule_revision,revision:p.session_revision};
+    if(extra.editable===true)this.button("Edit booking",parent,()=>this.editBooking(extra),p.paused);
+    if(extra.cancellable===true)this.button("Cancel booking",parent,()=>{
+      if(window.confirm("Cancel this future booking?"))this.command("cancel_booking",args);
+    });
+    if(extra.can_restore===true)this.button("Restore booking",parent,()=>this.command("restore_booking",args),p.paused);
   }
   drawForecast(card,t,stamp,rate){
     const rows=t.forecast_timeline||[];
@@ -374,7 +414,7 @@ class HotTubManagerCard extends HTMLElement {
     const duration=this.node("input",null,durationLabel);
     duration.type="number";duration.min=5;duration.max=360;duration.step=5;duration.value=this.bookingDraft.minutes??"30";
     duration.addEventListener("input",()=>{this.bookingDraft.minutes=duration.value;});
-    const timeLabel=this.node("label","Ready by (browser local time) ",form,"field");
+    const timeLabel=this.node("label","Ready by ("+p.timezone+") ",form,"field");
     const time=this.node("input",null,timeLabel);time.type="datetime-local";time.value=this.bookingDraft.start??"";
     time.addEventListener("input",()=>{this.bookingDraft.start=time.value;});
     this.draftInputs={target,minutes:duration,start:time};
@@ -383,9 +423,8 @@ class HotTubManagerCard extends HTMLElement {
     const attempt=fn=>{try{fn();}catch(e){this.error=e.message;this.render();}};
     this.button("Use now",actions,()=>attempt(()=>this.command("use_now",args())),p.paused||Boolean(active));
     this.button("Ready by",actions,()=>attempt(()=>{
-      const d=new Date(time.value);
-      if(!time.value||!Number.isFinite(d.getTime())||d.getTime()<=Date.now())throw new Error("Choose a future date and time");
-      this.command("ready_by",{...args(),start:d.toISOString()});
+      if(!time.value||!time.checkValidity())throw new Error("Choose a future date and time in "+p.timezone);
+      this.command("ready_by",{...args(),local_start:time.value,schedule_revision:p.schedule_revision});
     }),p.paused);
     this.node("h3","Next seven days",card);
     this.node("small","Schedule timezone: "+p.timezone,card,"muted");
@@ -403,11 +442,16 @@ class HotTubManagerCard extends HTMLElement {
         this.node("small",slot.target+" °C"+(slot.cancelled?" · Cancelled":!slot.enabled?" · Off":slot.overridden?" · Date override":""),cell,"muted");
         if(slot.effective_end)this.node("small","Ends "+slot.effective_end.slice(11,16),cell,"muted");
         this.button("Edit date",cell,()=>this.editSlot(slot,day.date,"date"));
+        if(slot.can_restore===true)this.button("Restore booking",cell,()=>this.command("restore_booking",{booking_id:slot.id,schedule_revision:p.schedule_revision,revision:p.session_revision}),p.paused);
       }
       for(const extra of day.extra){
         const row=this.node("tr",null,body);this.node("td","Extra",row);
-        const cell=this.node("td",extra.start.slice(11,16)+" – "+extra.end.slice(11,16)+" · "+extra.target+" °C",row);cell.colSpan=2;
+        const cell=this.node("td",null,row);cell.colSpan=2;this.renderExtra(cell,extra);
       }
+    }
+    if(p.later_bookings?.length){
+      const later=this.disclosure(card,"later","Later one-off bookings");
+      for(const extra of p.later_bookings)this.renderExtra(this.node("div",null,later,"metric"),extra,true);
     }
     const details=this.disclosure(card,"week","Edit usual repeating week");
     const names=["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
