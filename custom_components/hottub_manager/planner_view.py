@@ -9,6 +9,15 @@ def snapshot(settings,state,now,zone,minimum,maximum):
     first=now.astimezone(tz).date()
     recurring=expand(settings,first-timedelta(days=1),9,zone,minimum,maximum)
     effective=occurrences(state,recurring,now)
+    restorable=dict(state.restorable)
+    cancelled_candidates={o.id:o for o in recurring}
+    for b in state.bookings:
+        from datetime import datetime,timezone
+        from .schedule import Occurrence
+        cancelled_candidates[b.id]=Occurrence(b.id,datetime.fromtimestamp(b.start,timezone.utc),
+            datetime.fromtimestamp(b.end,timezone.utc),b.target)
+    can_restore=lambda o: (o is not None and o.id in state.cancelled and o.start>now
+                           and restorable.get(o.id)==o.start.timestamp())
     # Include sessions that began yesterday. The card must not infer current
     # actions from just the rows displayed for today's date.
     def describe(occurrence):
@@ -32,12 +41,20 @@ def snapshot(settings,state,now,zone,minimum,maximum):
             actual=by_id.get(ident)
             row.update(id=ident,overridden=str(row["index"]) in patches,
                        cancelled=ident in state.cancelled,
+                       can_restore=can_restore(cancelled_candidates.get(ident)),
                        effective_start=actual.start.astimezone(tz).isoformat() if actual else None,
                        effective_end=actual.end.astimezone(tz).isoformat() if actual else None)
             rows.append(row)
-        extras=[{"id":o.id,"start":o.start.astimezone(tz).isoformat(),
-                 "end":o.end.astimezone(tz).isoformat(),"target":o.target}
+        extras=[{**describe(o),"cancelled":False,
+                 "editable":o.start>now and o.id not in (state.pulse_id,state.boost_id)
+                     and o.id not in state.scheduled_pulse_consumed,
+                 "duration_minutes":round((o.end-o.start).total_seconds()/60)}
                 for o in effective if o.id.startswith(("once:","telegram:")) and o.start.astimezone(tz).date()==day]
+        extras.extend({**describe(o),"cancelled":True,"editable":False,"can_restore":True}
+                      for o in cancelled_candidates.values()
+                      if o.id.startswith(("once:","telegram:")) and o.start.astimezone(tz).date()==day
+                      and can_restore(o))
+        extras.sort(key=lambda row:(row["start"],row["id"]))
         days.append({"date":date_key,"slots":rows,"extra":extras})
     return {"days":days,"week":settings["week"],"session_revision":state.revision,
             "paused":state.paused,"timezone":zone,
