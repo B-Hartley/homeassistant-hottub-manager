@@ -37,8 +37,8 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
                 if previous is not None:
                     sys.modules[name]=previous
 
-    def transport(self):
-        return self.create_transport(self.hass,"climate.hot_tub",self.frames,lambda:100)
+    def transport(self,**kwargs):
+        return self.create_transport(self.hass,"climate.hot_tub",self.frames,lambda:100,**kwargs)
 
     async def test_same_identity_allowed(self):
         t=self.transport()
@@ -124,3 +124,38 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
                 await t.set_temperature(35.5,expected_before=36)
             self.assertIsNone(t.sent)
         self.hass.services.async_call.assert_not_awaited()
+
+    async def test_revocation_during_final_frame_read_is_definitely_not_sent(self):
+        from custom_components.hottub_manager.actuator import PreTransmissionRejected
+        permitted=True
+        async def frames():
+            nonlocal permitted
+            permitted=False
+            return self.frame
+        self.frames=frames
+        t=self.transport(write_guard=lambda:permitted)
+        with self.assertRaises(PreTransmissionRejected):
+            await t.set_temperature(35.5,expected_before=36)
+        self.hass.services.async_call.assert_not_awaited()
+
+    async def test_guard_exception_is_definitely_not_sent(self):
+        from custom_components.hottub_manager.actuator import PreTransmissionRejected
+        def guard():
+            raise RuntimeError("owner unavailable")
+        with self.assertRaises(PreTransmissionRejected):
+            await self.transport(write_guard=guard).set_temperature(35.5,expected_before=36)
+        self.hass.services.async_call.assert_not_awaited()
+
+    async def test_service_failure_remains_ambiguous(self):
+        from custom_components.hottub_manager.actuator import PreTransmissionRejected
+        self.hass.services.async_call.side_effect=ValueError("service may have sent")
+        with self.assertRaises(ValueError) as caught:
+            await self.transport().set_temperature(35.5,expected_before=36)
+        self.assertNotIsInstance(caught.exception,PreTransmissionRejected)
+        self.hass.services.async_call.assert_awaited_once()
+
+    async def test_source_identity_survives_restart_but_not_replacement(self):
+        t=self.transport()
+        self.assertEqual(t.source_identity,self.transport().source_identity)
+        self.entity.unique_id="replacement"
+        self.assertNotEqual(t.source_identity,self.transport().source_identity)

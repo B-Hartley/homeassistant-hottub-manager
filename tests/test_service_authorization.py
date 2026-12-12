@@ -62,6 +62,16 @@ class ServiceAuthorizationTests(unittest.IsolatedAsyncioTestCase):
                         await handler(call)
         self.lookup.assert_not_called()
 
+    async def test_loaded_entry_with_retired_or_missing_runtime_rejects_all_services(self):
+        self.hass.auth.async_get_user.return_value=SimpleNamespace(is_admin=True,is_active=True)
+        for observer in (None,SimpleNamespace(closed=True)):
+            self.lookup.return_value=SimpleNamespace(domain="hottub_manager",state="loaded",runtime_data=observer)
+            for name,handler in self.handlers.items():
+                with self.subTest(name=name,observer=observer):
+                    call=SimpleNamespace(context=SimpleNamespace(user_id="admin"),data={"entry_id":"manager"})
+                    with self.assertRaisesRegex(RuntimeError,"unloading"):
+                        await handler(call)
+
     async def test_edit_uses_home_timezone_and_exact_booking(self):
         from datetime import datetime,timezone
         observer=SimpleNamespace(session_command=AsyncMock(),session_store=SimpleNamespace(state=SimpleNamespace(revision=2)))

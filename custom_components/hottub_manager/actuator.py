@@ -56,6 +56,17 @@ class Actuator:
         self.lock=asyncio.Lock()
         self.faulted=False
 
+    def _recovery_source_problem(self,record):
+        # HA transports expose a durable registry identity. Legacy pending
+        # records are retained but cannot be attributed to the current spa.
+        source=getattr(self.transport,"source_identity",None)
+        if source is not None:
+            if record.get("source") is None:
+                return "recovery_source_unbound"
+            if record["source"]!=source:
+                return "recovery_source_changed"
+        return None
+
     async def apply(self,decision,*,expected_before=None,require_thermal=False):
         async with self.lock:
             if not decision.may_write or decision.target is None:
@@ -151,6 +162,9 @@ class Actuator:
                 return Result("fault_latched" if self.faulted else "no_pending_operation")
             self.faulted=True
             op,target=record["operation"],record["target"]
+            problem=self._recovery_source_problem(record)
+            if problem is not None:
+                return Result(problem,op)
             try:
                 actual=await asyncio.wait_for(self.transport.read(),self.timeout)
                 if not valid(actual,target):
@@ -176,6 +190,9 @@ class Actuator:
                 record=await self.journal.pending_record()
                 if record is None or record["operation"]!=operation:
                     return Result("recovery_operation_changed")
+                problem=self._recovery_source_problem(record)
+                if problem is not None:
+                    return Result(problem,operation)
                 if await authorize_review(actor) is not True:
                     return Result("recovery_unauthorized",operation)
                 actual=await asyncio.wait_for(self.transport.read(),self.timeout)

@@ -6,11 +6,13 @@ import unittest
 from types import SimpleNamespace,ModuleType
 from unittest.mock import AsyncMock,patch
 from custom_components import hottub_manager as integration
+from custom_components.hottub_manager.supervised_test import Evidence
 
 class LifecycleTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.owner=SimpleNamespace(close=AsyncMock())
-        self.observer=SimpleNamespace(async_config_entry_first_refresh=AsyncMock())
+        self.observer=SimpleNamespace(async_config_entry_first_refresh=AsyncMock(),
+            begin_shutdown=unittest.mock.Mock(),async_shutdown=AsyncMock())
         self.entry=SimpleNamespace(runtime_data=None,async_on_unload=lambda _:None,
             add_update_listener=lambda _:None)
         self.hass=SimpleNamespace(config_entries=SimpleNamespace(
@@ -46,20 +48,81 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await integration.async_unload_entry(self.hass,self.entry))
         self.owner.close.assert_awaited_once()
 
+    async def test_first_refresh_failure_retires_coordinator_before_setup_returns(self):
+        self.observer.async_config_entry_first_refresh.side_effect=RuntimeError("first refresh failed")
+        with self.assertRaisesRegex(RuntimeError,"first refresh failed"):
+            await integration.async_setup_entry(self.hass,self.entry)
+        self.observer.begin_shutdown.assert_called_once()
+        self.observer.async_shutdown.assert_awaited_once()
+        self.owner.close.assert_not_awaited()
+        self.assertIsNone(self.entry.runtime_data)
+
+    async def test_unload_retires_observer_and_controller_before_optional_bot_wait(self):
+        await integration.async_setup_entry(self.hass,self.entry)
+        entered,release=asyncio.Event(),asyncio.Event()
+        async def close_bot():
+            self.observer.begin_shutdown.assert_called_once()
+            self.owner.close.assert_awaited_once()
+            entered.set()
+            await release.wait()
+        self.observer.telegram_planner=SimpleNamespace(close=AsyncMock(side_effect=close_bot))
+        unload=asyncio.create_task(integration.async_unload_entry(self.hass,self.entry))
+        await entered.wait()
+        self.hass.config_entries.async_unload_platforms.assert_not_awaited()
+        release.set()
+        self.assertTrue(await unload)
+        self.observer.async_shutdown.assert_awaited_once()
+        self.assertIsNone(self.entry.runtime_data)
+
+    async def test_failed_optional_bot_cleanup_still_drains_observer(self):
+        await integration.async_setup_entry(self.hass,self.entry)
+        self.observer.telegram_planner=SimpleNamespace(close=AsyncMock(side_effect=RuntimeError("bot cleanup")))
+        with self.assertRaisesRegex(RuntimeError,"bot cleanup"):
+            await integration.async_unload_entry(self.hass,self.entry)
+        self.owner.close.assert_awaited_once()
+        self.observer.async_shutdown.assert_awaited_once()
+        self.hass.config_entries.async_unload_platforms.assert_not_awaited()
+
+    async def test_setup_failure_is_not_hidden_by_cleanup_failure(self):
+        self.hass.config_entries.async_forward_entry_setups.side_effect=RuntimeError("platform setup")
+        self.owner.close.side_effect=OSError("storage cleanup")
+        with self.assertLogs("custom_components.hottub_manager",level="ERROR"):
+            with self.assertRaisesRegex(RuntimeError,"platform setup"):
+                await integration.async_setup_entry(self.hass,self.entry)
+        self.observer.async_shutdown.assert_awaited_once()
+        self.assertIsNone(self.entry.runtime_data)
+
+    async def test_waiting_option_listener_does_not_reload_retired_runtime(self):
+        await integration.async_setup_entry(self.hass,self.entry)
+        self.observer.closed=False
+        self.observer.mutation_lock=asyncio.Lock()
+        self.observer.loaded_runtime_options={}
+        self.observer.settings={}
+        self.entry.options={"changed":True}
+        self.hass.config_entries.async_reload=AsyncMock()
+        await self.observer.mutation_lock.acquire()
+        listener=asyncio.create_task(integration._reload_options(self.hass,self.entry))
+        await asyncio.sleep(0)
+        self.observer.closed=True
+        self.observer.mutation_lock.release()
+        await listener
+        self.hass.config_entries.async_reload.assert_not_awaited()
+
 class OwnerTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         name="custom_components.hottub_manager.ha_controller"
         storage=ModuleType("homeassistant.helpers.storage")
         storage.Store=lambda *args:object()
         journal=ModuleType("custom_components.hottub_manager.actuator_journal")
-        self.journal=SimpleNamespace(pending=AsyncMock(return_value=False))
+        self.journal=SimpleNamespace(pending=AsyncMock(return_value=False),bind_source=unittest.mock.Mock())
         journal.Journal=lambda *args:self.journal
         frame_module=ModuleType("custom_components.hottub_manager.ha_spa_frames")
         self.frames=object()
         self.frame_factory=unittest.mock.Mock(return_value=self.frames)
         frame_module.create_frame_provider=self.frame_factory
         transport_module=ModuleType("custom_components.hottub_manager.ha_spa_transport")
-        self.transport=SimpleNamespace(read=AsyncMock(return_value=SimpleNamespace(available=True,fresh=True,celsius=True)))
+        self.transport=SimpleNamespace(source_identity="a"*64,
+            read=AsyncMock(return_value=SimpleNamespace(available=True,fresh=True,celsius=True)))
         self.transport_factory=unittest.mock.Mock(return_value=self.transport)
         transport_module.create_transport=self.transport_factory
         with patch.dict(sys.modules,{m.__name__:m for m in (storage,journal,frame_module,transport_module)}):
@@ -84,6 +147,7 @@ class OwnerTests(unittest.IsolatedAsyncioTestCase):
     async def test_single_dormant_runtime(self):
         a,b=await asyncio.gather(self.owner.initialize(),self.owner.initialize())
         self.assertIs(a,b)
+        self.journal.bind_source.assert_called_once_with("a"*64)
         self.frame_factory.assert_called_once_with(self.owner.hass,"climate.spa",follow_replacements=False)
         self.assertFalse(await a.gate.permits())
         with self.assertRaises(ValueError):
@@ -210,3 +274,65 @@ class OwnerTests(unittest.IsolatedAsyncioTestCase):
             self.journal.complete.assert_awaited_once()
             self.assertEqual((await self.owner.supervised_action("admin","execute",token=permit["token"]))["status"],"invalid_permit")
             self.assertFalse(await self.owner.runtime.gate.permits())
+
+    async def _prepared_runtime(self):
+        from custom_components.hottub_manager.actuator import Reading
+        self.owner.hass=SimpleNamespace(auth=SimpleNamespace(
+            async_get_user=AsyncMock(return_value=SimpleNamespace(is_admin=True,is_active=True))))
+        self.owner.entry.options["supervised_test_enabled"]=True
+        self.transport.read.return_value=Reading(36,26.5,40,.5,True,True,True,native_mode="ready")
+        self.transport.set_temperature=AsyncMock()
+        self.journal.begin=AsyncMock()
+        self.journal.complete=AsyncMock()
+        runtime=await self.owner.initialize()
+        runtime.evidence=AsyncMock(return_value=Evidence(True,True,True,True,True,True))
+        permit=await runtime.prepare("admin",35.5)
+        return runtime,permit
+
+    async def test_owner_cancel_revokes_before_waiting_for_execution_lock(self):
+        runtime,permit=await self._prepared_runtime()
+        entered,release=asyncio.Event(),asyncio.Event()
+        async def evidence(actor):
+            entered.set()
+            await release.wait()
+            return Evidence(True,True,True,True,True,True)
+        runtime.evidence=evidence
+        execute=asyncio.create_task(self.owner.supervised_action("admin","execute",token=permit.token))
+        await entered.wait()
+        generation=runtime.generation
+        cancel=asyncio.create_task(self.owner.supervised_action("admin","cancel"))
+        await asyncio.sleep(0)
+        self.assertGreater(runtime.generation,generation)
+        self.assertFalse(cancel.done())
+        release.set()
+        self.assertEqual((await execute)["status"],"authorization_changed")
+        self.assertEqual((await cancel)["status"],"cancelled")
+        self.transport.set_temperature.assert_not_awaited()
+
+    async def test_owner_close_revokes_before_waiting_for_action_lock(self):
+        runtime,_=await self._prepared_runtime()
+        generation=runtime.generation
+        async with self.owner.action_lock:
+            close=asyncio.create_task(self.owner.close())
+            await asyncio.sleep(0)
+            self.assertTrue(self.owner.closed)
+            self.assertGreater(runtime.generation,generation)
+            self.assertIsNone(runtime.supervised.permit)
+            self.assertFalse(close.done())
+        await close
+        self.assertTrue(runtime.closed)
+        self.transport.set_temperature.assert_not_awaited()
+
+    async def test_final_write_guard_tracks_current_permit_options_and_revocation(self):
+        runtime,permit=await self._prepared_runtime()
+        guard=self.transport_factory.call_args.kwargs["write_guard"]
+        self.assertFalse(guard())
+        runtime.active_generation=runtime.generation
+        runtime.supervised.executing=permit
+        self.assertTrue(guard())
+        self.owner.entry.options["net_rate"]=3
+        self.assertFalse(guard())
+        del self.owner.entry.options["net_rate"]
+        self.assertTrue(guard())
+        runtime.revoke()
+        self.assertFalse(guard())

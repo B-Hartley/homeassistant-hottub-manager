@@ -1,5 +1,24 @@
 """Observation-only Hot Tub Manager."""
+import logging
+
 DOMAIN = "hottub_manager"
+_LOGGER = logging.getLogger(__name__)
+
+
+async def _async_close_runtime(observer):
+    """Revoke new requests first, then drain all owners before replacement."""
+    observer.begin_shutdown()
+    try:
+        owner=getattr(observer,"controller_owner",None)
+        if owner is not None:
+            await owner.close()
+    finally:
+        try:
+            telegram=getattr(observer,"telegram_planner",None)
+            if telegram is not None:
+                await telegram.close()
+        finally:
+            await observer.async_shutdown()
 
 async def async_setup(hass, config):
     from .services import register
@@ -11,11 +30,11 @@ async def async_setup(hass, config):
 async def async_setup_entry(hass, entry):
     from .coordinator import Observer
     observer = Observer(hass, entry)
-    await observer.async_config_entry_first_refresh()
-    from .ha_controller import ControllerOwner
-    observer.controller_owner = ControllerOwner(hass, entry)
-    entry.runtime_data = observer
     try:
+        await observer.async_config_entry_first_refresh()
+        from .ha_controller import ControllerOwner
+        observer.controller_owner = ControllerOwner(hass, entry)
+        entry.runtime_data = observer
         await hass.config_entries.async_forward_entry_setups(entry, ["sensor"])
         if getattr(entry,"options",{}).get("telegram_planner_enabled") is True:
             try:
@@ -28,28 +47,35 @@ async def async_setup_entry(hass, entry):
                 observer.telegram_setup_status="adapter_unavailable"
         entry.async_on_unload(entry.add_update_listener(_reload_options))
     except BaseException:
-        telegram=getattr(observer,"telegram_planner",None)
-        if telegram is not None:
-            await telegram.close()
-        await observer.controller_owner.close()
+        try:
+            await _async_close_runtime(observer)
+        except Exception as err:
+            # Preserve the setup error; optional adapter errors may contain secrets.
+            _LOGGER.error("Hot Tub Manager setup cleanup failed (%s)",type(err).__name__)
+        if getattr(entry,"runtime_data",None) is observer:
+            entry.runtime_data=None
         raise
     return True
 
 async def async_unload_entry(hass, entry):
-    telegram=getattr(entry.runtime_data,"telegram_planner",None)
-    if telegram is not None:
-        await telegram.close()
-    owner=getattr(entry.runtime_data,"controller_owner",None)
-    if owner is not None:
-        await owner.close()
-    return await hass.config_entries.async_unload_platforms(entry, ["sensor"])
+    observer=getattr(entry,"runtime_data",None)
+    if observer is not None:
+        await _async_close_runtime(observer)
+    unloaded=await hass.config_entries.async_unload_platforms(entry, ["sensor"])
+    if unloaded and getattr(entry,"runtime_data",None) is observer:
+        entry.runtime_data=None
+    return unloaded
 
 async def _reload_options(hass, entry):
     from .source_config import runtime_options
     observer=entry.runtime_data
+    if observer is None or observer.closed:
+        return
     # Only skip reload for a schedule already applied by the validated edit
     # service. Other option changes (including external schedule edits) reload.
     async with observer.mutation_lock:
+        if observer.closed or entry.runtime_data is not observer:
+            return
         if (runtime_options(entry.options)==observer.loaded_runtime_options
                 and entry.options.get("schedule")==observer.settings):
             return

@@ -198,7 +198,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(hass.services.async_call.await_count,1)
         light.unique_id="spa#light_1"
         client.get_light=lambda _:True
-        with self.assertRaises(ValueError):
+        with self.assertRaises(PreTransmissionRejected):
             await transport.edge(False,True)
         self.assertEqual(hass.services.async_call.await_count,1)
         client.get_light=lambda _:False
@@ -212,3 +212,82 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError,"pinned"):
             create_light_transport(None,None,"climate.spa","light.spa",
                 provider(lambda:None,follow_replacements=True),lambda:100,None)
+
+
+class HATransportRecoveryTests(unittest.IsolatedAsyncioTestCase):
+    """Exercise the actual HA bridge and journal at the transmission boundary."""
+    def setUp(self):
+        from custom_components.hottub_manager.spa_frames import provider
+        self.now=100.
+        self.cache=False
+        self.calls=[]
+        self.fail_after_send=False
+        self.light=NS(platform="spaclient",config_entry_id="spa",device_id="dev",unique_id="spa#light_1")
+        climate=NS(platform="spaclient",config_entry_id="spa",device_id="dev",unique_id="spa")
+        self.registry=NS(async_get={"climate.spa":climate,"light.spa":self.light}.get)
+        self.hass=NS(states={"light.spa":NS(state="off")},services=NS(async_call=AsyncMock(side_effect=self.send)))
+        self.packet={"sequence":1,"received":99,"target":38.5,"minimum":26.5,"maximum":40,
+            "connected":True,"scale":"Celsius","range_name":"High","pump1":"Off","pump2":"Off",
+            "native_mode":"ready","light1":False}
+        self.client=NS(get_control_status_snapshot=lambda:dict(self.packet),get_light=lambda _:self.cache)
+        self.frames=provider(lambda:self.client)
+        self.guard=lambda:True
+        self.transport=create_light_transport(self.hass,self.registry,"climate.spa","light.spa",
+            self.frames,lambda:self.now,object(),guard=lambda:self.guard())
+        self.store=Store()
+        self.journal=FlashJournal(self.store)
+        self.runner=FlashRunner(self.transport,self.journal,AsyncMock(return_value=True),
+            lambda:self.now,sleep=self.sleep)
+        self.request=FlashRequest("reviewed-1",100,1,self.transport.source)
+
+    async def send(self,domain,service,data,**kwargs):
+        self.calls.append(service)
+        self.now+=.1
+        self.cache=service=="turn_on"
+        self.hass.states["light.spa"].state="on" if self.cache else "off"
+        self.packet.update(sequence=self.packet["sequence"]+1,received=self.now,light1=self.cache)
+        if self.fail_after_send:
+            raise OSError("Failure after a possible write")
+
+    async def sleep(self,seconds):
+        self.now+=seconds
+
+    async def test_initial_cache_disagreement_consumes_without_false_recovery(self):
+        self.cache=True
+        self.assertEqual(await self.runner.run(self.request),"pre_transmission_rejected")
+        self.assertEqual(self.calls,[])
+        self.assertFalse(await self.journal.pending())
+        self.assertFalse(self.runner.faulted)
+        self.cache=False
+        self.assertEqual(await self.runner.run(self.request),"already_consumed")
+        self.assertEqual(self.calls,[])
+
+    async def test_initial_guard_or_source_failure_is_definitely_unsent(self):
+        def replace_source():
+            self.light.config_entry_id="replacement"
+            return True
+        for guard in (lambda:False,replace_source):
+            with self.subTest(guard=guard):
+                self.setUp()
+                self.guard=guard
+                self.assertEqual(await self.runner.run(self.request),"pre_transmission_rejected")
+                self.assertFalse(await self.journal.pending())
+                self.assertEqual(self.calls,[])
+
+    async def test_service_failure_keeps_uncertain_intent_and_never_retries(self):
+        self.fail_after_send=True
+        self.assertEqual(await self.runner.run(self.request),"uncertain_review_required")
+        self.assertEqual(self.calls,["turn_on"])
+        self.assertTrue(await FlashJournal(self.store).pending())
+        self.assertEqual(await self.runner.run(self.request),"inhibited")
+        self.assertEqual(self.calls,["turn_on"])
+
+    async def test_later_unsent_edge_cannot_clear_an_earlier_write(self):
+        async def lose_cache_agreement(seconds):
+            await self.sleep(seconds)
+            self.cache=False
+        self.runner.sleep=lose_cache_agreement
+        self.assertEqual(await self.runner.run(self.request),"interrupted_review_required")
+        self.assertEqual(self.calls,["turn_on"])
+        self.assertTrue(await FlashJournal(self.store).pending())
+        self.assertTrue(self.packet["light1"])

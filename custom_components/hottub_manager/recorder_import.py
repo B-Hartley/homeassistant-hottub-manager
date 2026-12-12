@@ -80,6 +80,7 @@ async def import_history(hass,observer,days,replace_existing=False,*,dry_run=Fal
         raise ValueError("History interval must be 1 to 14 days")
     if type(replace_existing) is not bool or type(dry_run) is not bool:
         raise ValueError("Invalid history import flags")
+    observer.ensure_active()
     entry=observer.entry
     bindings=import_bindings(entry)
     calibration=observer.calibration
@@ -94,19 +95,23 @@ async def import_history(hass,observer,days,replace_existing=False,*,dry_run=Fal
         lambda:query_history(hass,bindings,start,end))
     candidate=list(episodes)[-400:]
     async with calibration.lock:
-        if import_bindings(entry)!=bindings or getattr(entry,"runtime_data",observer) is not observer:
-            raise ValueError("History sources changed during import; retry")
-        existing=tuple(calibration.episodes)
-        report={"imported":0,"status":"no_qualified_episodes" if not candidate else "preview",
-                "dry_run":dry_run,"candidate_count":len(candidate),
-                "window_start":start.isoformat(),"window_end":end.isoformat(),
-                "comparison":comparison(existing,candidate,calibration.imported),
-                **estimate(candidate),**diagnostics(candidate),**thresholds}
-        if dry_run or not candidate:
-            return report
-        if existing!=baseline or calibration.imported!=imported:
-            raise ValueError("Calibration changed during import; retry or use dry_run")
-        await calibration.save_locked(candidate,True)
-        observer.collector.reset()
-    await observer.async_request_refresh()
+        # The bounded query need not delay unload. A returned result can only
+        # enter the save boundary while this exact observer is still active.
+        with observer.operation():
+            if import_bindings(entry)!=bindings or getattr(entry,"runtime_data",observer) is not observer:
+                raise ValueError("History sources changed during import; retry")
+            existing=tuple(calibration.episodes)
+            report={"imported":0,"status":"no_qualified_episodes" if not candidate else "preview",
+                    "dry_run":dry_run,"candidate_count":len(candidate),
+                    "window_start":start.isoformat(),"window_end":end.isoformat(),
+                    "comparison":comparison(existing,candidate,calibration.imported),
+                    **estimate(candidate),**diagnostics(candidate),**thresholds}
+            if dry_run or not candidate:
+                return report
+            if existing!=baseline or calibration.imported!=imported:
+                raise ValueError("Calibration changed during import; retry or use dry_run")
+            await calibration.save_locked(candidate,True)
+            observer.collector.reset()
+    if not observer.closed:
+        await observer.async_request_refresh()
     return {**report,"imported":len(candidate),"status":"imported"}

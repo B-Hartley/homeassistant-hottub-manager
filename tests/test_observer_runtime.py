@@ -4,6 +4,7 @@ This deliberately runs the coordinator and its real stores/collectors, but does
 not claim to replace setup/unload tests inside an installed Home Assistant.
 """
 import importlib
+import asyncio
 import sys
 import unittest
 from copy import deepcopy
@@ -29,6 +30,9 @@ class MemoryStore:
 class CoordinatorBoundary:
     def __init__(self, hass, logger, **kwargs):
         self.hass = hass
+
+    async def async_shutdown(self):
+        self.shutdown_requested=True
 
 
 class Client:
@@ -644,3 +648,89 @@ class ObserverRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(result["spa_physical_light1"])
         self.assertIsNone(result["spa_physical_light2"])
         self.hass.services.async_call.assert_not_awaited()
+
+    async def test_shutdown_drains_accepted_save_and_rejects_new_requests(self):
+        entered,release=asyncio.Event(),asyncio.Event()
+        original=self.observer.session_store.storage.async_save
+        async def delayed_save(data):
+            entered.set()
+            await release.wait()
+            await original(data)
+        self.observer.session_store.storage.async_save=delayed_save
+        self.observer.async_request_refresh=AsyncMock()
+        command=asyncio.create_task(self.observer.session_command("pause",0))
+        await entered.wait()
+        shutdown=asyncio.create_task(self.observer.async_shutdown())
+        await asyncio.sleep(0)
+        self.assertTrue(self.observer.closed)
+        self.assertTrue(self.observer.shutdown_requested)
+        self.assertFalse(shutdown.done())
+        with self.assertRaisesRegex(ValueError,"unloading"):
+            await self.observer.session_command("resume",0)
+        with self.assertRaisesRegex(ValueError,"unloading"):
+            await self.observer._async_update_data()
+        self.assertIsNone(await self.observer.current_target_program())
+        release.set()
+        await asyncio.gather(command,shutdown)
+        self.assertTrue(self.observer.session_store.state.paused)
+        self.assertEqual(self.observer.session_store.state.revision,1)
+        self.observer.async_request_refresh.assert_not_awaited()
+        self.hass.services.async_call.assert_not_awaited()
+
+    async def test_waiting_session_command_cannot_commit_after_retirement(self):
+        await self.observer.mutation_lock.acquire()
+        task=asyncio.create_task(self.observer.session_command("pause",0))
+        await asyncio.sleep(0)
+        shutdown=asyncio.create_task(self.observer.async_shutdown())
+        await asyncio.sleep(0)
+        self.assertFalse(shutdown.done())
+        self.observer.mutation_lock.release()
+        with self.assertRaisesRegex(ValueError,"unloading"):
+            await task
+        await shutdown
+        self.assertFalse(self.observer.session_store.state.paused)
+        self.assertEqual(self.observer.session_store.state.revision,0)
+        self.assertEqual(self.hass.storage,{})
+
+    async def test_shutdown_waits_for_refresh_without_leaving_a_usable_program(self):
+        entered,release=asyncio.Event(),asyncio.Event()
+        frames=self.observer.spa_frames
+        class DelayedFrames:
+            async def __call__(inner):
+                entered.set()
+                await release.wait()
+                return await frames()
+            def connection_diagnostics(inner):
+                return frames.connection_diagnostics()
+        self.observer.spa_frames=DelayedFrames()
+        refresh=asyncio.create_task(self.observer._async_update_data())
+        await entered.wait()
+        shutdown=asyncio.create_task(self.observer.async_shutdown())
+        await asyncio.sleep(0)
+        self.assertFalse(shutdown.done())
+        release.set()
+        await asyncio.gather(refresh,shutdown)
+        self.assertIsNone(await self.observer.current_target_program())
+        self.hass.services.async_call.assert_not_awaited()
+
+    async def test_failed_operation_releases_shutdown_waiter(self):
+        self.observer.session_store.storage.async_save=AsyncMock(side_effect=OSError("disk"))
+        with self.assertRaises(OSError):
+            await self.observer.session_command("pause",0)
+        await asyncio.wait_for(self.observer.async_shutdown(),1)
+        self.assertTrue(self.observer.closed)
+
+    async def test_queued_schedule_and_maintenance_cannot_mutate_retired_observer(self):
+        for method,kwargs in ((self.observer.schedule_edit,{
+                "scope":"week","day":0,"index":0,"patch":{"enabled":True},"revision":0}),
+                (self.observer.maintenance_command,{"command":"record","revision":0,"confirm":True,"kind":"chlorine"})):
+            with self.subTest(method=method.__name__):
+                self.observer.closed=False
+                await self.observer.mutation_lock.acquire()
+                task=asyncio.create_task(method(**kwargs))
+                await asyncio.sleep(0)
+                self.observer.begin_shutdown()
+                self.observer.mutation_lock.release()
+                with self.assertRaisesRegex(ValueError,"unloading"):
+                    await task
+        self.assertEqual(self.hass.storage,{})

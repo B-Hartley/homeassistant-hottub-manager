@@ -34,7 +34,8 @@ class TelegramPlanner:
         self.status="waiting_for_bot" if self.enabled else "disabled"
 
     def _resolve(self):
-        if (self.closed or not self.enabled or runtime_options(self.entry.options)!=self.options):
+        if (self.closed or getattr(self.observer,"closed",False) or not self.enabled
+                or runtime_options(self.entry.options)!=self.options):
             return None
         selected=er.async_get(self.hass).async_get(self.entity)
         if selected is None or selected.platform!="telegram_bot":

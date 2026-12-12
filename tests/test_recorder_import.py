@@ -1,5 +1,6 @@
 """Exercise the real import orchestration with isolated HA/Recorder boundaries."""
 import asyncio
+from contextlib import contextmanager
 import importlib.util
 import sys
 import unittest
@@ -42,7 +43,16 @@ class RecorderImportTests(unittest.IsolatedAsyncioTestCase):
             self.cal.imported=imported
         self.cal.save_locked=AsyncMock(side_effect=save)
         self.observer=SimpleNamespace(entry=self.entry,calibration=self.cal,
-            collector=SimpleNamespace(reset=Mock()),async_request_refresh=AsyncMock())
+            collector=SimpleNamespace(reset=Mock()),async_request_refresh=AsyncMock(),closed=False)
+        def ensure_active():
+            if self.observer.closed:
+                raise ValueError("Hot Tub Manager is unloading")
+        @contextmanager
+        def operation():
+            ensure_active()
+            yield
+        self.observer.ensure_active=ensure_active
+        self.observer.operation=operation
         self.entry.runtime_data=self.observer
 
     async def call(self,replace=False,dry=True):
@@ -135,6 +145,36 @@ class RecorderImportTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaisesRegex(ValueError,"sources changed"):
                     await self.call(replace=True,dry=False)
         self.assert_no_import()
+
+    async def test_unload_during_query_rejects_result_even_with_same_runtime_pointer(self):
+        def query(*args):
+            self.observer.closed=True
+            return self.new,{}
+        with patch.object(self.module,"query_history",side_effect=query):
+            with self.assertRaisesRegex(ValueError,"unloading"):
+                await self.call(replace=True,dry=False)
+        self.assertIs(self.entry.runtime_data,self.observer)
+        self.assertEqual(self.cal.episodes,self.old)
+        self.assert_no_import()
+
+    async def test_closed_observer_does_not_start_query(self):
+        self.observer.closed=True
+        with self.assertRaisesRegex(ValueError,"unloading"):
+            await self.call()
+        self.recorder.async_add_executor_job.assert_not_awaited()
+        self.assert_no_import()
+
+    async def test_unload_during_committed_save_does_not_schedule_refresh(self):
+        async def save(episodes,imported):
+            self.cal.episodes=list(episodes)
+            self.cal.imported=imported
+            self.observer.closed=True
+        self.cal.save_locked.side_effect=save
+        with patch.object(self.module,"query_history",return_value=(self.new,{})):
+            result=await self.call(replace=True,dry=False)
+        self.assertEqual(result["status"],"imported")
+        self.cal.save_locked.assert_awaited_once()
+        self.observer.async_request_refresh.assert_not_awaited()
 
     async def test_query_failure_preserves_existing_calibration(self):
         with patch.object(self.module,"query_history",side_effect=OSError("recorder failed")):

@@ -103,8 +103,13 @@ class ControllerOwner:
                 return self.runtime
             pinned_options=runtime_options(self.entry.options)
             entity=source_config(self.entry)["thermostat"]
+            def enabled():
+                return self.test_enabled() and runtime_options(self.entry.options)==pinned_options
+            def write_guard():
+                return (enabled() and self.runtime is not None
+                        and self.runtime.transmission_current())
             frames=create_frame_provider(self.hass,entity,follow_replacements=False)
-            transport=create_transport(self.hass,entity,frames,monotonic)
+            transport=create_transport(self.hass,entity,frames,monotonic,write_guard=write_guard)
             # Pin the provider before a permit can ever be prepared.
             initial=await transport.read()
             if not initial.available or not initial.fresh or not initial.celsius:
@@ -116,8 +121,7 @@ class ControllerOwner:
             await self.journal.pending()
             if self.closed or runtime_options(self.entry.options)!=pinned_options:
                 raise RuntimeError("Controller configuration changed")
-            def enabled():
-                return self.test_enabled() and runtime_options(self.entry.options)==pinned_options
+            self.journal.bind_source(transport.source_identity)
             async def evidence(actor):
                 if not enabled():
                     return None
@@ -133,6 +137,11 @@ class ControllerOwner:
 
     async def supervised_action(self,actor,command,**data):
         """Serialize thermostat and light commissioning actions on this entry."""
+        if command=="cancel":
+            if not await administrator(self.hass,actor):
+                raise PermissionError("Active administrator required")
+            if self.runtime is not None:
+                self.runtime.revoke()
         async with self.action_lock:
             return await self._supervised_action(actor,command,**data)
 
@@ -206,6 +215,8 @@ class ControllerOwner:
 
     async def close(self):
         self.closed=True
+        if self.runtime is not None:
+            self.runtime.revoke()
         if self.light_owner is not None:
             self.light_owner.revoke()
         async with self.action_lock:

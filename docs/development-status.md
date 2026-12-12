@@ -1,6 +1,6 @@
 # Current implementation status
 
-Reviewed **11 December 2026**, including the dev.26 target-program, maintenance, Telegram and Frigate evidence changes. Current packaged preview: **0.1.0-dev.41**. The earlier [first-release scope](design-review-2026-12-05.md) remains the product boundary; its baseline findings are not a current feature inventory.
+Reviewed **12 December 2026**, including the dev.42 recovery, lifecycle and forecast-status changes. Current packaged preview: **0.1.0-dev.42**. The earlier [first-release scope](design-review-2026-12-05.md) remains the product boundary; its baseline findings are not a current feature inventory.
 
 **Normal operation remains observation-only with editable planning state. Both separate administrator-only supervised test options are disabled by default; there is no automatic thermostat or lighting writer. The optional Telegram planner replies only to explicitly authorized requests; it is disabled by default.** An accepted booking, a feasible forecast or a passing diagnostic checklist does not authorize a physical command. Existing heating automations remain responsible for operation.
 
@@ -106,3 +106,11 @@ The dormant flash runner serializes one/two-flash requests, records durable even
 ## dev.41 supervised lighting
 
 The explicit two-step one-flash action, separate reviewed writer inventory, actor-bound expiring permit, serialized commissioning owner, source-bound journal and no-write recovery review are connected. No automatic session callbacks or patio timer. See [dev.41 preview notes](dev41-preview.md). Live acceptance requires genuine activity freshness and reviewed exclusive writer ownership.
+
+## dev.42 recovery and reload reliability
+
+New thermostat intents are durably bound to the selected Spa Client registry source. Interrupted commands cannot be reviewed against another device; older pending records without source identity remain unresolved for manual assessment. Cancellation and unload revoke permission before waiting for in-flight actions, with a final synchronous check immediately before the HA service. Storage errors latch the journal until reload. A first edge rejected before service entry is recorded as unsent, while an actual service failure or a refused later light edge retains uncertain intent.
+
+Retiring an observer immediately blocks new and waiting planner requests. Accepted storage work drains before replacement, and a late Recorder query cannot import into the retired runtime. Controller cleanup precedes optional bot cleanup; all retirement stages are attempted even on setup/cleanup failure. These paths have focused integration-boundary regressions; installed HA lifecycle and physical acceptance remain outstanding.
+
+A booking outside the economic forecast's 24-hour horizon is now described as outside the forecast window, with no zero-cost claim. Missing-water and control-readiness restrictions remain independent. See [dev.42 preview notes](dev42-preview.md). Normal operation remains observation-only, with existing controllers responsible for the spa.
