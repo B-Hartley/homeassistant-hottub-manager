@@ -1,5 +1,5 @@
 /* Hot Tub Manager advisory Lovelace card. No physical thermostat calls. */
-const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.34";
+const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.35";
 class HotTubManagerCard extends HTMLElement {
   constructor() {
     super();
@@ -315,6 +315,10 @@ class HotTubManagerCard extends HTMLElement {
       this.node("small","Prediction bias (actual − predicted): cooling "+fmt(t.validation_cooling_bias,"°C")+" / heating "+fmt(t.validation_heating_bias,"°C"),diagnostics,"muted");
       this.node("small","Thermostat learning: "+(t.hysteresis_status||"Unknown")+" · "+(t.hysteresis_start_count??"—")+" starts / "+(t.hysteresis_stop_count??"—")+" stops",diagnostics);
       this.node("small","Observed target minus water: start "+fmt(t.hysteresis_start_offset," °C")+" · stop "+fmt(t.hysteresis_stop_offset," °C"),diagnostics,"muted");
+      if(Number.isFinite(t.switch_candidate_start_count)&&Number.isFinite(t.switch_candidate_stop_count)){
+        this.node("small","Additional physical switching candidates (not used for control): "+t.switch_candidate_start_count+" starts / "+t.switch_candidate_stop_count+" stops",diagnostics,"muted");
+        this.node("small","Candidate target minus water: start "+fmt(t.switch_candidate_start_offset," °C")+" / stop "+fmt(t.switch_candidate_stop_offset," °C")+" · median sample lag "+fmt(t.switch_candidate_start_lag," s")+" / "+fmt(t.switch_candidate_stop_lag," s")+" · maximum observation span "+fmt(t.switch_candidate_start_span," s")+" / "+fmt(t.switch_candidate_stop_span," s"),diagnostics,"muted");
+      }
       this.node("small","Forecast protection: "+(t.forecast_blocking_reason||"Unknown"),diagnostics);
     }
     const controller=p.controller;
