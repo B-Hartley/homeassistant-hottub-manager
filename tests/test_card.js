@@ -392,3 +392,17 @@ test("cancel later one-off retains its identity",()=>{
   assert.equal(data.command,"cancel_booking");
   assert.equal(data.booking_id,extra.id);
 });
+
+test("current and next session actions send the exact displayed identity and both revisions",()=>{
+  for(const [label,cmd,id] of [["End session","end","active"],["Extend +15","extend","active"],
+    ["Boost","boost","active"],["Skip next","skip_next","upcoming"]]){
+    const {card,requests}=createCard({active_session:{id:"active"},next_session:{id:"upcoming"},
+      session_revision:7,schedule_revision:9});
+    button(card,label).dispatch("click");
+    const data=requests.find(r=>r.service==="session_command").service_data;
+    assert.equal(data.command,cmd);
+    assert.equal(data.booking_id,id);
+    assert.equal(data.revision,7);
+    assert.equal(data.schedule_revision,9);
+  }
+});
