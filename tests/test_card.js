@@ -194,6 +194,36 @@ test("commissioning diagnostics are read-only and show separate blockers", () =>
   assert.equal(requests.length,0);
 });
 
+test("restored thermostat history is labelled without adopting ownership or sending commands",()=>{
+  const {card,requests}=createCard({controller:{state:"disarmed",
+    last_acknowledged_command:{operation:"old",target:38.5,source:"original"},automatic_demand:null}});
+  const texts=descendants(card.shadowRoot).map(n=>n.textContent);
+  assert.ok(texts.includes("Last confirmed thermostat command: 38.5 °C (history; current target and ownership must be checked)"));
+  assert.ok(!texts.some(t=>t.startsWith("Last confirmed managed target:")));
+  assert.equal(requests.length,0);
+});
+
+test("retained managed demand explains review and uncertainty without authorizing cleanup",()=>{
+  for(const state of ["review_required","uncertain"]){
+    const {card,requests}=createCard({controller:{state:"recovery_required",automatic_demand:{
+      state,last_acknowledged_target:35.5,review_required:true,cleanup_authorized:false}}});
+    const texts=descendants(card.shadowRoot).map(n=>n.textContent);
+    assert.ok(texts.includes("Last confirmed managed target: 35.5 °C"));
+    assert.ok(texts.some(t=>state==="uncertain"?t.includes("command outcome is uncertain"):t.includes("Control stopped with a previous heating target recorded")));
+    assert.equal(requests.length,0);
+  }
+});
+
+test("refresh wait and external takeover have distinct read-only explanations",()=>{
+  const waiting=createCard({controller:{state:"disarmed",automatic_demand:{state:"owned",
+    last_acknowledged_target:38.5,observation_deferred:true}}});
+  assert.ok(descendants(waiting.card.shadowRoot).some(n=>n.textContent.includes("Waiting for the current planning update")));
+  const changed=createCard({controller:{state:"disarmed",automatic_demand:{state:"external_override",
+    last_acknowledged_target:38.5,external_target:37,observation_deferred:false}}});
+  assert.ok(descendants(changed.card.shadowRoot).some(n=>n.textContent.includes("37.0 °C. Automatic ownership was released.")));
+  assert.equal(waiting.requests.length+changed.requests.length,0);
+});
+
 test("connection health separates TCP status, counters and current outage", () => {
   const {card,requests}=createCard({telemetry:{available:true,observed_at:new Date().toISOString(),
     spa_connection:{status:"available",client_version:"3.4.1.dev1",tcp_open:true,status_connected:false,

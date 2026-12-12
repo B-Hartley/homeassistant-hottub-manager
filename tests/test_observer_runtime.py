@@ -350,6 +350,7 @@ class ObserverRuntimeTests(unittest.IsolatedAsyncioTestCase):
         result=await self.refresh(30,fault="stale")
         self.assertEqual(result["target_program_status"],"physical_evidence")
         self.assertIsNone(await self.observer.current_target_program())
+        self.assertEqual(self.observer.target_program_snapshot().status,"source_unavailable")
 
     async def test_pause_has_only_a_nonincreasing_standby_program_with_unknown_water(self):
         from custom_components.hottub_manager.session_state import State
@@ -362,6 +363,114 @@ class ObserverRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(program.requires_thermal)
         self.assertIsNone(result["water"])
         self.hass.services.async_call.assert_not_awaited()
+
+    async def _ready_program_and_blocked_refresh(self):
+        from custom_components.hottub_manager.session_state import State
+        self.observer.session_store.state=State(paused=True)
+        self.client.raw.update(water=37.5,heating=False,native_mode="ready",pump1="Off",pump2="Off")
+        await self.refresh()
+        program=await self.observer.current_target_program()
+        original_frames=self.observer.spa_frames
+        entered,release=asyncio.Event(),asyncio.Event()
+        async def frames():
+            entered.set()
+            await release.wait()
+            return await original_frames()
+        blocked=AsyncMock(side_effect=frames)
+        blocked.connection_diagnostics=original_frames.connection_diagnostics
+        self.observer.spa_frames=blocked
+        refresh=asyncio.create_task(self.refresh(30))
+        await entered.wait()
+        self.addCleanup(release.set)
+        return program,refresh,release,original_frames
+
+    async def test_refresh_defers_with_no_old_program_until_completed_publication(self):
+        old,refresh,release,_=await self._ready_program_and_blocked_refresh()
+        pending=self.observer.target_program_snapshot()
+        self.assertEqual(pending.status,"refreshing")
+        self.assertIsNone(pending.program)
+        self.assertTrue(pending.may_defer(self.mono,"climate.spa"))
+        self.assertFalse(self.observer.target_program_is_current(old))
+        self.assertIsNone(await self.observer.current_target_program())
+        release.set()
+        self.assertEqual((await refresh)["target_program_status"],"candidate")
+        completed=self.observer.target_program_snapshot()
+        self.assertEqual(completed.status,"ready")
+        self.assertEqual(completed.generation,pending.generation)
+        self.assertIsNotNone(completed.program)
+        self.assertNotEqual(completed.program,old)
+        self.assertTrue(self.observer.target_program_is_current(completed.program))
+
+    async def test_slow_refresh_never_publishes_even_when_packet_and_program_are_fresh(self):
+        _,refresh,release,original_frames=await self._ready_program_and_blocked_refresh()
+        self.mono+=15
+        self.client.raw["received"]=self.mono
+        release.set()
+        result=await refresh
+        self.assertEqual(result["spa_status"],"fresh_high_range")
+        self.assertEqual(result["target_program_status"],"refresh_timed_out")
+        timed_out=self.observer.target_program_snapshot()
+        self.assertEqual(timed_out.status,"refresh_timed_out")
+        self.assertFalse(timed_out.may_defer(self.mono,"climate.spa"))
+        self.assertIsNone(await self.observer.current_target_program())
+        self.observer.spa_frames=original_frames
+        await self.refresh(60)
+        self.assertEqual(self.observer.target_program_snapshot().status,"ready")
+
+    async def test_refresh_input_changes_are_immediately_nondeferrable(self):
+        from dataclasses import replace
+        _,refresh,release,_=await self._ready_program_and_blocked_refresh()
+        self.entry.options["net_rate"]=3
+        self.assertEqual(self.observer.target_program_snapshot().status,"configuration_changed")
+        del self.entry.options["net_rate"]
+        self.entry.options["schedule_revision"]=1
+        self.assertEqual(self.observer.target_program_snapshot().status,"configuration_changed")
+        del self.entry.options["schedule_revision"]
+        state=self.observer.session_store.state
+        self.observer.session_store.state=replace(state,revision=state.revision+1)
+        self.assertEqual(self.observer.target_program_snapshot().status,"configuration_changed")
+        self.observer.session_store.state=state
+        self.observer.session_store.save_uncertain=True
+        self.assertEqual(self.observer.target_program_snapshot().status,"storage_uncertain")
+        self.observer.session_store.save_uncertain=False
+        self.climate.state="unavailable"
+        self.assertEqual(self.observer.target_program_snapshot().status,"source_unavailable")
+        self.climate.state="heat"
+        self.entry.data["thermostat"]="climate.other"
+        self.assertEqual(self.observer.target_program_snapshot().status,"configuration_changed")
+        self.entry.data["thermostat"]="climate.spa"
+        release.set()
+        await refresh
+
+    async def test_cancelled_observation_cannot_leave_refresh_permission(self):
+        old,refresh,_,_=await self._ready_program_and_blocked_refresh()
+        refresh.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await refresh
+        snapshot=self.observer.target_program_snapshot()
+        self.assertEqual(snapshot.status,"failed")
+        self.assertFalse(snapshot.may_defer(self.mono,"climate.spa"))
+        self.assertFalse(self.observer.target_program_is_current(old))
+        self.assertIsNone(await self.observer.current_target_program())
+        self.assertEqual(self.observer._operations,0)
+
+    async def test_observations_are_serialized_and_retirement_rejects_queued_refresh(self):
+        _,first,release,_=await self._ready_program_and_blocked_refresh()
+        generation=self.observer.target_program_snapshot().generation
+        second=asyncio.create_task(self.observer._async_update_data())
+        await asyncio.sleep(0)
+        self.assertEqual(self.observer.spa_frames.await_count,1)
+        self.assertEqual(self.observer.target_program_snapshot().generation,generation)
+        self.assertFalse(second.done())
+        self.observer.begin_shutdown()
+        self.assertEqual(self.observer.target_program_snapshot().status,"closed")
+        release.set()
+        await first
+        with self.assertRaisesRegex(ValueError,"unloading"):
+            await second
+        self.assertEqual(self.observer.spa_frames.await_count,1)
+        self.assertIsNone(await self.observer.current_target_program())
+        self.assertEqual(self.observer._operations,0)
 
 
     async def test_telegram_mutations_use_actual_planner_and_receipts(self):

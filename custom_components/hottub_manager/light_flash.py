@@ -47,7 +47,7 @@ class LightTransport:
             return None
         return LightSample(frame.sequence,frame.received,value,reported)
 
-    async def edge(self,expected,target):
+    async def edge(self,expected,target,*,guard=lambda:True):
         if type(expected) is not bool or type(target) is not bool or expected is target:
             raise PreTransmissionRejected("Invalid light edge")
         try:
@@ -55,6 +55,8 @@ class LightTransport:
             sent_at=self.clock()
             if not valid(sample,sent_at,expected):
                 raise ValueError("Physical and HA light state must agree before transmission")
+            if guard() is not True:
+                raise ValueError("Light request revoked before transmission")
         except Exception as exc:
             raise PreTransmissionRejected("Light evidence changed") from exc
         # No intervening await before invoking the already pinned sender.
@@ -144,7 +146,8 @@ class FlashRunner:
                             return "interrupted_review_required"
                         try:
                             async with asyncio.timeout(5):
-                                edge=await self.transport.edge(expected,target)
+                                edge=await self.transport.edge(expected,target,
+                                    guard=lambda:not self.closed and eligible(request,self.wall_clock()))
                         except PreTransmissionRejected:
                             if not possible_write:
                                 await self.journal.complete(request.event_id,"not_sent")

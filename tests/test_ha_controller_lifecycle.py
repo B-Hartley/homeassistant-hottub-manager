@@ -114,7 +114,8 @@ class OwnerTests(unittest.IsolatedAsyncioTestCase):
         storage=ModuleType("homeassistant.helpers.storage")
         storage.Store=lambda *args:object()
         journal=ModuleType("custom_components.hottub_manager.actuator_journal")
-        self.journal=SimpleNamespace(pending=AsyncMock(return_value=False),bind_source=unittest.mock.Mock())
+        self.journal=SimpleNamespace(pending=AsyncMock(return_value=False),
+            acknowledged_record=AsyncMock(return_value=None),bind_source=unittest.mock.Mock())
         journal.Journal=lambda *args:self.journal
         frame_module=ModuleType("custom_components.hottub_manager.ha_spa_frames")
         self.frames=object()
@@ -137,6 +138,16 @@ class OwnerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_setup_status_no_physical_transport(self):
         self.assertEqual((await self.owner.status())["state"],"disarmed")
+        self.transport_factory.assert_not_called()
+
+    async def test_restored_acknowledgement_is_history_without_automatic_adoption(self):
+        record={"operation":"previous","target":38.5,"source":"a"*64}
+        self.journal.acknowledged_record.return_value=record
+        result=await self.owner.status()
+        self.assertEqual(result["state"],"disarmed")
+        self.assertEqual(result["last_acknowledged_command"],record)
+        self.assertIsNone(result["automatic_demand"])
+        self.assertFalse(result["physical_commands_enabled"])
         self.transport_factory.assert_not_called()
         self.journal.pending.return_value=True
         self.assertEqual((await self.owner.status())["state"],"recovery_required")
@@ -335,6 +346,31 @@ class OwnerTests(unittest.IsolatedAsyncioTestCase):
         await close
         self.assertTrue(runtime.closed)
         self.transport.set_temperature.assert_not_awaited()
+
+    async def test_lighting_cancel_revokes_before_waiting_for_outer_action_lock(self):
+        self.owner.hass=SimpleNamespace(auth=SimpleNamespace(
+            async_get_user=AsyncMock(return_value=SimpleNamespace(is_admin=True,is_active=True))))
+        light=SimpleNamespace(cancel_pending=unittest.mock.Mock(),
+                              cancel=AsyncMock(return_value={"status":"cancelled"}))
+        self.owner.light_owner=light
+        async with self.owner.action_lock:
+            cancel=asyncio.create_task(self.owner.lighting_action("admin","cancel"))
+            await asyncio.sleep(0)
+            light.cancel_pending.assert_called_once()
+            self.assertFalse(cancel.done())
+            light.cancel.assert_not_awaited()
+        self.assertEqual(await cancel,{"status":"cancelled"})
+        light.cancel.assert_awaited_once()
+
+    async def test_unauthorized_lighting_cancel_cannot_revoke_another_actor(self):
+        self.owner.hass=SimpleNamespace(auth=SimpleNamespace(
+            async_get_user=AsyncMock(return_value=SimpleNamespace(is_admin=False,is_active=True))))
+        light=SimpleNamespace(cancel_pending=unittest.mock.Mock(),cancel=AsyncMock())
+        self.owner.light_owner=light
+        with self.assertRaises(PermissionError):
+            await self.owner.lighting_action("ordinary","cancel")
+        light.cancel_pending.assert_not_called()
+        light.cancel.assert_not_awaited()
 
     async def test_final_write_guard_tracks_current_permit_options_and_revocation(self):
         runtime,permit=await self._prepared_runtime()
