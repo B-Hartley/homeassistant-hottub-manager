@@ -9,6 +9,20 @@ from dataclasses import dataclass
 from secrets import token_urlsafe,compare_digest
 from .light_flash import FlashRunner,FlashRequest,valid
 
+def validate_request(command,data,confirmed):
+    expected={"prepare":set(),"cancel":set(),"inspect_recovery":set(),
+              "execute":{"token"},"review_recovery":{"event","observed"}}
+    if command not in expected or set(data)!=expected[command]:
+        raise ValueError("Invalid lighting test arguments")
+    if command in ("execute","review_recovery") and confirmed is not True:
+        raise ValueError("Explicit confirmation required")
+    for key in ("token","event"):
+        if key in data and (not isinstance(data[key],str) or not data[key].isascii()
+                            or not 1<=len(data[key])<=128):
+            raise ValueError("Invalid lighting test identity")
+    if "observed" in data and type(data["observed"]) is not bool:
+        raise ValueError("Expected explicit observed light state")
+
 @dataclass(frozen=True)
 class Permit:
     token: str
