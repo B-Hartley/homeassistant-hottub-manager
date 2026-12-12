@@ -1,6 +1,6 @@
 # Current implementation status
 
-Reviewed **11 December 2026**, including the dev.26 target-program, maintenance, Telegram and Frigate evidence changes. Current packaged preview: **0.1.0-dev.33**. The earlier [first-release scope](design-review-2026-12-05.md) remains the product boundary; its baseline findings are not a current feature inventory.
+Reviewed **11 December 2026**, including the dev.26 target-program, maintenance, Telegram and Frigate evidence changes. Current packaged preview: **0.1.0-dev.34**. The earlier [first-release scope](design-review-2026-12-05.md) remains the product boundary; its baseline findings are not a current feature inventory.
 
 **Normal operation remains observation-only with editable planning state. The optional administrator-only supervised test is disabled by default; there is no automatic thermostat or lighting writer. The optional Telegram planner replies only to explicitly authorized requests; it is disabled by default.** An accepted booking, a feasible forecast or a passing diagnostic checklist does not authorize a physical command. Existing heating automations remain responsible for operation.
 
@@ -74,3 +74,7 @@ Physical circulation and pump evidence now qualifies numeric water reports indep
 ## dev.33 prospective cooling validation
 
 A frozen-model cooling validation window can now span condition-only physical packets between qualified flow-associated numeric endpoints, for 30–150 minutes. Continuously verified Ready mode, stable target, heater off, closed cover, mapped occupancy/jet clearance, no jet pumps, ambient stability, and fresh packet continuity are required. Missing water does not start or complete a window, and estimated temperatures never enter validation or thermal training. Endpoint-spanning residuals are marked in the existing bounded packet validation cohort; old residuals remain distinguishable as unmarked. Readiness thresholds and physical control gates are unchanged. See [dev.33 preview notes](dev33-preview.md).
+
+## dev.34 commissioning preflight
+
+The administrator snapshot and bundled card now display the reviewed writer inventory with individual live state/execution counts, and the possible downward half-degree setpoint using the shared test eligibility rules. Neither the preview nor the local-only static reference audit creates a permit or asserts an exhaustive inventory. Review mixed workflows and external clients locally; real source timestamps and all existing independent safety checks remain required. See [dev.34 preview notes](dev34-preview.md). No live writer or automatic arming is enabled.

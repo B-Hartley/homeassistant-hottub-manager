@@ -84,6 +84,8 @@ class ControllerOwner:
                 if self.closed:
                     report["checks"]["controller"]=["Controller closed"]
                     report["all_checks_clear"]=False
+                    report["test_preview"]["evidence_clear"]=False
+                    report["test_preview"]["enabled"]=False
                 return report
             except Exception:
                 return {"checks":{"controller":["Diagnostic evidence unavailable"]},

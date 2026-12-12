@@ -7,7 +7,7 @@ class Transport:
         self.target=36
         self.sent=[]
     async def read(self):
-        return Reading(self.target,26.5,40,.5,True,True,True)
+        return Reading(self.target,26.5,40,.5,True,True,True,native_mode="ready")
     async def set_temperature(self,target,*,expected_before=None):
         self.sent.append(target)
         self.target=target
@@ -63,3 +63,15 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         await self.test.prepare("admin",35.5)
         self.assertEqual((await self.test.execute("admin","\u2603")).status,"invalid_permit")
         self.assertEqual(self.transport.sent,[])
+
+    async def test_candidate_requires_ready_and_valid_downward_step(self):
+        from dataclasses import replace
+        from custom_components.hottub_manager.supervised_test import downward_candidate
+        reading=await self.transport.read()
+        self.assertEqual(downward_candidate(reading),35.5)
+        for change in ({"target":28},{"target":28.25},{"step":1},{"fresh":False},
+                       {"available":False},{"native_mode":"rest"},{"native_mode":None},
+                       {"target":float("nan")}):
+            with self.subTest(change=change):
+                self.assertIsNone(downward_candidate(replace(reading,**change)))
+        self.assertEqual(downward_candidate(replace(reading,target=28.5)),28)

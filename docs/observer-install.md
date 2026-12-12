@@ -71,3 +71,7 @@ Upgrade the component and bundled card together. No calibration replacement is r
 ## dev.33 flow-endpoint cooling validation
 
 Upgrade the integration and bundled card together. No configuration or calibration replacement is required. The diagnostics report completed cooling validation windows spanning idle water gaps; these require actual qualified flow-associated start/end temperatures and continuous condition evidence. The existing calibration is not modified by these checks. Keep existing heating automations enabled.
+
+## dev.34 commissioning preflight
+
+Upgrade the component and bundled card together. The Controller commissioning disclosure now lists the configured writers with their live execution status and a possible supervised downward test setpoint. This is read-only, not authorization. The separate repository-local audit script helps locate candidate references in a private configuration checkout, without declaring an inventory complete. Keep legacy automations running while reviewing mixed outage/notification workflows and source timestamps. See [dev.34 preview notes](dev34-preview.md).

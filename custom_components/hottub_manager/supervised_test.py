@@ -32,6 +32,18 @@ class Permit:
     target: float
     expires: float
 
+def downward_candidate(reading):
+    """Describe the one permitted test setpoint; not permission to transmit."""
+    if reading is None or reading.native_mode!="ready" or reading.step!=.5:
+        return None
+    before=reading.target
+    if type(before) not in (int,float) or not isfinite(before):
+        return None
+    target=before-.5
+    if not 28<=target<=39.5 or not valid(reading,target):
+        return None
+    return target
+
 class SupervisedTest:
     def __init__(self,transport,journal,evidence,clock):
         self.transport=transport
@@ -62,7 +74,8 @@ class SupervisedTest:
                 raise ValueError("Safety evidence incomplete")
             r=await asyncio.wait_for(self.transport.read(),15)
             # First test is a downward half-degree adjustment only. No heat boost.
-            if not valid(r,target) or r.step!=.5 or not 28<=target<=39.5 or abs(r.target-target-.5)>1e-6:
+            candidate=downward_candidate(r)
+            if candidate is None or abs(target-candidate)>1e-6:
                 raise ValueError("Test requires a half-degree downward adjustment")
             self.permit=Permit(token_urlsafe(24),actor,r.target,target,self.clock()+60)
             return self.permit

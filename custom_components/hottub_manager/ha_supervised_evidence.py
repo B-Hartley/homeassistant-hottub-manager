@@ -11,26 +11,12 @@ from .automatic_evidence import read_evidence,source_evidence,activity_source
 from .grid_inputs import read_grid
 from .event_inputs import read_events,active_down,control_events,Feed
 from .actuator import valid
-from .supervised_test import Evidence
+from .supervised_test import Evidence,downward_candidate
 from .source_config import source_config
-from .writer_inventory import valid_inventory
+from .writer_inventory import writer_report
 
 def writer_blockers(states,options):
-    writers=options.get("commissioning_writers")
-    blockers=[]
-    if options.get("commissioning_inventory_reviewed") is not True:
-        blockers.append("Writer inventory not reviewed")
-    if not valid_inventory(writers):
-        return blockers+["Configure a valid list of competing automations and scripts"]
-    for entity in writers:
-        state=states.get(entity)
-        if state is None or state.state in ("unknown","unavailable"):
-            blockers.append(entity+": unavailable")
-        elif state.state!="off":
-            blockers.append(entity+": enabled or running")
-        elif type(state.attributes.get("current")) is not int or state.attributes["current"]!=0:
-            blockers.append(entity+": active or unverified execution count")
-    return blockers
+    return writer_report(states,options)["blockers"]
 
 def writers_suspended(states,options):
     return not writer_blockers(states,options)
@@ -103,9 +89,10 @@ def evidence_report(states,options,entity,physical,admin,now,*,grid_sample=None)
     # physical snapshot. HA entity states alone cannot prove pump inactivity.
     pumps_clear=(physical is not None and physical.available and physical.fresh
                  and physical.celsius and physical.pump1=="Off" and physical.pump2=="Off")
+    inventory=writer_report(states,options)
     checks={
         "administrator":[] if admin is True else ["Active administrator required"],
-        "writers":writer_blockers(states,options),
+        "writers":inventory["blockers"],
         "grid":grid_blockers(states,options,now,grid_sample=grid_sample),
         "occupancy":([] if activity.people is False else
             [explain("people","Occupancy not confirmed clear by fresh source data")])+
@@ -115,8 +102,16 @@ def evidence_report(states,options,entity,physical,admin,now,*,grid_sample=None)
             ([] if physical is not None and physical.native_mode=="ready" else ["Physical native Ready mode not confirmed"]),
     }
     evidence=Evidence(*(not checks[k] for k in ("administrator","writers","grid","occupancy","lid","physical")))
+    target=downward_candidate(physical) if agreement else None
     return evidence,{"checks":checks,"all_checks_clear":evidence.clear,
-                     "physical_commands_enabled":False,"sources":sources}
+                     "physical_commands_enabled":False,"sources":sources,
+                     "writer_inventory":inventory,
+                     "test_preview":{"before":physical.target if target is not None else None,
+                                     "target":target,
+                                     "candidate_available":target is not None,
+                                     "evidence_clear":evidence.clear,
+                                     "enabled":options.get("supervised_test_enabled") is True,
+                                     "authorization":False}}
 
 async def administrator(hass,actor):
     if not isinstance(actor,str) or not actor.strip():
