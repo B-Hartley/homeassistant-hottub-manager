@@ -2,6 +2,7 @@
 from math import isfinite
 from homeassistant.helpers.storage import Store
 from .hysteresis_learning import LiveTransitions,summarize
+from .switching_candidates import SwitchingCandidates,decode_rows as decode_candidates,export_rows,summary as candidate_summary,MAX_ROWS
 
 def decode_rows(data):
     result={"starts":[],"stops":[],"command_starts":0,"command_stops":0}
@@ -21,11 +22,15 @@ class HysteresisStore:
         self.store=Store(hass,1,f"hottub_manager.{entry_id}.hysteresis")
         self.packet_store=Store(hass,1,f"hottub_manager.{entry_id}.hysteresis.packet")
         self.live=LiveTransitions()
+        self.candidate_live=SwitchingCandidates()
+        self.candidate_store=Store(hass,1,f"hottub_manager.{entry_id}.switching_candidates")
+        self.candidates=decode_candidates(None)
         self.legacy=decode_rows(None)
         self.packet=decode_rows(None)
         self.source="legacy_entity"
 
     async def load(self):
+        self.candidates=decode_candidates(await self.candidate_store.async_load())
         self.legacy=decode_rows(await self.store.async_load())
         raw=await self.packet_store.async_load()
         self.packet=decode_rows(raw)
@@ -56,9 +61,19 @@ class HysteresisStore:
         await (self.packet_store if source=="packet" else self.store).async_save(current)
         self.legacy,self.packet=legacy,packet
 
+    async def observe_candidate(self,packet):
+        event=self.candidate_live.push(packet)
+        if event is None:
+            return
+        heating,candidate=event
+        key="starts" if heating else "stops"
+        current={**self.candidates,key:(self.candidates[key]+[candidate])[-MAX_ROWS:]}
+        await self.candidate_store.async_save(export_rows(current))
+        self.candidates=current
+
     def summary(self):
         current=self.packet if self.source=="packet" else self.legacy
-        return {**summarize(current["starts"],current["stops"]),
+        return {**summarize(current["starts"],current["stops"]),**candidate_summary(self.candidates),
                 "hysteresis_command_start_count":current["command_starts"],
                 "hysteresis_command_stop_count":current["command_stops"],
                 "hysteresis_source":self.source,
