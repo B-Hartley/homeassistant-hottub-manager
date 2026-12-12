@@ -95,3 +95,7 @@ Install the matching component and card. Accepted planning mutations retire old 
 ## dev.39 physical lighting evidence
 
 Install the matching component and card. A full Home Assistant restart is required after replacing Python files; verify the running version sensor and planner snapshot, not merely the manifest. Spa Client dev4 adds the optional physical light channels; dev3 remains compatible with unknown readback. No lighting commands or new permissions. See [dev.39 preview notes](dev39-preview.md).
+
+## dev.40 bounded flash adapter
+
+This release packages the tested but unconnected flash transport, receipt journal and runner. There is no new lighting service or automatic callback, and no changes to your existing controls. See [dev.40 preview notes](dev40-preview.md). Spa Client dev4 supplies the optional physical light fields.

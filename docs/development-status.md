@@ -1,6 +1,6 @@
 # Current implementation status
 
-Reviewed **11 December 2026**, including the dev.26 target-program, maintenance, Telegram and Frigate evidence changes. Current packaged preview: **0.1.0-dev.39**. The earlier [first-release scope](design-review-2026-12-05.md) remains the product boundary; its baseline findings are not a current feature inventory.
+Reviewed **11 December 2026**, including the dev.26 target-program, maintenance, Telegram and Frigate evidence changes. Current packaged preview: **0.1.0-dev.40**. The earlier [first-release scope](design-review-2026-12-05.md) remains the product boundary; its baseline findings are not a current feature inventory.
 
 **Normal operation remains observation-only with editable planning state. The optional administrator-only supervised test is disabled by default; there is no automatic thermostat or lighting writer. The optional Telegram planner replies only to explicitly authorized requests; it is disabled by default.** An accepted booking, a feasible forecast or a passing diagnostic checklist does not authorize a physical command. Existing heating automations remain responsible for operation.
 
@@ -98,3 +98,7 @@ Completed canonical calendar records and consumed pulse markers are retired afte
 ## dev.39 physical light observation
 
 Optional Spa Client dev4 packet light fields preserve on/off/unknown, independent of optimistic setters. The administrator snapshot checks the existing light mapping against the same Spa Client entry/device and compares sampled physical and HA values. No authorization or light commands. Shared patio lighting should remain with one reviewed garden-light owner rather than competing timed off commands. See [dev.39 preview notes](dev39-preview.md). Import planner view at service setup and require a full HA restart after file replacement.
+
+## dev.40 bounded lighting adapter
+
+The dormant flash runner serializes one/two-flash requests, records durable event receipts and unresolved intent before transmission, checks current HA/physical/cache agreement and independently supplied authorization before each edge, and requires a later matching physical packet for each edge. On ambiguity or interruption it stops, retains pending intent and never blindly restores or replays. The HA bridge uses only the existing mapped, pinned Spa Client light service. No runtime, automatic callback, recovery-clear service or physical writer is registered. A reviewed lighting-specific ownership/authorization path and installed acceptance remain required. Shared patio requests must be coordinated by the existing garden owner. See [dev.40 preview notes](dev40-preview.md).
