@@ -1,5 +1,5 @@
 /* Hot Tub Manager advisory Lovelace card. No physical thermostat calls. */
-const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.40";
+const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.41";
 class HotTubManagerCard extends HTMLElement {
   constructor() {
     super();
@@ -335,6 +335,12 @@ class HotTubManagerCard extends HTMLElement {
       if(light){
         const statuses={not_mapped:"Not mapped",source_unverified:"Source not verified",packet_unavailable:"Packet unavailable",entity_unavailable:"Entity unavailable",sample_match:"Sample agrees with entity",sample_mismatch:"Sample differs from entity"};
         this.node("small","Mapped spa light: "+(statuses[light.status]||"Unknown")+" · channel "+(light.channel??"—")+" · physical "+lightLabel(light.physical)+" / HA "+lightLabel(light.reported)+" (observation only)",diagnostics,"muted");
+      }
+      const lighting=p.lighting_commissioning;
+      if(lighting){
+        this.node("small","Lighting commissioning: "+(lighting.state||"Unknown")+" · "+(lighting.enabled===true?"Test option enabled":"Test option disabled")+" (no automatic lighting)",diagnostics,"muted");
+        for(const blocker of lighting.blockers||[])this.node("small","Lighting: "+blocker,diagnostics,"muted");
+        if(lighting.pending_event)this.node("small","Unresolved light test — inspect and review before reloading; no automatic cleanup.",diagnostics,"error");
       }
       if(t.spa_water_sampling){
         const sampling={flow_sample:"Numeric water during settled flow",post_flow_report:"Changed water report shortly after settled flow",flow_settling:"Waiting for settled flow",idle_report_unverified:"Idle water report unverified",flow_unverified:"Flow unverified",flow_water_unknown:"Water unknown during flow",water_unknown:"Water unknown",circulation_not_reported:"Packet circulation not reported",inconsistent_packet:"Inconsistent packet",unavailable:"Unavailable"};
