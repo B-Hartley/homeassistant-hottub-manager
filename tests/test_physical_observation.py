@@ -46,3 +46,13 @@ class PhysicalTests(unittest.TestCase):
         self.assertIsNone(r["spa_physical_water"])
         self.assertIsNone(h.update(None,132,observe(None,132))["spa_last_reported_water"])
         self.assertIsNone(h.update(f,133,r)["spa_last_reported_water"])
+
+    def test_light_packet_state_requires_fresh_connected_compatible_frame(self):
+        f=replace(self.f,light1=True,light2=False)
+        r=observe(f,101)
+        self.assertIs(r["spa_physical_light1"],True)
+        self.assertIs(r["spa_physical_light2"],False)
+        for r in (observe(f,111),observe(replace(f,connected=False),101),observe(None,101),
+                  observe(replace(f,range_name="Low"),101)):
+            self.assertIsNone(r["spa_physical_light1"])
+            self.assertIsNone(r["spa_physical_light2"])
