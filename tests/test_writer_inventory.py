@@ -21,3 +21,36 @@ class InventoryTests(unittest.TestCase):
             inventory_options(["automation.writer"],1)
     def test_bounded_inventory(self):
         self.assertFalse(valid_inventory(["automation.a"+str(i) for i in range(101)]))
+
+    def test_writer_report_keeps_review_and_execution_separate(self):
+        from types import SimpleNamespace
+        from custom_components.hottub_manager.writer_inventory import writer_report
+        options={"commissioning_writers":["script.writer","automation.writer"],
+                 "commissioning_inventory_reviewed":True}
+        states={"automation.writer":SimpleNamespace(state="off",attributes={"current":0}),
+                "script.writer":SimpleNamespace(state="on",attributes={"current":1})}
+        report=writer_report(states,options)
+        self.assertTrue(report["reviewed"])
+        self.assertTrue(report["valid"])
+        self.assertTrue(report["writers"][0]["clear"])
+        self.assertFalse(report["writers"][1]["clear"])
+        self.assertEqual(report["blockers"],["script.writer: enabled or running"])
+        states["script.writer"].state="off"
+        states["script.writer"].attributes["current"]=False
+        self.assertIsNone(writer_report(states,options)["writers"][1]["current"])
+        states["script.writer"].attributes["current"]=0
+        self.assertEqual(writer_report(states,options)["blockers"],[])
+        options["commissioning_inventory_reviewed"]=False
+        self.assertEqual(writer_report(states,options)["blockers"],["Writer inventory not reviewed"])
+
+    def test_writer_report_never_accepts_missing_or_invalid_inventory(self):
+        from custom_components.hottub_manager.writer_inventory import writer_report
+        report=writer_report({},{"commissioning_inventory_reviewed":True,
+                                 "commissioning_writers":["automation.missing"]})
+        self.assertEqual(report["writers"][0]["state"],"unavailable")
+        self.assertFalse(report["writers"][0]["clear"])
+        self.assertEqual(report["blockers"],["automation.missing: unavailable"])
+        report=writer_report({},{"commissioning_inventory_reviewed":True,
+                                 "commissioning_writers":["climate.spa"]})
+        self.assertFalse(report["valid"])
+        self.assertEqual(report["writers"],[])
