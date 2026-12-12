@@ -5,6 +5,8 @@ Default is validation only. --apply changes that checkout, not a container.
 """
 import argparse
 import hashlib
+import json
+from math import isfinite
 from pathlib import Path
 import re
 
@@ -28,10 +30,86 @@ def replace(text,old,new):
         raise ValueError("Unexpected upstream source anchor: "+old[:60])
     return text.replace(old,new,1)
 
-def prepare(root,camera,model,zone):
+MAX_CONFIG_BYTES=4*1024*1024
+
+def validate_names(camera,model,zone):
     for value in (camera,model,zone):
         if not isinstance(value,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}",value):
             raise ValueError("Provide exact MQTT-safe camera/model/zone names")
+
+def object_at(data,*keys):
+    for key in keys:
+        if not isinstance(data,dict):
+            return {}
+        data=data.get(key)
+    return data if isinstance(data,dict) else {}
+
+def validate_configuration(config,camera,model,zone):
+    """Check resolved /api/config JSON; no credentials or raw config returned.
+
+    This is a static compatibility check, not a detector or frame acceptance
+    test. The current source patch intentionally targets one selected camera.
+    """
+    validate_names(camera,model,zone)
+    if not isinstance(config,dict):
+        raise ValueError("Expected resolved Frigate configuration JSON")
+    mqtt=object_at(config,"mqtt")
+    prefix=mqtt.get("topic_prefix")
+    if mqtt.get("enabled") is not True:
+        raise ValueError("Frigate MQTT must be explicitly enabled")
+    if not isinstance(prefix,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}(?:/[A-Za-z0-9_-]{1,80}){0,7}",prefix):
+        raise ValueError("Missing or unsupported MQTT topic prefix")
+    cameras=object_at(config,"cameras")
+    selected=object_at(cameras,camera)
+    if selected.get("enabled") is not True or object_at(selected,"detect").get("enabled") is not True:
+        raise ValueError("Selected camera and object detection must be enabled")
+    tracked=object_at(selected,"objects").get("track")
+    if not isinstance(tracked,list) or "person" not in tracked:
+        raise ValueError("Selected camera must track people")
+    # Frigate zone names may be reused across cameras; the ordinary HA zone
+    # occupancy can then aggregate a wider source than our one-camera feed.
+    owners=[name for name,item in cameras.items() if zone in object_at(item,"zones")]
+    if owners!=[camera]:
+        raise ValueError("Occupancy zone must belong uniquely to the selected camera")
+    z=object_at(selected,"zones",zone)
+    if z.get("enabled") is not True:
+        raise ValueError("Selected occupancy zone must be enabled")
+    objects=z.get("objects")
+    if not ((isinstance(objects,list) and (not objects or "person" in objects))
+            or isinstance(objects,str) and objects in ("","person")):
+        raise ValueError("Selected zone must permit person tracking")
+    m=object_at(config,"classification","custom",model)
+    if m.get("enabled") is not True:
+        raise ValueError("Selected classification model must be enabled")
+    state=object_at(m,"state_config")
+    if camera not in object_at(state,"cameras") or not object_at(state,"cameras",camera):
+        raise ValueError("Selected state classification must include the exact camera")
+    interval=state.get("interval")
+    if type(interval) is not int or not 1<=interval<=30:
+        raise ValueError("State classification requires a periodic interval of 1 to 30 seconds")
+    threshold=m.get("threshold")
+    if type(threshold) not in (int,float) or not isfinite(threshold) or not 0<threshold<=1:
+        raise ValueError("Selected classification threshold is invalid")
+    return {"status":"configuration_compatible","physical_acceptance":False,
+            "camera":camera,"model":model,"zone":zone,
+            "classification_interval_seconds":interval,
+            "classification_threshold":threshold,
+            "mqtt_topics":{"lid":f"{prefix}/{camera}/classification/{model}/htm_evidence",
+                           "people":f"{prefix}/{camera}/zone/{zone}/htm_evidence"}}
+
+def read_config_json(path):
+    try:
+        with path.open("rb") as stream:
+            raw=stream.read(MAX_CONFIG_BYTES+1)
+        if len(raw)>MAX_CONFIG_BYTES:
+            raise ValueError("Configuration JSON exceeds the size limit")
+        return json.loads(raw)
+    except (OSError,UnicodeError,json.JSONDecodeError,RecursionError):
+        # Do not display an exception containing raw configuration.
+        raise ValueError("Cannot read resolved Frigate configuration JSON") from None
+
+def prepare(root,camera,model,zone):
+    validate_names(camera,model,zone)
     src={}
     for path,expected in HASHES.items():
         data=(root/path).read_bytes()
@@ -114,13 +192,27 @@ def prepare(root,camera,model,zone):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("checkout",type=Path)
+    parser.add_argument("checkout",type=Path,nargs="?")
+    parser.add_argument("--config-json",type=Path,help="Private resolved Frigate /api/config JSON")
+    parser.add_argument("--check-config-only",action="store_true",help="Validate configuration and topics without a source checkout")
     parser.add_argument("--camera",required=True)
     parser.add_argument("--model",required=True)
     parser.add_argument("--zone",required=True)
     parser.add_argument("--apply",action="store_true")
     args=parser.parse_args()
-    changes=prepare(args.checkout,args.camera,args.model,args.zone)
+    if args.check_config_only and (args.config_json is None or args.apply):
+        parser.error("--check-config-only needs --config-json and cannot be combined with --apply")
+    if not args.check_config_only and args.checkout is None:
+        parser.error("A disposable source checkout is required")
+    try:
+        if args.config_json is not None:
+            report=validate_configuration(read_config_json(args.config_json),args.camera,args.model,args.zone)
+            print(json.dumps(report,indent=2,sort_keys=True))
+        if args.check_config_only:
+            return
+        changes=prepare(args.checkout,args.camera,args.model,args.zone)
+    except (ValueError,OSError) as err:
+        parser.error(str(err))
     for path,content in changes.items():
         if args.apply:
             (args.checkout/path).write_text(content)

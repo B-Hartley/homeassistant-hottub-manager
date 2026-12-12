@@ -4,13 +4,25 @@ The installed source version was identified as Frigate 0.18.2. Its ordinary stat
 
 The separate patch kit targets the exact upstream v0.18.2 source revision cfa08c56b23d23280c3d0a218e5a43182c97445b, with blob checks on all relevant files. It refuses modified versions. It adds optional evidence topics only for the explicitly chosen camera, classification model and zone, without altering ordinary topics, training behavior, configuration, or detector thresholds. State evidence carries the actual source frame timestamp through the classification queue, requires three consecutive high-confidence matching classifications with bounded gaps, emits unknown during re-verification, and resets on model reload. Occupancy evidence uses processed camera frames, enabled person tracking and a configured enabled zone. Stationary people count. Ambiguous or out-of-zone person candidates suppress a clear result rather than asserting absence. The timestamp must come from a readable current frame, not reception or publication. Missing, stale, out-of-order or disabled inputs never manufacture positive evidence. Neither output is proof of human presence/absence; actual detector/zone/lighting acceptance remains essential.
 
+## Private configuration preflight
+
+Before modifying a source checkout, export the resolved configuration JSON from the existing Frigate server's authenticated/local `/api/config` endpoint into a private temporary file. Use the resolved API response, not raw YAML (defaults and inherited settings must already be resolved). Keep this file local; it can contain sensitive connection information. Do not commit, upload or print the source configuration.
+
+Run the standard-library checker without cloning or changing Frigate:
+
+    python scripts/prepare_frigate_evidence.py --config-json ./private-config.json --check-config-only --camera CAMERA --model MODEL --zone ZONE
+
+The checker confirms enabled MQTT, exact case-sensitive camera/model/zone identities, enabled detection with person tracking, a unique zone owner, a state classifier on that camera, periodic classification every 1–30 seconds and a valid confidence threshold. It outputs only the selected names, timing/threshold settings and two exact MQTT topics (including the actual configured prefix). It deliberately rejects a shared zone or a camera/model mismatch because the current patch targets one camera. It does not prove source freshness, detector accuracy, configuration trust or physical acceptance.
+
+Pass the same `--config-json` option when validating and applying the patch to a disposable source checkout below. Any configuration error stops the preparation before writing source files. The exact source blob checks are still independent and mandatory. Remove the private JSON when finished; never include it in a patch, image build context or repository.
+
 ## Preparing a separate source build
 
 Use a disposable clean source checkout, not the running add-on or container filesystem:
 
     git clone --branch v0.18.2 https://github.com/blakeblackshear/frigate.git
-    python scripts/prepare_frigate_evidence.py ./frigate --camera CAMERA --model MODEL --zone ZONE
-    python scripts/prepare_frigate_evidence.py ./frigate --camera CAMERA --model MODEL --zone ZONE --apply
+    python scripts/prepare_frigate_evidence.py ./frigate --config-json ./private-config.json --camera CAMERA --model MODEL --zone ZONE
+    python scripts/prepare_frigate_evidence.py ./frigate --config-json ./private-config.json --camera CAMERA --model MODEL --zone ZONE --apply
 
 The first command after clone validates without editing. The second writes the four source files to that checkout. Exact names must match Frigate configuration and topic casing. A custom Frigate image/add-on build, normal Frigate test suite, restart and rollback to the existing image are separate deployment work. The source-contract CI verifies the pinned source anchors, compile compatibility and helper import, not a complete running Frigate instance. The patch is not part of the Manager installation ZIP and has not been applied to the live Frigate server.
 
