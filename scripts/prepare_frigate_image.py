@@ -47,7 +47,7 @@ def check(mode):
             raise SystemExit("Missing or non-regular source: "+name)
         data=path.read_bytes()
         if mode=="base":
-            actual=hashlib.sha1(f"blob {{len(data)}}\\\\0".replace("\\\\0","\\0").encode()+data).hexdigest()
+            actual=hashlib.sha1(f"blob {{len(data)}}".encode()+bytes((0,))+data).hexdigest()
         else:
             actual=hashlib.sha256(data).hexdigest()
         if actual!=expected:
