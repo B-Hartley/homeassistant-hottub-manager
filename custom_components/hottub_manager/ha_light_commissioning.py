@@ -52,14 +52,21 @@ def create_owner(hass,entry,grid_reader,is_open):
             return False
         started=monotonic()
         grid=await grid_reader()
+        if not await admin(actor):
+            return False
         grid=age_grid_sample(grid,started,monotonic())
         now=dt_util.now()
-        return (is_open() and await admin(actor)
-                and not preflight(hass.states,entry.options,dt_util.now())["blockers"]
+        return (is_open() and not preflight(hass.states,entry.options,now)["blockers"]
                 and not grid_blockers(hass.states,entry.options,now,grid_sample=grid))
+    def configuration():
+        return (source_config(entry),runtime_options(entry.options))
     def transport(actor):
+        pinned=configuration()
+        def guard():
+            return (is_open() and configuration()==pinned
+                    and not preflight(hass.states,entry.options,dt_util.now())["blockers"])
         return create_pinned_light_transport(hass,source_config(entry)["thermostat"],
-            entry.options.get("activity_bindings",{}).get("lights"),monotonic,Context(user_id=actor))
+            entry.options.get("activity_bindings",{}).get("lights"),monotonic,Context(user_id=actor),guard=guard)
     return LightCommissioning(FlashJournal(Store(hass,1,
         f"hottub_manager.{entry.entry_id}.lighting_flash")),transport,admin,evidence,
-        lambda:runtime_options(entry.options),monotonic,time)
+        configuration,monotonic,time)
