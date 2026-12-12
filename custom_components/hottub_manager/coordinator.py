@@ -275,7 +275,8 @@ class Observer(DataUpdateCoordinator):
             sample=None
             water=None
             heat_at=ready_by=None
-            reason="Water report may be held or unsettled; awaiting circulation evidence"
+            if session is not None:
+                reason="Water report may be held or unsettled; awaiting circulation evidence"
         validation_reading=None
         # Condition-only packets can bridge a cooling validation window, not
         # a learning episode or control decision. Endpoints still require
@@ -374,7 +375,10 @@ class Observer(DataUpdateCoordinator):
             advice["status"]="grid_blocked_or_unknown"
         if native_blocked:
             advice["status"]="native_mode_inhibited"
-        if (not planning_blocked and water is not None and ambient is not None and model["loss"] is not None
+        if not planning_blocked and session is None:
+            # No booking needs no temperature, model or tariff calculation.
+            advice=fallback(now,None,None,config["net_rate"],self.hass.config.time_zone,planning_events)
+        if (not planning_blocked and session is not None and water is not None and ambient is not None and model["loss"] is not None
                 and model["gain"] is not None and rate_source!="native_unavailable"
                 and (native_rates or (cheap is not None and standard is not None))
                 and power is not None and power>0 and 28<=water<=40):
@@ -406,6 +410,8 @@ class Observer(DataUpdateCoordinator):
             advice=fallback(now,session,water,config["net_rate"],self.hass.config.time_zone,planning_events)
             if session is not None and advice["status"]=="fallback_unavailable" and physical["spa_thermal_status"]=="packet_water_unknown":
                 advice={**advice,"status":"packet_water_unknown","method":None}
+            elif session is not None and advice["status"]=="fallback_unavailable" and held_water:
+                advice={**advice,"status":"water_measurement_uncertain","method":None}
         active=next((s for s in upcoming if s.start<=now<s.end),None)
         active_booking=bookings([active])[0] if active else None
         pulse,boost=temporary_flags(session_state,active_booking,now.timestamp(),occupied=activity==Activity.OCCUPIED,blocked=planning_blocked)
@@ -445,7 +451,10 @@ class Observer(DataUpdateCoordinator):
         estimated_low=cooling.get("estimated_water_low")
         if held_water:
             heat_at=ready_by=None
-            display_advice={"status":"water_measurement_uncertain","target":None,"cost":None,"heat_start":None}
+            # Temperature uncertainty must not erase an independent grid,
+            # pause, native-mode, no-booking or tariff-source status.
+            if session is not None and not planning_blocked and not session_state.paused and advice.get("status") in ("fallback_unavailable","water_measurement_uncertain","awaiting_calibration_or_tariffs","invalid_planning_inputs"):
+                display_advice={"status":"water_measurement_uncertain","target":None,"cost":None,"heat_start":None}
         if ((water is None or held_water) and session is not None and not planning_blocked
                 and not session_state.paused and estimated_low is not None):
             display_advice=fallback(now,session,estimated_low,config["net_rate"],
