@@ -99,3 +99,7 @@ Install the matching component and card. A full Home Assistant restart is requir
 ## dev.40 bounded flash adapter
 
 This release packages the tested but unconnected flash transport, receipt journal and runner. There is no new lighting service or automatic callback, and no changes to your existing controls. See [dev.40 preview notes](dev40-preview.md). Spa Client dev4 supplies the optional physical light fields.
+
+## dev.41 supervised light commissioning
+
+Separate opt-in, explicit administrator preparation and confirmed execution, with source-bound unresolved journal and no-write review. Keep disabled during ordinary observation. See [dev.41 preview notes](dev41-preview.md). Installed physical acceptance and automatic lighting remain outstanding.
