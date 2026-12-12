@@ -9,7 +9,7 @@ import json
 from .light_flash import LightTransport
 from .spa_frames import FrameProvider
 
-def create_light_transport(hass,registry,thermostat,light,frames,clock,context):
+def create_light_transport(hass,registry,thermostat,light,frames,clock,context,*,guard=lambda:True):
     if not isinstance(thermostat,str) or not thermostat.startswith("climate.") or not isinstance(light,str) or not light.startswith("light."):
         raise ValueError("Expected a mapped spa climate and light")
     if not isinstance(frames,FrameProvider) or frames.follow_replacements:
@@ -41,6 +41,9 @@ def create_light_transport(hass,registry,thermostat,light,frames,clock,context):
         check()
         return frame
     async def send(target):
+        if guard() is not True:
+            from .actuator import PreTransmissionRejected
+            raise PreTransmissionRejected("Lighting authorization changed")
         check()
         # Last synchronous check before entering HA's public light service.
         if reported() is not (not target):
@@ -58,9 +61,9 @@ def create_light_transport(hass,registry,thermostat,light,frames,clock,context):
     return transport
 
 
-def create_pinned_light_transport(hass,thermostat,light,clock,context):
+def create_pinned_light_transport(hass,thermostat,light,clock,context,*,guard=lambda:True):
     """Production factory binds frames to the same configured thermostat."""
     from homeassistant.helpers import entity_registry as er
     from .ha_spa_frames import create_frame_provider
     frames=create_frame_provider(hass,thermostat,follow_replacements=False)
-    return create_light_transport(hass,er.async_get(hass),thermostat,light,frames,clock,context)
+    return create_light_transport(hass,er.async_get(hass),thermostat,light,frames,clock,context,guard=guard)
