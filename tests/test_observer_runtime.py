@@ -536,3 +536,43 @@ class ObserverRuntimeTests(unittest.IsolatedAsyncioTestCase):
         await self.refresh(90)
         self.assertIsNone(self.observer.validator.packet.start)
         self.hass.services.async_call.assert_not_awaited()
+
+    async def test_natural_packet_switch_candidate_preserves_strict_cohort(self):
+        self.client.raw.update(water=37.5,heating=False,native_mode="ready",
+                               pump1="Off",pump2="Off",circulation=False)
+        for t in range(0,301,30):
+            result=await self.refresh(t)
+            self.assertEqual(result["switch_candidate_start_count"],0)
+        self.client.raw.update(circulation=True,heating=True,water=37.5)
+        result=await self.refresh(330)
+        self.assertEqual(result["switch_candidate_start_count"],0)
+        result=await self.refresh(360)
+        self.assertEqual(result["switch_candidate_start_count"],1)
+        self.assertEqual(result["switch_candidate_start_offset"],1.0)
+        self.assertEqual(result["switch_candidate_start_lag"],30)
+        self.assertEqual(result["hysteresis_start_count"],0)
+        self.assertEqual(result["hysteresis_status"],"insufficient_evidence")
+        self.assertIn("thermostat_switching",result["commissioning_blockers"])
+        rows=self.hass.storage["hottub_manager.manager.switching_candidates"]
+        self.assertEqual(len(rows["starts"]),1)
+        restored=type(self.observer.hysteresis)(self.hass,"manager")
+        await restored.load()
+        self.assertEqual(restored.summary()["switch_candidate_start_count"],1)
+        self.assertEqual(restored.summary()["hysteresis_start_count"],0)
+        self.assertIsNone(restored.candidate_live.last)
+        self.hass.services.async_call.assert_not_awaited()
+
+    async def test_switch_candidate_occupancy_breaks_pending_observation(self):
+        self.client.raw.update(water=37.5,heating=False,native_mode="ready",
+                               pump1="Off",pump2="Off",circulation=False)
+        for t in range(0,301,30):
+            await self.refresh(t)
+        self.client.raw.update(circulation=True,heating=True)
+        await self.refresh(330)
+        self.hass.states["binary_sensor.people"].state="on"
+        result=await self.refresh(360)
+        self.assertEqual(result["switch_candidate_start_count"],0)
+        self.assertIsNone(self.observer.hysteresis.candidate_live.pending)
+        self.hass.states["binary_sensor.people"].state="off"
+        result=await self.refresh(390)
+        self.assertEqual(result["switch_candidate_start_count"],0)

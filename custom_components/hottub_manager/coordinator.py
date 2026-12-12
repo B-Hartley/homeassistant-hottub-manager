@@ -36,6 +36,7 @@ from .commissioning import readiness
 from .version import VERSION
 from .hysteresis_store import HysteresisStore
 from .hysteresis_learning import Observation
+from .switching_candidates import Packet as SwitchingPacket
 from .session_store import SessionStore
 from .maintenance import MaintenanceLog
 from homeassistant.helpers.storage import Store
@@ -338,6 +339,22 @@ class Observer(DataUpdateCoordinator):
                 and water is not None and heating is not None):
             observation=Observation(now.timestamp(),water,physical["spa_physical_target"],heating)
         await self.hysteresis.observe(observation,source=physical["spa_thermal_source"])
+        # Track physical heater/setpoint continuity through idle water gaps
+        # separately from the existing stricter thermostat-learning cohort.
+        candidate_packet=None
+        if (config.get("learn_from_mode") is True and frame is not None
+                and physical["spa_status"]=="fresh_high_range"
+                and physical["spa_target_agreement"]=="match"
+                and physical["spa_thermal_source"]=="packet"
+                and physical["spa_native_mode"]=="ready"
+                and type(frame.circulation) is bool and type(heating) is bool
+                and signals.lid=="closed" and signals.jets is False and signals.people is False
+                and physical["spa_physical_pump1"]=="Off" and physical["spa_physical_pump2"]=="Off"
+                and not grid_blocked and grid.outage=="clear"
+                and (grid.power_down=="clear" or native_clear)):
+            measured=water if physical["spa_water_sampling"] in ("flow_sample","post_flow_report") else None
+            candidate_packet=SwitchingPacket(frame.received,frame.sequence,frame.target,heating,measured)
+        await self.hysteresis.observe_candidate(candidate_packet)
         blockers=[]
         if grid.outage in ("active","unknown"): blockers.append("outage_"+grid.outage)
         if grid.power_down in ("active","unknown"): blockers.append("power_down_"+grid.power_down)
