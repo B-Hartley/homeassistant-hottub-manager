@@ -131,8 +131,9 @@ class ControllerOwner:
                 return result if enabled() else None
             observer=getattr(self.entry,"runtime_data",None)
             program_reader=getattr(observer,"current_target_program",None)
+            program_current=getattr(observer,"target_program_is_current",None)
             self.runtime=ControllerRuntime(transport,self.journal,gate,evidence,monotonic,
-                                           program_reader=program_reader)
+                                           program_reader=program_reader,program_current=program_current)
             return self.runtime
 
     async def supervised_action(self,actor,command,**data):

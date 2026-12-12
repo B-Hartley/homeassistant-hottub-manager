@@ -12,6 +12,17 @@ def number(v,lo,hi):
 def setpoint(v):
     return number(v,28,40) and abs(v*2-round(v*2))<1e-6
 
+def is_setback(reason,before,target):
+    """Only removal of thermostat demand can bypass numeric water evidence.
+
+    This describes the objective, never permission or ownership. The runtime
+    must still own the exact physical baseline and every command must have
+    fresh High-range Ready readback, source identity and current authorization.
+    """
+    return (isinstance(reason,str) and reason in STANDBY_REASONS
+            and setpoint(before) and setpoint(target) and target==28
+            and target<=before)
+
 @dataclass(frozen=True)
 class TargetProgram:
     source: str
@@ -23,6 +34,11 @@ class TargetProgram:
     session_revision: int
     booking: str|None
 
+    @property
+    def requires_thermal(self):
+        """Heating objectives need numeric packet water and heater evidence."""
+        return not is_setback(self.reason,self.before,self.target)
+
     def usable(self,now):
         return (isinstance(self.source,str) and self.source.startswith("climate.")
                 and type(now) in (int,float) and type(self.observed) in (int,float)
@@ -31,7 +47,8 @@ class TargetProgram:
                 and isinstance(self.reason,str) and self.reason in REASONS
                 and type(self.schedule_revision) is int and self.schedule_revision>=0
                 and type(self.session_revision) is int and self.session_revision>=0
-                and (self.reason not in STANDBY_REASONS or self.target==28)
+                and (self.reason not in STANDBY_REASONS
+                     or is_setback(self.reason,self.before,self.target))
                 and (self.reason not in ("authorized_session","planned_preheat")
                      or isinstance(self.booking,str) and bool(self.booking)))
 
@@ -39,15 +56,20 @@ def build_program(shadow,physical,*,source,observed,now,schedule_revision,
                   session_revision,booking,active_target,advice):
     if (physical.get("spa_status")!="fresh_high_range"
             or physical.get("spa_target_agreement")!="match"
-            or physical.get("spa_native_mode")!="ready"
-            or physical.get("spa_thermal_source")!="packet"
-            or not number(physical.get("spa_physical_water"),20,42)
-            or type(physical.get("spa_physical_heating")) is not bool):
+            or physical.get("spa_native_mode")!="ready"):
         return None,"physical_evidence"
     if shadow.comparison not in ("match","would_change") or shadow.target is None:
         return None,"shadow_withheld"
     if shadow.reason not in REASONS:
         return None,"unsupported_temporary_objective"
+    # Native idle packets can omit numeric water. A confirmed non-increasing
+    # standby command removes an already-owned demand without estimating water
+    # temperature. Do not extend this exception to any heating objective.
+    if (not is_setback(shadow.reason,physical.get("spa_physical_target"),shadow.target)
+            and (physical.get("spa_thermal_source")!="packet"
+                 or not number(physical.get("spa_physical_water"),20,42)
+                 or type(physical.get("spa_physical_heating")) is not bool)):
+        return None,"physical_evidence"
     if (shadow.reason in ("planned_preheat","authorized_session")
             and physical.get("spa_water_report_may_be_held") is True):
         return None,"water_measurement_uncertain"

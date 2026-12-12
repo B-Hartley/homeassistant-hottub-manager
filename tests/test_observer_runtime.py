@@ -303,12 +303,42 @@ class ObserverRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["target_program_status"],"candidate")
         program=await self.observer.current_target_program()
         self.assertIsNotNone(program)
+        self.assertTrue(self.observer.target_program_is_current(program))
         self.assertEqual((program.before,program.target,program.reason),(38.5,28,"manual_finish_or_pause"))
         self.entry.options["schedule_revision"]=1
         self.assertIsNone(await self.observer.current_target_program())
+        self.assertFalse(self.observer.target_program_is_current(program))
         self.entry.options["schedule_revision"]=0
         self.mono+=46
         self.assertIsNone(await self.observer.current_target_program())
+        self.hass.services.async_call.assert_not_awaited()
+
+    async def test_final_program_check_rejects_changed_sessions_options_or_observer(self):
+        from dataclasses import replace
+        from custom_components.hottub_manager.session_state import State
+        self.observer.session_store.state=State(paused=True)
+        self.client.raw.update(water=37.5,heating=False,native_mode="ready",pump1="Off",pump2="Off")
+        await self.refresh()
+        program=await self.observer.current_target_program()
+        self.assertTrue(self.observer.target_program_is_current(program))
+        original=self.observer.session_store.state
+        self.observer.session_store.state=replace(original,revision=1)
+        self.assertFalse(self.observer.target_program_is_current(program))
+        self.observer.session_store.state=original
+        self.entry.options["net_rate"]=3
+        self.assertFalse(self.observer.target_program_is_current(program))
+        del self.entry.options["net_rate"]
+        self.observer.session_store.save_uncertain=True
+        self.assertFalse(self.observer.target_program_is_current(program))
+        self.observer.session_store.save_uncertain=False
+        self.observer.target_program=replace(program,observed=program.observed+1)
+        self.assertFalse(self.observer.target_program_is_current(program))
+        self.observer.target_program=None
+        self.assertFalse(self.observer.target_program_is_current(program))
+        self.observer.target_program=program
+        self.assertTrue(self.observer.target_program_is_current(program))
+        self.observer.begin_shutdown()
+        self.assertFalse(self.observer.target_program_is_current(program))
         self.hass.services.async_call.assert_not_awaited()
 
     async def test_observer_breaks_program_on_source_fault(self):
@@ -320,6 +350,18 @@ class ObserverRuntimeTests(unittest.IsolatedAsyncioTestCase):
         result=await self.refresh(30,fault="stale")
         self.assertEqual(result["target_program_status"],"physical_evidence")
         self.assertIsNone(await self.observer.current_target_program())
+
+    async def test_pause_has_only_a_nonincreasing_standby_program_with_unknown_water(self):
+        from custom_components.hottub_manager.session_state import State
+        self.observer.session_store.state=State(paused=True)
+        self.client.raw.update(water=None,heating=None,native_mode="ready",pump1="Off",pump2="Off")
+        result=await self.refresh(water=None)
+        self.assertEqual(result["target_program_status"],"candidate")
+        program=await self.observer.current_target_program()
+        self.assertEqual((program.before,program.target,program.reason),(38.5,28,"manual_finish_or_pause"))
+        self.assertFalse(program.requires_thermal)
+        self.assertIsNone(result["water"])
+        self.hass.services.async_call.assert_not_awaited()
 
 
     async def test_telegram_mutations_use_actual_planner_and_receipts(self):
@@ -595,8 +637,11 @@ class ObserverRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.client.raw["water"]=None
         result=await self.refresh(30)
         self.assertEqual(result["tariff_status"],"no_booking")
-        self.assertEqual(result["target_program_status"],"physical_evidence")
-        self.assertIsNone(await self.observer.current_target_program())
+        self.assertEqual(result["target_program_status"],"candidate")
+        program=await self.observer.current_target_program()
+        self.assertEqual((program.target,program.reason),(28,"standby"))
+        self.assertFalse(program.requires_thermal)
+        self.hass.services.async_call.assert_not_awaited()
 
     async def test_water_uncertainty_does_not_hide_grid_pause_or_native_mode(self):
         from custom_components.hottub_manager.schedule import Occurrence
