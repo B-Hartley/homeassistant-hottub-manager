@@ -183,10 +183,32 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         registry=NS(async_get={"climate.spa":climate,"light.spa":light}.get)
         hass=NS(states={"light.spa":NS(state="off")},services=NS(async_call=AsyncMock()))
         context=object()
-        transport=create_light_transport(hass,registry,"climate.spa","light.spa",self.frames,lambda:self.now,context)
+        from custom_components.hottub_manager.spa_frames import provider
+        client=NS(get_control_status_snapshot=lambda:{"sequence":1,"received":99,"target":38.5,
+            "minimum":26.5,"maximum":40,"connected":True,"scale":"Celsius","range_name":"High",
+            "pump1":"Off","pump2":"Off","native_mode":"ready","light1":False},get_light=lambda _:False)
+        selected=[client]
+        frames=provider(lambda:selected[0])
+        transport=create_light_transport(hass,registry,"climate.spa","light.spa",frames,lambda:self.now,context)
         await transport.edge(False,True)
         hass.services.async_call.assert_awaited_once_with("light","turn_on",{"entity_id":"light.spa"},blocking=True,context=context)
         light.unique_id="spa#light_2"
         with self.assertRaises(PreTransmissionRejected):
             await transport.edge(False,True)
         self.assertEqual(hass.services.async_call.await_count,1)
+        light.unique_id="spa#light_1"
+        client.get_light=lambda _:True
+        with self.assertRaises(ValueError):
+            await transport.edge(False,True)
+        self.assertEqual(hass.services.async_call.await_count,1)
+        client.get_light=lambda _:False
+        selected[0]=NS(get_control_status_snapshot=client.get_control_status_snapshot,get_light=client.get_light)
+        with self.assertRaises(PreTransmissionRejected):
+            await transport.edge(False,True)
+        self.assertEqual(hass.services.async_call.await_count,1)
+
+    async def test_following_provider_not_accepted_for_commands(self):
+        from custom_components.hottub_manager.spa_frames import provider
+        with self.assertRaisesRegex(ValueError,"pinned"):
+            create_light_transport(None,None,"climate.spa","light.spa",
+                provider(lambda:None,follow_replacements=True),lambda:100,None)
