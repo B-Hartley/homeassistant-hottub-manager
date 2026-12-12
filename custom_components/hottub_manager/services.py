@@ -23,6 +23,15 @@ SCHEMA=vol.Schema({
     vol.Optional("schedule_revision"):vol.All(int,vol.Range(min=0)),
 })
 
+def loaded_observer(entry):
+    """A failed unload can leave HA's entry marked loaded after revocation."""
+    if entry is None or entry.domain!=DOMAIN or entry.state!=ConfigEntryState.LOADED:
+        raise HomeAssistantError("Hot Tub Manager entry is not loaded")
+    observer=getattr(entry,"runtime_data",None)
+    if observer is None or getattr(observer,"closed",False):
+        raise HomeAssistantError("Hot Tub Manager is unloading; reload before making changes")
+    return observer
+
 def register(hass):
     from .ha_supervised_evidence import administrator
     async def supervised_test(call):
@@ -31,9 +40,8 @@ def register(hass):
             raise Unauthorized()
         data=dict(call.data)
         entry=hass.config_entries.async_get_entry(data.pop("entry_id"))
-        if entry is None or entry.domain!=DOMAIN or entry.state!=ConfigEntryState.LOADED:
-            raise HomeAssistantError("Hot Tub Manager entry is not loaded")
-        owner=getattr(entry.runtime_data,"controller_owner",None)
+        observer=loaded_observer(entry)
+        owner=getattr(observer,"controller_owner",None)
         if owner is None:
             raise HomeAssistantError("Controller unavailable")
         command=data.pop("command")
@@ -60,9 +68,8 @@ def register(hass):
             raise Unauthorized()
         data=dict(call.data)
         entry=hass.config_entries.async_get_entry(data.pop("entry_id"))
-        if entry is None or entry.domain!=DOMAIN or entry.state!=ConfigEntryState.LOADED:
-            raise HomeAssistantError("Hot Tub Manager entry is not loaded")
-        owner=getattr(entry.runtime_data,"controller_owner",None)
+        observer=loaded_observer(entry)
+        owner=getattr(observer,"controller_owner",None)
         if owner is None:
             raise HomeAssistantError("Controller unavailable")
         command=data.pop("command")
@@ -87,10 +94,9 @@ def register(hass):
             raise Unauthorized()
         data=dict(call.data)
         entry=hass.config_entries.async_get_entry(data.pop("entry_id"))
-        if entry is None or entry.domain!=DOMAIN or entry.state!=ConfigEntryState.LOADED:
-            raise HomeAssistantError("Hot Tub Manager entry is not loaded")
+        observer=loaded_observer(entry)
         try:
-            return await entry.runtime_data.maintenance_command(**data)
+            return await observer.maintenance_command(**data)
         except (ValueError,RuntimeError,OSError,KeyError) as err:
             raise HomeAssistantError(str(err)) from err
     hass.services.async_register(DOMAIN,"maintenance_command",maintenance_command,
@@ -104,11 +110,10 @@ def register(hass):
         if not await administrator(hass,call.context.user_id):
             raise Unauthorized()
         entry=hass.config_entries.async_get_entry(call.data["entry_id"])
-        if entry is None or entry.domain!=DOMAIN or entry.state!=ConfigEntryState.LOADED:
-            raise HomeAssistantError("Hot Tub Manager entry is not loaded")
+        observer=loaded_observer(entry)
         from .recorder_import import import_history
         try:
-            return await import_history(hass,entry.runtime_data,call.data["days"],call.data["replace_existing"],
+            return await import_history(hass,observer,call.data["days"],call.data["replace_existing"],
                                         dry_run=call.data["dry_run"])
         except (ValueError,RuntimeError) as err:
             raise HomeAssistantError(str(err)) from err
@@ -124,11 +129,10 @@ def register(hass):
             raise Unauthorized()
         data=dict(call.data)
         entry=hass.config_entries.async_get_entry(data.pop("entry_id"))
-        if entry is None or entry.domain!=DOMAIN or entry.state!=ConfigEntryState.LOADED:
-            raise HomeAssistantError("Hot Tub Manager entry is not loaded")
+        observer=loaded_observer(entry)
         try:
-            await entry.runtime_data.schedule_edit(**data)
-        except (ValueError,TypeError,KeyError) as err:
+            await observer.schedule_edit(**data)
+        except (ValueError,TypeError,KeyError,RuntimeError,OSError) as err:
             raise HomeAssistantError(str(err)) from err
         return {"revision":entry.options["schedule_revision"]}
     hass.services.async_register(DOMAIN,"schedule_edit",schedule_edit,
@@ -150,10 +154,8 @@ def register(hass):
             if len(loaded)!=1:
                 raise HomeAssistantError("Specify entry_id when there is not exactly one loaded Hot Tub Manager")
             entry=loaded[0]
-        if entry is None or entry.domain!=DOMAIN or entry.state!=ConfigEntryState.LOADED:
-            raise HomeAssistantError("Hot Tub Manager entry is not loaded")
+        observer=loaded_observer(entry)
         from homeassistant.util import dt as dt_util
-        observer=entry.runtime_data
         try:
             result=snapshot(observer.settings,observer.session_store.state,dt_util.now(),
                             hass.config.time_zone,source_config(entry)["finish_threshold"],40)
@@ -191,8 +193,7 @@ def register(hass):
             raise Unauthorized()
         data=dict(call.data)
         entry=hass.config_entries.async_get_entry(data.pop("entry_id"))
-        if entry is None or entry.domain!=DOMAIN or entry.state!=ConfigEntryState.LOADED:
-            raise HomeAssistantError("Hot Tub Manager entry is not loaded")
+        observer=loaded_observer(entry)
         command=data.pop("command")
         revision=data.pop("revision")
         if command in ("use_now","ready_by"):
@@ -225,8 +226,8 @@ def register(hass):
                 raise ValueError("Unexpected booking time")
             if command in ("cancel_booking","restore_booking") and ("target" in data or "minutes" in data):
                 raise ValueError("Cancel/restore does not accept temperature or duration")
-            await entry.runtime_data.session_command(command,revision,**data)
-        except (ValueError,KeyError,TypeError) as err:
+            await observer.session_command(command,revision,**data)
+        except (ValueError,KeyError,TypeError,RuntimeError,OSError) as err:
             raise HomeAssistantError(str(err)) from err
-        return {"revision":entry.runtime_data.session_store.state.revision}
+        return {"revision":observer.session_store.state.revision}
     hass.services.async_register(DOMAIN,"session_command",handle,schema=SCHEMA,supports_response=SupportsResponse.OPTIONAL)

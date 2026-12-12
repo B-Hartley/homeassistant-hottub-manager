@@ -33,6 +33,22 @@ class ControllerRuntime:
         self.automatic_baseline=None
         self.supervised_pass=None
 
+    def revoke(self):
+        """Invalidate pending and in-flight permission before waiting for locks."""
+        self.generation+=1
+        self.supervised.permit=None
+        self._revoke_automatic()
+
+    def transmission_current(self):
+        """Synchronous final-boundary check; independent evidence is checked earlier."""
+        if self.closed or self.active_generation is None or self.active_generation!=self.generation:
+            return False
+        if self.automatic_program is not None:
+            return (self.automatic_baseline==self.automatic_program.before
+                    and self.automatic_program.usable(self.clock()))
+        permit=self.supervised.executing
+        return permit is not None and self.clock()<permit.expires
+
     async def _program(self):
         try:
             p=await self.program_reader() if self.program_reader is not None else None
@@ -188,8 +204,7 @@ class ControllerRuntime:
 
     async def cancel(self):
         # Revoke an in-flight authorization before waiting for its lock.
-        self.generation+=1
-        self._revoke_automatic()
+        self.revoke()
         async with self.lock:
             await self.supervised.cancel()
 
@@ -216,7 +231,6 @@ class ControllerRuntime:
 
     async def close(self):
         self.closed=True
-        self.generation+=1
-        self._revoke_automatic()
+        self.revoke()
         async with self.lock:
             await self.supervised.cancel()

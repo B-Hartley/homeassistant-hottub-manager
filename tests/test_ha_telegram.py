@@ -131,6 +131,15 @@ class HAAdapterTests(unittest.IsolatedAsyncioTestCase):
         await close
         self.runtime.send_message.assert_not_awaited()
         self.observer.async_request_refresh.assert_not_awaited()
+
+    async def test_observer_retirement_revokes_bot_before_adapter_cleanup(self):
+        self.adapter.reconcile()
+        self.observer.closed=True
+        self.send()
+        await self.drain()
+        self.observer.telegram_command.assert_not_awaited()
+        self.runtime.send_message.assert_not_awaited()
+        await self.adapter.close()
     async def test_uncertain_save_never_claims_success_or_retries(self):
         self.adapter.reconcile()
         self.observer.telegram_command.side_effect=OSError("ambiguous")

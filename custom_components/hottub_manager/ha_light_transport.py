@@ -6,6 +6,7 @@ or automatic callbacks instantiate this bridge.
 """
 import hashlib
 import json
+from .actuator import PreTransmissionRejected
 from .light_flash import LightTransport
 from .spa_frames import FrameProvider
 
@@ -41,19 +42,25 @@ def create_light_transport(hass,registry,thermostat,light,frames,clock,context,*
         check()
         return frame
     async def send(target):
-        if guard() is not True:
-            from .actuator import PreTransmissionRejected
-            raise PreTransmissionRejected("Lighting authorization changed")
-        check()
-        # Last synchronous check before entering HA's public light service.
-        if reported() is not (not target):
-            raise ValueError("Light state changed")
-        client=frames.resolve()
-        if client is None or client is not frames.identity:
-            raise ValueError("Spa Client replaced")
-        getter=getattr(client,"get_light",None)
-        if not callable(getter) or getter(pinned[-1]) is not (not target):
-            raise ValueError("Spa Client toggle cache does not agree with the physical precondition")
+        # These checks are synchronous and precede the only service call.
+        # Failure proves that this edge was not sent, so an untouched event
+        # can be consumed without leaving a false uncertain-write recovery.
+        try:
+            if guard() is not True:
+                raise ValueError("Lighting authorization changed")
+            check()
+            if reported() is not (not target):
+                raise ValueError("Light state changed")
+            client=frames.resolve()
+            if client is None or client is not frames.identity:
+                raise ValueError("Spa Client replaced")
+            getter=getattr(client,"get_light",None)
+            if not callable(getter) or getter(pinned[-1]) is not (not target):
+                raise ValueError("Spa Client toggle cache does not agree with the physical precondition")
+        except Exception as exc:
+            raise PreTransmissionRejected("Light precondition changed before transmission") from exc
+        # Once the public service is entered, a failure may follow a real
+        # device write and must retain unresolved intent for review.
         await hass.services.async_call("light","turn_on" if target else "turn_off",
                                        {"entity_id":light},blocking=True,context=context)
     transport=LightTransport(checked_frames,reported,send,clock,pinned[-1])

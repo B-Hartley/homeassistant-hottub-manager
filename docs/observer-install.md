@@ -103,3 +103,9 @@ This release packages the tested but unconnected flash transport, receipt journa
 ## dev.41 supervised light commissioning
 
 Separate opt-in, explicit administrator preparation and confirmed execution, with source-bound unresolved journal and no-write review. Keep disabled during ordinary observation. See [dev.41 preview notes](dev41-preview.md). Installed physical acceptance and automatic lighting remain outstanding.
+
+## dev.42 recovery and reload reliability
+
+Install the component and its matching bundled card, restart Home Assistant, and verify runtime version **0.1.0-dev.42**. Spa Client **3.7.1.dev4** remains compatible; this Manager update does not require a new Spa Client build. Existing planning and calibration stores need no conversion. Newly pending thermostat commands contain a source identity; a pending record from an older version without that identity remains blocked for manual assessment. Do not delete or reassign uncertain intent to another spa. An empty/completed actuator journal upgrades normally.
+
+Reload now rejects stale or queued planner changes and waits for accepted saves before replacing the observer. Late history-query results are rejected after retirement. The 24-hour forecast window is explained explicitly for later bookings. Default observation and supervised opt-ins are unchanged; keep the existing heating and lighting controllers responsible until the reviewed handover. See [dev.42 preview notes](dev42-preview.md).

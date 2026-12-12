@@ -1,5 +1,6 @@
 """Read-only observer; deliberately contains no actuator."""
 from datetime import timedelta, timezone
+from contextlib import contextmanager
 from .episode_collection import Collector, Sample
 from .calibration_store import Calibration
 from .thermal import ThermalModel
@@ -64,6 +65,10 @@ class Observer(DataUpdateCoordinator):
         super().__init__(hass, _LOGGER, name="Hot Tub Manager", config_entry=entry,
                          update_interval=timedelta(seconds=30))
         self.entry=entry
+        self.closed=False
+        self._operations=0
+        self._operations_drained=asyncio.Event()
+        self._operations_drained.set()
         self.target_program=None
         self.last_packet_water=LastPacketWater()
         self.native_heater_action_seen=False
@@ -92,6 +97,33 @@ class Observer(DataUpdateCoordinator):
         self.settings=entry.options.get("schedule",default_settings(source_config(entry)["normal_target"]))
         validate_settings(self.settings,source_config(entry)["finish_threshold"],40,hass.config.time_zone)
 
+    def ensure_active(self):
+        if self.closed:
+            raise ValueError("Hot Tub Manager is unloading; reload before making changes")
+
+    @contextmanager
+    def operation(self):
+        """Let accepted durable work finish before a replacement loads its stores."""
+        self.ensure_active()
+        self._operations+=1
+        self._operations_drained.clear()
+        try:
+            yield
+        finally:
+            self._operations-=1
+            if not self._operations:
+                self._operations_drained.set()
+
+    def begin_shutdown(self):
+        """Revoke new work immediately, before waiting for any optional adapter."""
+        self.closed=True
+        self.target_program=None
+
+    async def async_shutdown(self):
+        self.begin_shutdown()
+        await super().async_shutdown()
+        await self._operations_drained.wait()
+
     async def _async_setup(self):
         await self.calibration.load()
         await self.validator.load()
@@ -109,55 +141,66 @@ class Observer(DataUpdateCoordinator):
         return expand(self.settings,first,14,*args)+expand(self.settings,first+timedelta(days=14),3,*args)
 
     async def telegram_command(self,event,allowed,current):
-        from .telegram_status import status
-        from .telegram_dispatch import Outcome
-        async with self.mutation_lock:
-            if not current() or runtime_options(self.entry.options)!=self.loaded_runtime_options:
-                return Outcome("unauthorized_or_stale"),""
-            now=dt_util.now()
-            config=source_config(self.entry)
-            recurring=bookings(self.recurring(now))
-            outcome=await self.session_store.telegram(recurring,event,allowed,now,
-                self.hass.config.time_zone,minimum=config["finish_threshold"],normal_target=config["normal_target"])
-            message=status(self.session_store.state,recurring,now,self.hass.config.time_zone,
-                self.data or {},available=self.last_update_success)
-            if outcome.status=="accepted":
-                message="Recorded in the planner. Existing heating controls remain in charge.\n"+message
-            return outcome,message
+        with self.operation():
+            from .telegram_status import status
+            from .telegram_dispatch import Outcome
+            async with self.mutation_lock:
+                if self.closed or not current() or runtime_options(self.entry.options)!=self.loaded_runtime_options:
+                    return Outcome("unauthorized_or_stale"),""
+                now=dt_util.now()
+                config=source_config(self.entry)
+                recurring=bookings(self.recurring(now))
+                outcome=await self.session_store.telegram(recurring,event,allowed,now,
+                    self.hass.config.time_zone,minimum=config["finish_threshold"],normal_target=config["normal_target"])
+                message=status(self.session_store.state,recurring,now,self.hass.config.time_zone,
+                    self.data or {},available=self.last_update_success)
+                if outcome.status=="accepted":
+                    message="Recorded in the planner. Existing heating controls remain in charge.\n"+message
+                return outcome,message
 
     async def maintenance_snapshot(self):
-        async with self.mutation_lock:
-            return await self.maintenance.snapshot(self.hass.states,self.entry.options,
-                dt_util.now().timestamp(),self.session_store.state.chlorine_added_at)
+        with self.operation():
+            async with self.mutation_lock:
+                self.ensure_active()
+                return await self.maintenance.snapshot(self.hass.states,self.entry.options,
+                    dt_util.now().timestamp(),self.session_store.state.chlorine_added_at)
 
     async def maintenance_command(self,**data):
-        async with self.mutation_lock:
-            if runtime_options(self.entry.options)!=self.loaded_runtime_options:
-                raise ValueError("Maintenance configuration changed; reload the integration")
-            return await self.maintenance.command(self.hass.states,self.entry.options,
-                dt_util.now().timestamp(),self.session_store.state.chlorine_added_at,**data)
+        with self.operation():
+            async with self.mutation_lock:
+                self.ensure_active()
+                if runtime_options(self.entry.options)!=self.loaded_runtime_options:
+                    raise ValueError("Maintenance configuration changed; reload the integration")
+                return await self.maintenance.command(self.hass.states,self.entry.options,
+                    dt_util.now().timestamp(),self.session_store.state.chlorine_added_at,**data)
 
     async def schedule_edit(self,scope,day,index,patch,revision):
-        async with self.mutation_lock:
-            options=dict(self.entry.options)
-            if revision!=options.get("schedule_revision",0):
-                raise ValueError("Stale schedule revision")
-            now=dt_util.now()
-            minimum=source_config(self.entry)["finish_threshold"]
-            zone=self.hass.config.time_zone
-            updated=edit(self.settings,scope,day,index,patch,minimum,40,zone,now=now)
-            validate_live(updated,self.session_store.state,now,zone,minimum,40)
-            # No await between revision check and options update.
-            self.hass.config_entries.async_update_entry(self.entry,options={**options,"schedule":updated,"schedule_revision":revision+1})
-            self.settings=updated
-        await self.async_request_refresh()
+        with self.operation():
+            async with self.mutation_lock:
+                self.ensure_active()
+                options=dict(self.entry.options)
+                if revision!=options.get("schedule_revision",0):
+                    raise ValueError("Stale schedule revision")
+                now=dt_util.now()
+                minimum=source_config(self.entry)["finish_threshold"]
+                zone=self.hass.config.time_zone
+                updated=edit(self.settings,scope,day,index,patch,minimum,40,zone,now=now)
+                validate_live(updated,self.session_store.state,now,zone,minimum,40)
+                # No await between revision check and options update.
+                self.hass.config_entries.async_update_entry(self.entry,options={**options,"schedule":updated,"schedule_revision":revision+1})
+                self.settings=updated
+            if not self.closed:
+                await self.async_request_refresh()
 
     async def session_command(self,command,revision,**args):
-        async with self.mutation_lock:
-            await self._session_command_locked(command,revision,**args)
-        await self.async_request_refresh()
+        with self.operation():
+            async with self.mutation_lock:
+                await self._session_command_locked(command,revision,**args)
+            if not self.closed:
+                await self.async_request_refresh()
 
     async def _session_command_locked(self,command,revision,*,schedule_revision=None,**args):
+        self.ensure_active()
         if (schedule_revision is not None and (type(schedule_revision) is not int
                 or schedule_revision!=self.entry.options.get("schedule_revision",0))):
             raise ValueError("Stale schedule revision; refresh the planner")
@@ -169,6 +212,8 @@ class Observer(DataUpdateCoordinator):
     async def _automatic_adjust(self,now,physical):
         # Re-evaluate under the same mutation lock as user commands.
         async with self.mutation_lock:
+            if self.closed:
+                return
             options=self.entry.options
             state=self.session_store.state
             recurring=bookings(self.recurring(now))
@@ -202,7 +247,7 @@ class Observer(DataUpdateCoordinator):
     async def current_target_program(self):
         """No stale program survives a session edit or a source option change."""
         p=self.target_program
-        if (self.session_store.save_uncertain or p is None or not p.usable(monotonic())
+        if (self.closed or self.session_store.save_uncertain or p is None or not p.usable(monotonic())
                 or self.entry.options.get("schedule_revision",0)!=p.schedule_revision
                 or self.session_store.state.revision!=p.session_revision
                 or runtime_options(self.entry.options)!=self.loaded_runtime_options
@@ -211,6 +256,10 @@ class Observer(DataUpdateCoordinator):
         return p
 
     async def _async_update_data(self):
+        with self.operation():
+            return await self._observe()
+
+    async def _observe(self):
         self.target_program=None
         if self.telegram_planner is not None:
             self.telegram_planner.reconcile()
@@ -486,6 +535,15 @@ class Observer(DataUpdateCoordinator):
             heat_at=display_advice.get("heat_start")
             # No measured readiness claim can be made from the estimate.
             ready_by=None
+        # The optimizer only covers 24 hours. A later booking is still real;
+        # its empty cost plan must not claim there is no booking or a zero cost.
+        # Keep this presentation correction separate from control evidence.
+        if (display_advice.get("status")=="no_booking" and session is not None
+                and session.start>=now+timedelta(hours=24)):
+            display_advice={**display_advice,"status":"outside_forecast_horizon","cost":None}
+            reason="Next session is outside the 24-hour tariff forecast window"
+            if forecast_basis=="estimated_cooling_lower":
+                reason+="; water temperature is estimated, not measured"
         # Include recently ended bookings for advisory extensions only.
         all_bookings={b.id:b for b in bookings(self.recurring(now))}
         all_bookings.update({b.id:b for b in session_state.bookings})
