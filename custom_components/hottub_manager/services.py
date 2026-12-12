@@ -137,6 +137,8 @@ def register(hass):
         result["minimum_target"]=source_config(entry)["finish_threshold"]
         from .telemetry import telemetry
         result["telemetry"]=telemetry(observer.data,observer.last_update_success,entry.options.get("currency","GBP"))
+        from .ha_light_evidence import mapped_light_report
+        result["lighting_evidence"]=mapped_light_report(hass,entry,result["telemetry"])
         owner=getattr(observer,"controller_owner",None)
         result["controller"]=await owner.status() if owner is not None else {"state":"not_initialized","physical_commands_enabled":False}
         if owner is not None:
