@@ -320,6 +320,12 @@ class Observer(DataUpdateCoordinator):
                     self.target_program=None
                     self._observation_cycle.fail(generation)
                     raise
+                finally:
+                    owner=getattr(self,"controller_owner",None)
+                    if owner is not None and not self.closed:
+                        # Notify only after publication/withdrawal is complete.
+                        # Do not await a controller that may read this observer.
+                        owner.observation_completed(generation)
 
     async def _observe(self):
         if self.telegram_planner is not None:

@@ -424,3 +424,49 @@ class RuntimeProgramTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.runtime.automatic_baseline)
         self.assertEqual(self.runtime.demand_status()["state"],"review_required")
         self.assertFalse(self.runtime.demand_status()["cleanup_authorized"])
+
+    async def test_gate_disarm_during_final_transport_read_blocks_transmission(self):
+        from custom_components.hottub_manager.actuator import PreTransmissionRejected
+        await self.armed()
+        async def final_read(*args,**kwargs):
+            self.gate.disarm()
+            self.assertFalse(self.runtime.transmission_current())
+            raise PreTransmissionRejected("Gate revoked")
+        self.transport.set_temperature=final_read
+        self.assertEqual((await self.runtime.run_automatic()).status,"pre_transmission_rejected")
+        self.assertEqual(self.transport.sent,[35.5])
+        self.assertIsNone(self.runtime.automatic_baseline)
+        self.assertEqual(self.journal.completed,["acknowledged","not_sent"])
+
+    async def test_independent_gate_rearm_does_not_adopt_runtime_authority(self):
+        await self.armed()
+        old=self.runtime.dispatch_ticket()
+        self.assertTrue(await self.gate.arm("admin"))
+        self.assertEqual((await self.runtime.run_automatic(expected_ticket=old)).status,
+                         "authorization_changed")
+        self.assertEqual(self.transport.sent,[35.5])
+        self.assertIsNone(self.runtime.dispatch_ticket())
+
+    async def test_old_ticket_is_rejected_after_runtime_rearm(self):
+        await self.armed()
+        old=self.runtime.dispatch_ticket()
+        await self.runtime.cancel()
+        # Repeat the physical supervised test at a new baseline.
+        self.transport.target=36
+        await self.armed()
+        self.assertNotEqual(self.runtime.dispatch_ticket(),old)
+        self.assertEqual((await self.runtime.run_automatic(expected_ticket=old)).status,
+                         "automatic_request_superseded")
+        self.assertEqual(self.transport.sent,[35.5,35.5])
+        self.assertEqual((await self.runtime.run_automatic()).status,"acknowledged")
+
+    async def test_gate_disarmed_after_sent_records_acknowledgement_without_authority(self):
+        await self.armed()
+        async def acknowledged(operation,target):
+            self.gate.disarm()
+            return await self.transport.read()
+        self.transport.wait_readback=acknowledged
+        self.assertEqual((await self.runtime.run_automatic()).status,"acknowledged")
+        self.assertEqual(self.runtime.demand_status()["state"],"review_required")
+        self.assertEqual(self.runtime.demand_status()["last_acknowledged_target"],38.5)
+        self.assertIsNone(self.runtime.dispatch_ticket())

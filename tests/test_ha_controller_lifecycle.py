@@ -155,6 +155,18 @@ class OwnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.owner.status())["state"],"journal_unavailable")
         self.transport_factory.assert_not_called()
 
+    async def test_observation_notification_never_initializes_or_arms_dormant_runtime(self):
+        self.owner.observation_completed(1)
+        self.transport_factory.assert_not_called()
+        runtime=await self.owner.initialize()
+        self.owner.observation_completed(2)
+        self.assertIsNone(runtime.dispatch_ticket())
+        self.assertIsNone(self.owner.automatic_dispatch.task)
+        self.assertFalse((await self.owner.status())["physical_commands_enabled"])
+        await self.owner.close()
+        self.owner.observation_completed(3)
+        self.assertIsNone(self.owner.automatic_dispatch.task)
+
     async def test_single_dormant_runtime(self):
         a,b=await asyncio.gather(self.owner.initialize(),self.owner.initialize())
         self.assertIs(a,b)

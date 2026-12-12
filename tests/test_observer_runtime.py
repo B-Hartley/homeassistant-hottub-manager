@@ -103,6 +103,23 @@ class ObserverRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.saved_episode = Episode(38, 37, 10, 4, False, "closed")
         self.observer.calibration.episodes = [self.saved_episode]
 
+    async def test_controller_notification_follows_observation_publication_and_failure(self):
+        seen=[]
+        def completed(generation):
+            snapshot=self.observer.target_program_snapshot()
+            self.assertEqual(snapshot.generation,generation)
+            seen.append(snapshot.status)
+        self.observer.controller_owner=SimpleNamespace(observation_completed=completed)
+        await self.observer._async_setup()
+        await self.observer._async_update_data()
+        self.assertEqual(len(seen),1)
+        self.assertNotIn(seen[0],("refreshing","not_started"))
+        with patch.object(self.observer,"_observe",AsyncMock(side_effect=RuntimeError("observe failed"))):
+            with self.assertRaisesRegex(RuntimeError,"observe failed"):
+                await self.observer._async_update_data()
+        self.assertEqual(seen[-1],"failed")
+        self.hass.services.async_call.assert_not_awaited()
+
     async def refresh(self, seconds=0, water=36, fault=None):
         self.now = datetime(2026, 1, 1, 12, tzinfo=timezone.utc) + timedelta(seconds=seconds)
         self.mono = 100 + seconds

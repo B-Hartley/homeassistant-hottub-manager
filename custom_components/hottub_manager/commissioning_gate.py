@@ -36,6 +36,13 @@ class CommissioningGate:
         self.generation+=1
         self.actor=None
 
+    def permission_stamp(self):
+        """Identify a particular volatile arm, not a new grant of permission."""
+        return (self.actor,self.generation) if self.actor is not None else None
+
+    def permission_current(self,stamp):
+        return stamp is not None and stamp==self.permission_stamp()
+
     async def arm(self,actor):
         async with self.lock:
             self.disarm()

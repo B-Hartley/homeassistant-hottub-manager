@@ -1,4 +1,4 @@
-"""Serialized controller lifecycle. No HA registration or autonomous scheduler.
+"""Serialized controller lifecycle. No independent HA writer registration.
 
 Own exactly one supervised harness and its actuator/journal. Revocation is
 synchronous; close drains in-flight work before the caller replaces sources.
@@ -37,6 +37,7 @@ class ControllerRuntime:
         self.refresh_deadline=None
         self._program_withdrawn=False
         self.automatic_baseline=None
+        self.automatic_gate_stamp=None
         self.automatic_program=None
         self.supervised_pass=None
         self.acknowledged_demand=None
@@ -48,6 +49,7 @@ class ControllerRuntime:
     def _revoke_automatic(self):
         self.gate.disarm()
         self.automatic_baseline=None
+        self.automatic_gate_stamp=None
         self.supervised_pass=None
         self.refresh_deadline=None
         self._withhold_demand()
@@ -90,16 +92,27 @@ class ControllerRuntime:
         self.supervised.permit=None
         self._revoke_automatic()
 
+    def dispatch_ticket(self):
+        """Identity of the current automatic arm, for queued observation work."""
+        if self.closed or self.automatic_baseline is None or self.automatic_gate_stamp is None:
+            return None
+        return (self.generation,self.automatic_gate_stamp)
+
+    def _automatic_authority_current(self):
+        return (self.dispatch_ticket() is not None
+                and self.gate.permission_current(self.automatic_gate_stamp))
+
     def transmission_current(self):
         """Synchronous final-boundary check; independent evidence is checked earlier."""
         if self.closed or self.active_generation is None or self.active_generation!=self.generation:
             return False
         if self.automatic_program is not None:
             program=self.automatic_program
-            if self.automatic_baseline!=program.before or not program.usable(self.clock()):
+            if (not self._automatic_authority_current()
+                    or self.automatic_baseline!=program.before or not program.usable(self.clock())):
                 return False
             if self._program_current(program):
-                return True
+                return self._automatic_authority_current()
             self._note_program_withdrawn()
             return False
         permit=self.supervised.executing
@@ -147,7 +160,7 @@ class ControllerRuntime:
         """Only a proven-unsent command may wait for a completed observation."""
         if (result.status not in ("authorization_changed","pre_transmission_rejected")
                 or not self._program_withdrawn
-                or self.closed or generation!=self.generation
+                or not self._automatic_authority_current() or generation!=self.generation
                 or self.automatic_baseline!=program.before
                 or self.supervised.actuator.faulted
                 or not self._observation_can_defer(allow_ready=True)):
@@ -155,7 +168,7 @@ class ControllerRuntime:
         if await self.journal.pending() or not await self.gate.permits():
             return False
         actual=await asyncio.wait_for(self.transport.read(),15)
-        return (not self.closed and generation==self.generation
+        return (self._automatic_authority_current() and generation==self.generation
                 and self.automatic_baseline==program.before
                 and valid(actual,program.before) and actual.native_mode=="ready"
                 and actual.target==program.before
@@ -179,20 +192,20 @@ class ControllerRuntime:
         if program is None:
             return await self.supervised._authorize(decision)
         generation=self.active_generation
-        if (self.closed or generation!=self.generation
+        if (not self._automatic_authority_current() or generation!=self.generation
                 or self.automatic_baseline!=program.before
                 or decision.target!=program.target or decision.reason!=program.reason):
             return False
         if not await self.gate.permits():
             return False
         latest=await self._program()
-        permission_current=(not self.closed and generation==self.generation
+        permission_current=(self._automatic_authority_current() and generation==self.generation
                 and self.automatic_baseline==program.before
                 and program.usable(self.clock()))
         if permission_current and (latest!=program or not self._program_current(program)):
             self._note_program_withdrawn()
             return False
-        return permission_current and latest==program
+        return permission_current and latest==program and self._automatic_authority_current()
 
     async def arm_automatic(self,actor):
         """Internal acceptance path only; never invoked by HA services yet."""
@@ -203,6 +216,7 @@ class ControllerRuntime:
             before=self.supervised_pass[1]
             self.gate.disarm()
             self.automatic_baseline=None
+            self.automatic_gate_stamp=None
             self.refresh_deadline=None
             self._withhold_demand()
             await self.supervised.cancel()
@@ -216,14 +230,18 @@ class ControllerRuntime:
                     return False
                 if not await self.gate.arm(actor):
                     return False
+                stamp=self.gate.permission_stamp()
                 latest=await self._program()
                 actual=await asyncio.wait_for(self.transport.read(),15)
                 if (self.closed or generation!=self.generation or latest!=p
+                        or not self.gate.permission_current(stamp)
                         or not p.usable(self.clock()) or not self._program_current(p)
                         or not valid(actual,before)
-                        or not packet_thermal_ready(actual) or actual.target!=before):
+                        or not packet_thermal_ready(actual) or actual.target!=before
+                        or not self.gate.permission_current(stamp)):
                     self._revoke_automatic()
                     return False
+                self.automatic_gate_stamp=stamp
                 self.automatic_baseline=before
                 self._record_demand(self.supervised_pass[2],before,authorized=True)
                 return True
@@ -234,24 +252,27 @@ class ControllerRuntime:
                 self._revoke_automatic()
                 return False
 
-    async def run_automatic(self):
+    async def run_automatic(self,*,expected_ticket=None):
         """Apply at most one current target with the shared actuator.
 
-        Only for a future explicitly commissioned scheduler. Installed HA
-        deliberately cannot arm and never invokes this method.
+        Queued observation notifications are tied to a specific automatic arm.
+        Installed HA still deliberately cannot arm its gate.
         """
         async with self.lock:
             if self.closed:
                 return Result("controller_closed")
             if self.automatic_baseline is None:
                 return Result("automatic_disarmed")
+            if expected_ticket is not None and expected_ticket!=self.dispatch_ticket():
+                return Result("automatic_request_superseded")
             generation=self.generation
             try:
-                if not await self.gate.permits():
+                if not self._automatic_authority_current() or not await self.gate.permits():
                     self._revoke_automatic()
                     return Result("authorization_changed")
                 baseline=self.automatic_baseline
-                if baseline is None or generation!=self.generation:
+                if not self._automatic_authority_current() or generation!=self.generation:
+                    self._revoke_automatic()
                     return Result("authorization_changed")
                 if self._observation_can_defer():
                     return Result("awaiting_observation")
@@ -275,7 +296,8 @@ class ControllerRuntime:
                 if p.requires_thermal and not packet_thermal_ready(actual):
                     self._revoke_automatic()
                     return Result("automatic_source_unverified")
-                if self.closed or generation!=self.generation:
+                if not self._automatic_authority_current() or generation!=self.generation:
+                    self._revoke_automatic()
                     return Result("authorization_changed")
                 self.automatic_program=p
                 self.active_generation=generation
@@ -284,7 +306,9 @@ class ControllerRuntime:
                     Decision(p.target,p.reason,True),expected_before=p.before,
                     require_thermal=p.requires_thermal)
                 if result.status in ("acknowledged","already_set"):
-                    authorized=not self.closed and generation==self.generation
+                    authorized=self._automatic_authority_current() and generation==self.generation
+                    if not authorized:
+                        self._revoke_automatic()
                     self._record_demand(result.operation,p.target,authorized=authorized)
                     if authorized:
                         self.automatic_baseline=p.target

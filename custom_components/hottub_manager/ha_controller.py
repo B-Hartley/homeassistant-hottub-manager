@@ -1,12 +1,13 @@
 """HA ownership of explicitly opted-in single-command commissioning.
 
-Observation setup is independent of physical control availability. No
-background writer or automatic controller is connected.
+Observation setup is independent of physical control availability. Completed
+observations can notify an already armed runtime; the installed gate denies arming.
 """
 import asyncio
 from time import monotonic
 from homeassistant.helpers.storage import Store
 from .actuator_journal import Journal
+from .automatic_dispatch import AutomaticDispatch
 from .commissioning_gate import CommissioningGate
 from .controller_runtime import ControllerRuntime
 from .ha_spa_frames import create_frame_provider
@@ -28,8 +29,14 @@ class ControllerOwner:
         self.light_owner=None
         self.closed=False
         self.runtime=None
+        self.automatic_dispatch=AutomaticDispatch()
         self.diagnostic_frames=None
         self.powerwall_evidence=None
+
+    def observation_completed(self,generation):
+        """Never initialize a writer or arm the gate from an observation."""
+        if not self.closed:
+            self.automatic_dispatch.notify(self.runtime,generation)
 
     def test_enabled(self):
         return (not self.closed and self.entry.options.get("supervised_test_enabled") is True
@@ -62,6 +69,7 @@ class ControllerOwner:
                     "physical_commands_enabled":False,
                     "last_acknowledged_command":acknowledged,
                     "automatic_demand":demand,
+                    "automatic_dispatch":self.automatic_dispatch.status(),
                     "supervised_test_enabled":self.test_enabled()}
 
     async def diagnostics(self,actor,now):
@@ -230,6 +238,8 @@ class ControllerOwner:
             self.runtime.revoke()
         if self.light_owner is not None:
             self.light_owner.revoke()
+        self.automatic_dispatch.stop()
+        await self.automatic_dispatch.close()
         async with self.action_lock:
             if self.light_owner is not None:
                 await self.light_owner.close()
