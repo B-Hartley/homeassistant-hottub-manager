@@ -37,7 +37,7 @@ def decode_frame(raw):
         mode=mode if isinstance(mode,str) and mode in NATIVE_MODES else ("unknown" if "native_mode" in raw else None)
         return Frame(seq,received,target,minimum,maximum,connected,scale,range_name,*pumps,
                      water,heating,supported,mode,
-                     raw["circulation"] if type(raw.get("circulation")) is bool else None)
+                     *(raw[k] if type(raw.get(k)) is bool else None for k in ("circulation","light1","light2")))
     except (KeyError,TypeError,ValueError):
         return None
 

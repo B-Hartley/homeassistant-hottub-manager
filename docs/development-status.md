@@ -1,6 +1,6 @@
 # Current implementation status
 
-Reviewed **11 December 2026**, including the dev.26 target-program, maintenance, Telegram and Frigate evidence changes. Current packaged preview: **0.1.0-dev.38**. The earlier [first-release scope](design-review-2026-12-05.md) remains the product boundary; its baseline findings are not a current feature inventory.
+Reviewed **11 December 2026**, including the dev.26 target-program, maintenance, Telegram and Frigate evidence changes. Current packaged preview: **0.1.0-dev.39**. The earlier [first-release scope](design-review-2026-12-05.md) remains the product boundary; its baseline findings are not a current feature inventory.
 
 **Normal operation remains observation-only with editable planning state. The optional administrator-only supervised test is disabled by default; there is no automatic thermostat or lighting writer. The optional Telegram planner replies only to explicitly authorized requests; it is disabled by default.** An accepted booking, a feasible forecast or a passing diagnostic checklist does not authorize a physical command. Existing heating automations remain responsible for operation.
 
@@ -94,3 +94,7 @@ Ready By is interpreted in the configured HA timezone, with ambiguous and nonexi
 ## dev.38 long-running planner reliability
 
 Completed canonical calendar records and consumed pulse markers are retired after a conservative retention period on successful mutations. Recent, future, ambiguous and currently owned records remain protected. Old dated exceptions are pruned on accepted schedule edits. The dashboard binds current/next commands to the exact displayed occurrence and both revisions. New slot target edits require half-degree increments. See [dev.38 preview notes](dev38-preview.md). Lighting parity remains pending live binding/configuration inspection; no lighting or physical controls enabled.
+
+## dev.39 physical light observation
+
+Optional Spa Client dev4 packet light fields preserve on/off/unknown, independent of optimistic setters. The administrator snapshot checks the existing light mapping against the same Spa Client entry/device and compares sampled physical and HA values. No authorization or light commands. Shared patio lighting should remain with one reviewed garden-light owner rather than competing timed off commands. See [dev.39 preview notes](dev39-preview.md). Import planner view at service setup and require a full HA restart after file replacement.

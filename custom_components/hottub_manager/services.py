@@ -7,6 +7,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.config_entries import ConfigEntryState
 from . import DOMAIN
 from .source_config import source_config
+from .planner_view import snapshot
 
 COMMANDS=("use_now","ready_by","extend","end","skip_next","pause","resume","boost",
           "edit_booking","cancel_booking","restore_booking")
@@ -124,7 +125,6 @@ def register(hass):
         if entry is None or entry.domain!=DOMAIN or entry.state!=ConfigEntryState.LOADED:
             raise HomeAssistantError("Hot Tub Manager entry is not loaded")
         from homeassistant.util import dt as dt_util
-        from .planner_view import snapshot
         observer=entry.runtime_data
         try:
             result=snapshot(observer.settings,observer.session_store.state,dt_util.now(),
@@ -137,6 +137,8 @@ def register(hass):
         result["minimum_target"]=source_config(entry)["finish_threshold"]
         from .telemetry import telemetry
         result["telemetry"]=telemetry(observer.data,observer.last_update_success,entry.options.get("currency","GBP"))
+        from .ha_light_evidence import mapped_light_report
+        result["lighting_evidence"]=mapped_light_report(hass,entry,result["telemetry"])
         owner=getattr(observer,"controller_owner",None)
         result["controller"]=await owner.status() if owner is not None else {"state":"not_initialized","physical_commands_enabled":False}
         if owner is not None:

@@ -26,6 +26,8 @@ class Frame:
     thermal_supported: bool=False
     native_mode: str|None=None
     circulation: bool|None=None
+    light1: bool|None=None
+    light2: bool|None=None
 
 def reading(frame,now,max_age=10):
     if frame is None:
