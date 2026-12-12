@@ -134,7 +134,7 @@ def retained(state,now,recurring=()):
     markers=set(state.cancelled)|set(state.scheduled_pulse_consumed)
     dated={key for key in markers|{b.id for b in state.bookings}
            if key not in protected and key not in recent and dated_occurrence_retired(key,now)}
-    old_ids={b.id for b in state.bookings if b.end<=now-86400 and b.id not in protected
+    old_ids={b.id for b in state.bookings if b.end<=now-86400 and b.id not in protected and b.id not in recent
              and b.id.startswith(("once:","telegram:"))}
     retired=dated|old_ids
     return replace(state,bookings=tuple(b for b in state.bookings if b.id not in retired),
