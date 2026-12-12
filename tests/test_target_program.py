@@ -52,3 +52,41 @@ class ProgramTests(unittest.TestCase):
         self.assertEqual(self.build(physical=p),(None,"water_measurement_uncertain"))
         self.assertEqual(self.build(reason="authorized_session",active_target=38.5,physical=p),(None,"water_measurement_uncertain"))
         self.assertIsNotNone(self.build(reason="standby",target=28,physical=p)[0])
+
+    def test_idle_packet_can_remove_demand_without_claiming_measured_water(self):
+        physical=self.physical|{"spa_physical_target":38.5,"spa_physical_water":None,
+                                "spa_physical_heating":None,"spa_water_report_may_be_held":True}
+        for reason in ("standby","manual_finish_or_pause","grid_constraint"):
+            with self.subTest(reason=reason):
+                program,status=self.build(reason=reason,target=28,physical=physical)
+                self.assertEqual(status,"candidate")
+                self.assertTrue(program.usable(101))
+                self.assertFalse(program.requires_thermal)
+                self.assertEqual((program.before,program.target),(38.5,28))
+        self.assertIsNone(self.build(physical=physical)[0])
+        self.assertIsNone(self.build(reason="authorized_session",active_target=38.5,
+                                     physical=physical)[0])
+
+    def test_setback_retains_physical_identity_mode_and_target_requirements(self):
+        physical=self.physical|{"spa_physical_target":38.5,"spa_physical_water":None}
+        for key,value in (("spa_status","stale_packet"),("spa_status","disconnected"),
+                          ("spa_status","unsupported_range_or_scale"),
+                          ("spa_native_mode","rest"),("spa_native_mode","hold"),
+                          ("spa_target_agreement","mismatch"),
+                          ("spa_physical_target",None),("spa_physical_target",27.5),
+                          ("spa_physical_target",38.2)):
+            with self.subTest(key=key,value=value):
+                self.assertIsNone(self.build(reason="grid_constraint",target=28,
+                                             physical=physical|{key:value})[0])
+
+    def test_thermal_exception_cannot_be_relabelled_as_heating_or_invalid_standby(self):
+        program,_=self.build(reason="standby",target=28)
+        self.assertFalse(program.requires_thermal)
+        for changed in (replace(program,target=28.5),replace(program,before=27.5),
+                        replace(program,target=True),replace(program,before=float("nan")),
+                        replace(program,reason="pre_session_pulse")):
+            self.assertTrue(changed.requires_thermal)
+            self.assertFalse(changed.usable(101))
+        # A scheduled 28-degree target remains a heating objective, even if it
+        # happens to be equal to the standby value.
+        self.assertTrue(replace(program,reason="authorized_session").requires_thermal)

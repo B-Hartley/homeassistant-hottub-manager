@@ -9,10 +9,11 @@ from .activity_inputs import normalize_binary,normalize_lid
 
 ROLES={"people":"occupancy","lid":"classification"}
 
-def read_packet(states,entity,role,reference,now,max_age=90):
+def read_packet_sample(states,entity,role,reference,now,max_age=90):
+    """Keep the exact source time alongside the public freshness result."""
     state=states.get(entity)
     if state is None or state.state in ("unknown","unavailable"):
-        return None,"unavailable",None
+        return None,"unavailable",None,None
     try:
         if not isinstance(state.state,str) or len(state.state)>255:
             raise ValueError()
@@ -26,19 +27,22 @@ def read_packet(states,entity,role,reference,now,max_age=90):
             raise ValueError()
         age=now.timestamp()-raw["at"]
         if age<0:
-            return None,"future_source_timestamp",age
+            return None,"future_source_timestamp",age,None
         if age>max_age:
-            return None,"stale_source_timestamp",age
+            return None,"stale_source_timestamp",age,None
         normalize=normalize_binary if role=="people" else normalize_lid
         value=normalize(raw["value"])
         if value is None:
-            return None,"source_unverified",age
+            return None,"source_unverified",age,None
         base=states.get(reference) if reference else None
         expected=normalize(base.state) if base is not None else None
         if expected is None:
-            return None,"reference_unavailable",age
+            return None,"reference_unavailable",age,None
         if expected!=value:
-            return None,"source_disagrees",age
-        return raw["value"],"fresh",age
+            return None,"source_disagrees",age,None
+        return raw["value"],"fresh",age,raw["at"]
     except (TypeError,ValueError,KeyError,OverflowError):
-        return None,"invalid_frame_evidence",None
+        return None,"invalid_frame_evidence",None,None
+
+def read_packet(states,entity,role,reference,now,max_age=90):
+    return read_packet_sample(states,entity,role,reference,now,max_age)[:3]

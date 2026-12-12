@@ -64,7 +64,8 @@ class RuntimeProgramTests(unittest.IsolatedAsyncioTestCase):
         async def evidence(actor):
             return Evidence(actor=="admin",True,True,True,True,True)
         self.runtime=ControllerRuntime(self.transport,self.journal,self.gate,evidence,
-                                       lambda:self.clock,program_reader=read_program)
+                                       lambda:self.clock,program_reader=read_program,
+                                       program_current=lambda p:p==self.program)
     async def supervised(self):
         permit=await self.runtime.prepare("admin",35.5)
         self.assertEqual((await self.runtime.execute("admin",permit.token)).status,"acknowledged")
@@ -90,7 +91,7 @@ class RuntimeProgramTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.runtime.run_automatic()).status,"acknowledged")
         self.assertEqual(self.transport.sent,[35.5,38.5,28])
         self.assertEqual(self.journal.completed,["acknowledged"]*3)
-        self.assertEqual(self.transport.thermal_requirements,[False,True,True])
+        self.assertEqual(self.transport.thermal_requirements,[False,True,False])
     async def test_missing_water_prevents_arming_after_supervised_test(self):
         await self.supervised()
         self.transport.water=None
@@ -111,6 +112,50 @@ class RuntimeProgramTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.journal.completed,["acknowledged","not_sent"])
         self.assertEqual(self.transport.sent,[35.5])
         self.assertEqual((await self.runtime.run_automatic()).status,"automatic_disarmed")
+
+    async def test_owned_standby_removes_demand_without_numeric_thermal_fields(self):
+        await self.armed()
+        self.program=replace(self.program,target=28,reason="grid_constraint")
+        self.transport.water=None
+        self.transport.heating=None
+        self.transport.thermal_supported=False
+        result=await self.runtime.run_automatic()
+        self.assertEqual(result.status,"acknowledged")
+        self.assertEqual(self.transport.sent,[35.5,28])
+        self.assertEqual(self.transport.thermal_requirements,[False,False])
+
+    async def test_owned_standby_still_executes_if_water_is_lost_during_journal_save(self):
+        await self.armed()
+        self.program=replace(self.program,target=28,reason="manual_finish_or_pause")
+        async def changed():
+            self.transport.water=None
+            self.transport.heating=None
+        self.journal.after_begin=changed
+        self.assertEqual((await self.runtime.run_automatic()).status,"acknowledged")
+        self.assertEqual(self.transport.sent,[35.5,28])
+        self.assertEqual(self.journal.completed,["acknowledged","acknowledged"])
+
+    async def test_unavailable_program_revokes_and_cannot_resume_automatically(self):
+        await self.armed()
+        original=self.program
+        self.program=None
+        self.assertEqual((await self.runtime.run_automatic()).status,"program_unavailable")
+        self.program=original
+        self.assertEqual((await self.runtime.run_automatic()).status,"automatic_disarmed")
+        self.assertFalse(await self.runtime.arm_automatic("admin"))
+        self.assertEqual(self.transport.sent,[35.5])
+
+    async def test_missing_or_failed_final_program_validator_blocks_arming(self):
+        await self.supervised()
+        self.runtime.program_current=None
+        self.assertFalse(await self.runtime.arm_automatic("admin"))
+        self.runtime.program_current=lambda p:1
+        self.assertFalse(await self.runtime.arm_automatic("admin"))
+        def failed(_):
+            raise RuntimeError("observer unavailable")
+        self.runtime.program_current=failed
+        self.assertFalse(await self.runtime.arm_automatic("admin"))
+        self.assertEqual(self.transport.sent,[35.5])
     async def test_revision_change_during_durable_intent_save(self):
         await self.armed()
         async def changed():
@@ -132,7 +177,7 @@ class RuntimeProgramTests(unittest.IsolatedAsyncioTestCase):
         self.clock=146
         self.assertEqual((await self.runtime.run_automatic()).status,"program_unavailable")
         self.program=replace(self.program,observed=146,source="climate.other")
-        self.assertEqual((await self.runtime.run_automatic()).status,"program_unavailable")
+        self.assertEqual((await self.runtime.run_automatic()).status,"automatic_disarmed")
         self.assertEqual(self.transport.sent,[35.5])
     async def test_uncertain_write_blocks_supervised_and_automatic_retries(self):
         await self.armed()
@@ -171,6 +216,7 @@ class RuntimeProgramTests(unittest.IsolatedAsyncioTestCase):
         async def evidence(actor): return Evidence(True,True,True,True,True,True)
         async def program(): return self.program
         fresh=ControllerRuntime(self.transport,self.journal,self.gate,evidence,
-                                lambda:self.clock,program_reader=program)
+                                lambda:self.clock,program_reader=program,
+                                program_current=lambda p:p==self.program)
         self.assertFalse(await fresh.arm_automatic("admin"))
         self.assertEqual((await fresh.run_automatic()).status,"automatic_disarmed")

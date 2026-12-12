@@ -158,6 +158,19 @@ class OwnerTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(RuntimeError):
             await self.owner.initialize()
 
+    async def test_owner_binds_the_observers_synchronous_program_guard(self):
+        program=object()
+        current=unittest.mock.Mock(return_value=True)
+        reader=AsyncMock(return_value=program)
+        self.owner.entry.runtime_data=SimpleNamespace(
+            current_target_program=reader,target_program_is_current=current)
+        runtime=await self.owner.initialize()
+        self.assertIs(runtime.program_reader,reader)
+        self.assertIs(runtime.program_current,current)
+        self.assertTrue(runtime._program_current(program))
+        current.assert_called_once_with(program)
+        self.assertFalse(await runtime.gate.permits())
+
     async def test_unavailable_source_does_not_create_runtime(self):
         self.transport.read.return_value.available=False
         with self.assertRaises(ValueError):

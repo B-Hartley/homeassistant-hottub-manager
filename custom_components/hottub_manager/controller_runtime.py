@@ -10,7 +10,7 @@ from .target_program import TargetProgram
 from .supervised_test import SupervisedTest
 
 class ControllerRuntime:
-    def __init__(self,transport,journal,gate,evidence,clock,*,program_reader=None):
+    def __init__(self,transport,journal,gate,evidence,clock,*,program_reader=None,program_current=None):
         self.gate=gate
         self.closed=False
         self.lock=asyncio.Lock()
@@ -22,6 +22,7 @@ class ControllerRuntime:
         self.transport=transport
         self.clock=clock
         self.program_reader=program_reader
+        self.program_current=program_current
         self.automatic_baseline=None
         self.automatic_program=None
         self.supervised_pass=None
@@ -45,14 +46,23 @@ class ControllerRuntime:
             return False
         if self.automatic_program is not None:
             return (self.automatic_baseline==self.automatic_program.before
-                    and self.automatic_program.usable(self.clock()))
+                    and self.automatic_program.usable(self.clock())
+                    and self._program_current(self.automatic_program))
         permit=self.supervised.executing
         return permit is not None and self.clock()<permit.expires
+
+    def _program_current(self,program):
+        """Never await between verifying the observer's intent and service entry."""
+        try:
+            return self.program_current is not None and self.program_current(program) is True
+        except Exception:
+            return False
 
     async def _program(self):
         try:
             p=await self.program_reader() if self.program_reader is not None else None
-            if isinstance(p,TargetProgram) and p.usable(self.clock()) and p.source==self.gate.source:
+            if (isinstance(p,TargetProgram) and p.usable(self.clock())
+                    and p.source==self.gate.source and self._program_current(p)):
                 return p
         except Exception:
             pass
@@ -72,7 +82,8 @@ class ControllerRuntime:
         latest=await self._program()
         return (not self.closed and generation==self.generation
                 and self.automatic_baseline==program.before
-                and latest==program and program.usable(self.clock()))
+                and latest==program and program.usable(self.clock())
+                and self._program_current(program))
 
     async def arm_automatic(self,actor):
         """Internal acceptance path only; never invoked by HA services yet."""
@@ -97,7 +108,8 @@ class ControllerRuntime:
                 latest=await self._program()
                 actual=await asyncio.wait_for(self.transport.read(),15)
                 if (self.closed or generation!=self.generation or latest!=p
-                        or not p.usable(self.clock()) or not valid(actual,before)
+                        or not p.usable(self.clock()) or not self._program_current(p)
+                        or not valid(actual,before)
                         or not packet_thermal_ready(actual) or actual.target!=before):
                     self._revoke_automatic()
                     return False
@@ -130,7 +142,7 @@ class ControllerRuntime:
                 if baseline is None or generation!=self.generation:
                     return Result("authorization_changed")
                 actual=await asyncio.wait_for(self.transport.read(),15)
-                if not valid(actual,baseline) or not packet_thermal_ready(actual):
+                if not valid(actual,baseline) or actual.native_mode!="ready":
                     self._revoke_automatic()
                     return Result("automatic_source_unverified")
                 if actual.target!=baseline:
@@ -138,15 +150,20 @@ class ControllerRuntime:
                     return Result("external_target_changed")
                 p=await self._program()
                 if p is None:
+                    self._revoke_automatic()
                     return Result("program_unavailable")
                 if p.before!=actual.target:
                     return Result("awaiting_observation")
+                if p.requires_thermal and not packet_thermal_ready(actual):
+                    self._revoke_automatic()
+                    return Result("automatic_source_unverified")
                 if self.closed or generation!=self.generation:
                     return Result("authorization_changed")
                 self.automatic_program=p
                 self.active_generation=generation
                 result=await self.supervised.actuator.apply(
-                    Decision(p.target,p.reason,True),expected_before=p.before,require_thermal=True)
+                    Decision(p.target,p.reason,True),expected_before=p.before,
+                    require_thermal=p.requires_thermal)
                 if result.status in ("acknowledged","already_set"):
                     if not self.closed and generation==self.generation:
                         self.automatic_baseline=p.target

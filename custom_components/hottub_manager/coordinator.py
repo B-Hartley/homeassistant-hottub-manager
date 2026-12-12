@@ -29,7 +29,7 @@ from .octopus_rates import read_octopus,repeating_rates
 from .event_inputs import read_events,active_down,control_events,Feed
 from .policy import Context, decide
 from .shadow_control import shadow,ShadowStability
-from .target_program import build_program
+from .target_program import build_program,TargetProgram
 from .economic_blocks import EconomicBlocks
 from .pulse_shadow import PulseShadow
 from .shadow_audit_store import ShadowAuditStore
@@ -244,16 +244,21 @@ class Observer(DataUpdateCoordinator):
                 # Cap reached, conflicting booking or uncertain storage: retain existing plan.
                 return
 
-    async def current_target_program(self):
-        """No stale program survives a session edit or a source option change."""
-        p=self.target_program
-        if (self.closed or self.session_store.save_uncertain or p is None or not p.usable(monotonic())
+    def target_program_is_current(self,p):
+        """Synchronous final-boundary check, including edits during packet reads."""
+        if (self.closed or self.session_store.save_uncertain or not isinstance(p,TargetProgram)
+                or p!=self.target_program or not p.usable(monotonic())
                 or self.entry.options.get("schedule_revision",0)!=p.schedule_revision
                 or self.session_store.state.revision!=p.session_revision
                 or runtime_options(self.entry.options)!=self.loaded_runtime_options
                 or self.entry.options.get("schedule",self.settings)!=self.settings):
-            return None
-        return p
+            return False
+        return True
+
+    async def current_target_program(self):
+        """No stale program survives a session edit or a source option change."""
+        p=self.target_program
+        return p if self.target_program_is_current(p) else None
 
     async def _async_update_data(self):
         with self.operation():

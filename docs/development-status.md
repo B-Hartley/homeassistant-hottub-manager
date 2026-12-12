@@ -1,6 +1,6 @@
 # Current implementation status
 
-Reviewed **12 December 2026**, including the dev.42 recovery, lifecycle and forecast-status changes. Current packaged preview: **0.1.0-dev.42**. The earlier [first-release scope](design-review-2026-12-05.md) remains the product boundary; its baseline findings are not a current feature inventory.
+Reviewed **12 December 2026**, including the dev.43 final command validation, standby and activity-evidence changes. Current packaged preview: **0.1.0-dev.43**. The earlier [first-release scope](design-review-2026-12-05.md) remains the product boundary; its baseline findings are not a current feature inventory.
 
 **Normal operation remains observation-only with editable planning state. Both separate administrator-only supervised test options are disabled by default; there is no automatic thermostat or lighting writer. The optional Telegram planner replies only to explicitly authorized requests; it is disabled by default.** An accepted booking, a feasible forecast or a passing diagnostic checklist does not authorize a physical command. Existing heating automations remain responsible for operation.
 
@@ -114,3 +114,7 @@ New thermostat intents are durably bound to the selected Spa Client registry sou
 Retiring an observer immediately blocks new and waiting planner requests. Accepted storage work drains before replacement, and a late Recorder query cannot import into the retired runtime. Controller cleanup precedes optional bot cleanup; all retirement stages are attempted even on setup/cleanup failure. These paths have focused integration-boundary regressions; installed HA lifecycle and physical acceptance remain outstanding.
 
 A booking outside the economic forecast's 24-hour horizon is now described as outside the forecast window, with no zero-cost claim. Missing-water and control-readiness restrictions remain independent. See [dev.42 preview notes](dev42-preview.md). Normal operation remains observation-only, with existing controllers responsible for the spa.
+
+## dev.43 current commands, owned setbacks and source continuity
+
+The observer's exact current target program is revalidated synchronously at the final HA service boundary, including session/schedule revisions, source/options, lifecycle and age. An unavailable program revokes the dormant automatic permission. Explicit non-increasing 28°C standby/grid/pause programs can remove already-owned demand without a numeric water/heater report; initial arming, every heating objective, fresh Ready/source/target evidence, ownership, authorization and acknowledgment keep their existing requirements. Optional automatic session adjustments now measure dwell against advancing observations from both activity sources, so repeated frames cannot establish continuous use or finish. See [dev.43 preview notes](dev43-preview.md). No scheduler is connected, and the refresh/owned-demand cleanup contract plus installed physical acceptance and ownership cutover remain outstanding.
