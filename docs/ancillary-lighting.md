@@ -7,3 +7,7 @@ The dev.39 read-only adapter and companion Spa Client dev4 packet fields now est
 
 
 Dev.40 implements the bounded, dormant flash runner, pinned service transport and durable receipt journal. It requires a separate reviewed authorization callback for every edge, source/physical/cache agreement and fresh post-send readback. A partially completed sequence remains unresolved; do not perform a compensating off or replay on restart. A single owner, real activity evidence, explicit recovery review and live supervised acceptance remain prerequisites for connecting it. See [dev.40 preview notes](dev40-preview.md).
+
+## dev.41 supervised light commissioning
+
+Separate opt-in, explicit administrator preparation and confirmed execution, with source-bound unresolved journal and no-write review. Keep disabled during ordinary observation. See [dev.41 preview notes](dev41-preview.md). Installed physical acceptance and automatic lighting remain outstanding.
