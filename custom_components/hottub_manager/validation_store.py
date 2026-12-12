@@ -17,7 +17,7 @@ class ValidationStore:
         if isinstance(raw,dict):
             self.source="packet"
 
-    async def observe(self,reading,loss=None,gain=None,*,source="legacy_entity"):
+    async def observe(self,reading,loss=None,gain=None,*,source="legacy_entity",allow_unmeasured_cooling=False):
         if source not in ("legacy_entity","packet") or source!=self.source:
             self.validator.clear_window()
             self.packet.clear_window()
@@ -25,7 +25,7 @@ class ValidationStore:
             return
         self.source=source
         current=self.packet if source=="packet" else self.validator
-        if current.observe(reading,loss,gain):
+        if current.observe(reading,loss,gain,allow_unmeasured_cooling=source=="packet" and allow_unmeasured_cooling):
             # A rollback can continue writing the original file without
             # erasing packet history saved in a separate storage key.
             await (self.packet_store if source=="packet" else self.store).async_save(current.export())
