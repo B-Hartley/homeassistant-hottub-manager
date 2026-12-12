@@ -90,7 +90,7 @@ def register(hass):
 
     async def schedule_edit(call):
         user=await hass.auth.async_get_user(call.context.user_id) if call.context.user_id else None
-        if user is None or not user.is_admin:
+        if user is None or not user.is_admin or not user.is_active:
             raise Unauthorized()
         data=dict(call.data)
         entry=hass.config_entries.async_get_entry(data.pop("entry_id"))
@@ -112,7 +112,7 @@ def register(hass):
 
     async def planner_snapshot(call):
         user=await hass.auth.async_get_user(call.context.user_id) if call.context.user_id else None
-        if user is None or not user.is_admin:
+        if user is None or not user.is_admin or not user.is_active:
             raise Unauthorized()
         if call.data.get("entry_id"):
             entry=hass.config_entries.async_get_entry(call.data["entry_id"])
@@ -156,7 +156,7 @@ def register(hass):
     async def handle(call):
         # Reject unowned automation/system contexts too during this preview.
         user=await hass.auth.async_get_user(call.context.user_id) if call.context.user_id else None
-        if user is None or not user.is_admin:
+        if user is None or not user.is_admin or not user.is_active:
             raise Unauthorized()
         data=dict(call.data)
         entry=hass.config_entries.async_get_entry(data.pop("entry_id"))
