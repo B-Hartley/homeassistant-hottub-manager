@@ -19,3 +19,7 @@ Final source, cache and authorization checks distinguish commands rejected befor
 ## dev.44 cancellation at the final boundary
 
 An authorized cancel revokes the current permission generation before waiting for the shared action or flash lock. Preparation and execution cannot retain a revoked generation, and the final HA sender checks the executing permit's expiry after its last physical read. The reusable transport also checks a synchronous runner/request guard at that boundary. A partially sent flash remains unresolved; cancellation does not issue a compensating edge. These are corrections to the explicit supervised service, not automatic session lighting.
+
+## dev.45 queued cancellation and shutdown
+
+The HA owner also invalidates requests already queued before a cancellation, including when the lighting owner has not yet been created. A cancelled cancellation task cannot leave those requests able to prepare a new permit. A new explicit request made after cancellation can proceed normally. If optional light shutdown fails or is cancelled during entry retirement, thermostat shutdown is still drained. No automatic flash callbacks or compensating commands are added.

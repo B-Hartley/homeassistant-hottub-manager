@@ -1,5 +1,5 @@
 /* Hot Tub Manager advisory Lovelace card. No physical thermostat calls. */
-const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.44";
+const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.45";
 class HotTubManagerCard extends HTMLElement {
   constructor() {
     super();
@@ -394,6 +394,32 @@ class HotTubManagerCard extends HTMLElement {
           this.node("small","A different thermostat target was observed: "+fmt(demand.external_target," °C")+". Automatic ownership was released.",section,"muted");
         }
         if(demand.observation_deferred===true)this.node("small","Waiting for the current planning update; no command is being sent.",section,"muted");
+      }
+      if(demand&&(demand.release_in_progress===true||typeof demand.release_status==="string"&&demand.release_status)){
+        const reasons=new Map([
+          ["program_unavailable","The heating plan is unavailable."],
+          ["authorization_changed","Permission to continue heating changed."],
+          ["automatic_source_unverified","Current spa observations could not be verified."],
+        ]);
+        if(demand.release_reason)this.node("small","Release reason: "+(reasons.get(demand.release_reason)||"Control prerequisites changed."),section,"muted");
+        const uncertain=demand.state==="uncertain"||["unacknowledged","write_uncertain","journal_uncertain","journal_unavailable","unresolved_operation","fault_latched"].includes(demand.release_status);
+        let message,style="error";
+        if(uncertain){
+          message="Standby release outcome is uncertain. Review the current thermostat and pending operation before resuming.";
+        }else if(demand.release_in_progress===true||demand.release_status==="checking"){
+          message="Standby release in progress: one time-limited attempt to return the managed target to 28.0 °C.";
+          style="muted";
+        }else if(demand.release_status==="acknowledged"&&demand.last_acknowledged_target===28&&demand.state==="standby"){
+          message="Standby release was confirmed at 28.0 °C. Automatic control remains disarmed.";
+          style="muted";
+        }else if(["authorization_changed","pre_transmission_rejected","physical_target_changed","physical_thermal_unverified","invalid_or_unavailable","read_failed","observation_or_inhibited"].includes(demand.release_status)){
+          message="Standby release was withheld. Check the current thermostat before resuming.";
+        }else if(demand.release_status==="cancelled"){
+          message="Standby release was cancelled. Check the current thermostat before resuming.";
+        }else{
+          message="Standby release was not confirmed. Check the current thermostat before resuming.";
+        }
+        this.node("small",message,section,style);
       }
       const checks=controller.diagnostics?.checks;
       if(checks&&typeof checks==="object"){

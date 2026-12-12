@@ -9,6 +9,7 @@ from .actuator import Result,valid,packet_thermal_ready
 from .policy import Decision
 from .target_program import TargetProgram
 from .observation_cycle import ProgramSnapshot
+from .demand_release import ReleaseClaim,ReleaseEvidence,RELEASE_SECONDS
 from .supervised_test import SupervisedTest
 
 @dataclass(frozen=True)
@@ -20,7 +21,7 @@ class AcknowledgedDemand:
 
 class ControllerRuntime:
     def __init__(self,transport,journal,gate,evidence,clock,*,program_reader=None,program_current=None,
-                 program_status=None):
+                 program_status=None,release_evidence=None,release_current=None):
         self.gate=gate
         self.closed=False
         self.lock=asyncio.Lock()
@@ -34,9 +35,15 @@ class ControllerRuntime:
         self.program_reader=program_reader
         self.program_current=program_current
         self.program_status=program_status
+        self.release_evidence=release_evidence
+        self.release_current=release_current
+        self.release_claim=None
+        self.release_reason=None
+        self.release_status=None
         self.refresh_deadline=None
         self._program_withdrawn=False
         self.automatic_baseline=None
+        self.automatic_actor=None
         self.automatic_program=None
         self.supervised_pass=None
         self.acknowledged_demand=None
@@ -48,6 +55,7 @@ class ControllerRuntime:
     def _revoke_automatic(self):
         self.gate.disarm()
         self.automatic_baseline=None
+        self.automatic_actor=None
         self.supervised_pass=None
         self.refresh_deadline=None
         self._withhold_demand()
@@ -61,13 +69,14 @@ class ControllerRuntime:
                 and self.demand_state not in ("external_override","uncertain")):
             self.demand_state="review_required"
 
-    def _record_demand(self,operation,target,*,authorized):
+    def _record_demand(self,operation,target,*,authorized,source=None):
         previous=self.acknowledged_demand
         if operation is None and previous is not None:
             operation=previous.operation
         if not isinstance(operation,str) or not operation:
             return
-        source=getattr(self.transport,"source_identity",self.gate.source)
+        if source is None:
+            source=self._source_identity()
         self.acknowledged_demand=AcknowledgedDemand(operation,target,source)
         self.external_target=None
         self.demand_state=("standby" if target==28 else "owned" if authorized else "review_required")
@@ -82,11 +91,15 @@ class ControllerRuntime:
                 "external_target":self.external_target,
                 "observation_deferred":self.refresh_deadline is not None,
                 "review_required":self.demand_state in ("review_required","uncertain"),
+                "release_reason":self.release_reason,
+                "release_status":self.release_status,
+                "release_in_progress":self.release_claim is not None,
                 "cleanup_authorized":False}
 
     def revoke(self):
         """Invalidate pending and in-flight permission before waiting for locks."""
         self.generation+=1
+        self.release_claim=None
         self.supervised.permit=None
         self._revoke_automatic()
 
@@ -94,6 +107,8 @@ class ControllerRuntime:
         """Synchronous final-boundary check; independent evidence is checked earlier."""
         if self.closed or self.active_generation is None or self.active_generation!=self.generation:
             return False
+        if self.release_claim is not None:
+            return self._release_current()
         if self.automatic_program is not None:
             program=self.automatic_program
             if self.automatic_baseline!=program.before or not program.usable(self.clock()):
@@ -104,6 +119,104 @@ class ControllerRuntime:
             return False
         permit=self.supervised.executing
         return permit is not None and self.clock()<permit.expires
+
+    def _source_identity(self):
+        return getattr(self.transport,"source_identity",self.gate.source)
+
+    def _release_current(self):
+        """Final synchronous release guard, after the transport's last read."""
+        claim=self.release_claim
+        record=self.acknowledged_demand
+        try:
+            return (claim is not None and record is not None and not self.closed
+                    and claim.generation==self.generation==self.active_generation
+                    and claim.usable(self.clock())
+                    and self.gate.source==claim.entity and self._source_identity()==claim.source
+                    and self.release_current is not None
+                    and self.release_current(claim.actor,claim.source) is True
+                    and (record.operation,record.target,record.source)==
+                        (claim.operation,claim.before,claim.source)
+                    and self.demand_state not in ("external_override","uncertain")
+                    and not self.supervised.actuator.faulted)
+        except Exception:
+            return False
+
+    async def _authorize_release(self,decision):
+        claim=self.release_claim
+        if (not self._release_current() or self.release_evidence is None
+                or decision.target!=28 or decision.reason!="owned_demand_release"):
+            return False
+        evidence=await self.release_evidence(claim.actor)
+        if (not self._release_current() or not isinstance(evidence,ReleaseEvidence)
+                or not evidence.permits(claim.source)):
+            return False
+        actual=await self.transport.read()
+        if (not self._release_current() or not valid(actual,28)
+                or actual.native_mode!="ready" or actual.step!=.5):
+            return False
+        if actual.target!=claim.before:
+            self.demand_state="external_override"
+            self.external_target=actual.target
+            return False
+        return True
+
+    async def _stop_automatic(self,cause,generation):
+        """Disarm heating, then optionally reduce one still-owned target once.
+
+        This is only reached by the internal automatic acceptance path. It is
+        not a recovery action, a retry, or permission supplied by old history.
+        Independent release evidence is absent in the installed HA runtime.
+        """
+        record=self.acknowledged_demand
+        claim=None
+        if (self.release_evidence is not None and self.release_current is not None
+                and record is not None
+                and self.automatic_baseline==record.target
+                and self.automatic_actor is not None
+                and not self.closed and generation==self.generation
+                and self.demand_state=="owned" and not self.supervised.actuator.faulted
+                and self._source_identity()==record.source):
+            try:
+                now=self.clock()
+                candidate=ReleaseClaim(self.automatic_actor,record.operation,record.target,
+                    record.source,self.gate.source,generation,now,now+RELEASE_SECONDS)
+                if candidate.usable(now):
+                    claim=candidate
+            except Exception:
+                pass
+        self._revoke_automatic()
+        if claim is None:
+            return cause
+        self.release_claim=claim
+        self.release_reason=cause.status
+        self.release_status="checking"
+        self.automatic_program=None
+        self.active_generation=generation
+        try:
+            # Bound evidence, durable intent, transmission and acknowledgement
+            # together. The synchronous guard independently checks the deadline.
+            result=await asyncio.wait_for(self.supervised.actuator.apply(
+                Decision(28,"owned_demand_release",True),expected_before=claim.before),
+                RELEASE_SECONDS)
+            self.release_status=result.status
+            if result.status=="acknowledged":
+                # Real acknowledgement after revocation remains history only.
+                self._record_demand(result.operation,28,authorized=False,source=claim.source)
+                return Result("demand_released",result.operation)
+            self._withhold_demand()
+            return Result("demand_release_withheld",result.operation)
+        except asyncio.CancelledError:
+            self.release_status="cancelled"
+            self._withhold_demand()
+            raise
+        except Exception:
+            self.release_status="failed"
+            self._withhold_demand()
+            return Result("demand_release_failed")
+        finally:
+            # The eligibility is consumed even when definitely not sent.
+            self.release_claim=None
+            self.active_generation=None
 
     def _program_current(self,program):
         """Never await between verifying the observer's intent and service entry."""
@@ -175,6 +288,8 @@ class ControllerRuntime:
         return None
 
     async def _authorize_decision(self,decision):
+        if self.release_claim is not None:
+            return await self._authorize_release(decision)
         program=self.automatic_program
         if program is None:
             return await self.supervised._authorize(decision)
@@ -203,6 +318,7 @@ class ControllerRuntime:
             before=self.supervised_pass[1]
             self.gate.disarm()
             self.automatic_baseline=None
+            self.automatic_actor=None
             self.refresh_deadline=None
             self._withhold_demand()
             await self.supervised.cancel()
@@ -225,6 +341,9 @@ class ControllerRuntime:
                     self._revoke_automatic()
                     return False
                 self.automatic_baseline=before
+                self.automatic_actor=actor
+                self.release_reason=None
+                self.release_status=None
                 self._record_demand(self.supervised_pass[2],before,authorized=True)
                 return True
             except asyncio.CancelledError:
@@ -246,10 +365,10 @@ class ControllerRuntime:
             if self.automatic_baseline is None:
                 return Result("automatic_disarmed")
             generation=self.generation
+            owned=self.acknowledged_demand
             try:
                 if not await self.gate.permits():
-                    self._revoke_automatic()
-                    return Result("authorization_changed")
+                    return await self._stop_automatic(Result("authorization_changed"),generation)
                 baseline=self.automatic_baseline
                 if baseline is None or generation!=self.generation:
                     return Result("authorization_changed")
@@ -268,13 +387,11 @@ class ControllerRuntime:
                 if p is None:
                     if self._observation_can_defer():
                         return Result("awaiting_observation")
-                    self._revoke_automatic()
-                    return Result("program_unavailable")
+                    return await self._stop_automatic(Result("program_unavailable"),generation)
                 if p.before!=actual.target:
                     return Result("awaiting_observation")
                 if p.requires_thermal and not packet_thermal_ready(actual):
-                    self._revoke_automatic()
-                    return Result("automatic_source_unverified")
+                    return await self._stop_automatic(Result("automatic_source_unverified"),generation)
                 if self.closed or generation!=self.generation:
                     return Result("authorization_changed")
                 self.automatic_program=p
@@ -285,7 +402,8 @@ class ControllerRuntime:
                     require_thermal=p.requires_thermal)
                 if result.status in ("acknowledged","already_set"):
                     authorized=not self.closed and generation==self.generation
-                    self._record_demand(result.operation,p.target,authorized=authorized)
+                    self._record_demand(result.operation,p.target,authorized=authorized,
+                        source=owned.source if owned is not None else None)
                     if authorized:
                         self.automatic_baseline=p.target
                 else:
@@ -293,6 +411,8 @@ class ControllerRuntime:
                         return Result("awaiting_observation",result.operation)
                     if self.supervised.actuator.faulted:
                         self.demand_state="uncertain"
+                    if result.status in ("authorization_changed","physical_thermal_unverified"):
+                        return await self._stop_automatic(result,generation)
                     self._revoke_automatic()
                 return result
             except asyncio.CancelledError:
