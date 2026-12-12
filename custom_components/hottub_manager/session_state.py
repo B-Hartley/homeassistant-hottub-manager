@@ -45,7 +45,13 @@ class State:
     restorable: tuple=()
 
 def encode(state):
-    return asdict(state)
+    data=asdict(state)
+    # Preserve the old on-disk shape until a future cancellation actually
+    # requires the new metadata. A pre-dev.37 rollback with active metadata
+    # requires restoring the pre-upgrade storage backup.
+    if not state.restorable:
+        data.pop("restorable")
+    return data
 
 def decode(raw):
     data=dict(raw)
@@ -116,9 +122,8 @@ def apply(state, command, now, recurring=(), *, expected_revision, **args):
         if command=="pause":
             changes.update(pulse_id=None,pulse_until=None,boost_id=None,boost_until=None)
     elif command in ("end","skip_next","cancel_booking"):
-        # Ending is an action on the current session. Future occurrences are
-        # cancelled explicitly through Skip next; an idle End must not silently
-        # remove a booking later in the day or week.
+        # Ending is an action on the current session. Only an explicit future
+        # cancellation is restorable; never turn a past End into a future skip.
         b=active if command=="end" else upcoming
         if command=="cancel_booking":
             b=next((x for x in current if x.id==args.get("id") and x.start>now),None)
@@ -151,7 +156,7 @@ def apply(state, command, now, recurring=(), *, expected_revision, **args):
         start,minutes,target=args["start"],args["minutes"],args["target"]
         if not number(start) or not now<start<=now+MAX_FUTURE or not number(minutes) or not 5<=minutes<=360:
             raise ValueError("Invalid booking time")
-        if not number(target) or abs(target*2-round(target*2))>1e-6:
+        if not number(target) or not 28<=target<=40 or abs(target*2-round(target*2))>1e-6:
             raise ValueError("Use half-degree temperature increments")
         updated=Booking(ident,start,start+minutes*60,target)
         changes["bookings"]=tuple(updated if x.id==ident else x for x in state.bookings)
