@@ -313,3 +313,19 @@ test("flow-associated temperature evidence is labeled separately from the coolin
   assert.ok(texts.some(t=>t.includes("could be a held reading")));
   assert.equal(requests.length,0);
 });
+
+test("commissioning preflight displays writer state and possible test without any writes",()=>{
+  const {card,requests}=createCard({controller:{state:"disarmed",diagnostics:{
+    writer_inventory:{reviewed:true,valid:true,writers:[
+      {entity:"automation.writer",kind:"automation",state:"on",current:0,clear:false},
+      {entity:"script.writer",kind:"script",state:"off",current:0,clear:true}]},
+    test_preview:{before:36,target:35.5,candidate_available:true,evidence_clear:false,enabled:false,authorization:false}
+  }}});
+  const texts=descendants(card.shadowRoot).map(n=>n.textContent);
+  assert.ok(texts.includes("Writer inventory: reviewed · 2 listed"));
+  assert.ok(texts.includes("automation.writer · Enabled · active runs 0"));
+  assert.ok(texts.includes("script.writer · Idle · active runs 0"));
+  assert.ok(texts.includes("Possible supervised test: 36.0 °C to 35.5 °C (not authorized)"));
+  assert.ok(texts.includes("Test prerequisites: blocked · option disabled"));
+  assert.equal(requests.length,0);
+});
