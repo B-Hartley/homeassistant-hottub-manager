@@ -329,3 +329,15 @@ test("commissioning preflight displays writer state and possible test without an
   assert.ok(texts.includes("Test prerequisites: blocked · option disabled"));
   assert.equal(requests.length,0);
 });
+
+test("additional natural switching candidates are explicitly not used for control",()=>{
+  const {card,requests}=createCard({telemetry:{available:true,observed_at:new Date().toISOString(),
+    switch_candidate_start_count:2,switch_candidate_stop_count:3,
+    switch_candidate_start_offset:.5,switch_candidate_stop_offset:-.5,
+    switch_candidate_start_lag:30,switch_candidate_stop_lag:0,
+    switch_candidate_start_span:60,switch_candidate_stop_span:30}});
+  const texts=descendants(card.shadowRoot).map(n=>n.textContent);
+  assert.ok(texts.includes("Additional physical switching candidates (not used for control): 2 starts / 3 stops"));
+  assert.ok(texts.some(t=>t.includes("median sample lag 30.0 s / 0.0 s")));
+  assert.equal(requests.length,0);
+});
