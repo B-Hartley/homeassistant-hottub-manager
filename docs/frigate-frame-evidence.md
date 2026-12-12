@@ -26,6 +26,29 @@ Use a disposable clean source checkout, not the running add-on or container file
 
 The first command after clone validates without editing. The second writes the four source files to that checkout. Exact names must match Frigate configuration and topic casing. A custom Frigate image/add-on build, normal Frigate test suite, restart and rollback to the existing image are separate deployment work. The source-contract CI verifies the pinned source anchors, compile compatibility and helper import, not a complete running Frigate instance. The patch is not part of the Manager installation ZIP and has not been applied to the live Frigate server.
 
+## Prepare a verified overlay for an existing Docker deployment
+
+For an existing official Frigate Docker image, rebuilding its full dependency stack is unnecessary. The separate `scripts/prepare_frigate_image.py` utility prepares a four-file overlay on the installed immutable official image digest. It requires the private resolved configuration check and exact upstream source blob hashes, and does not run Docker or modify a live service.
+
+On the Frigate host, identify the actual existing container and inspect its immutable image ID and repository digests (do not dump the container environment or full inspection JSON):
+
+    docker inspect --format '{{.Image}}' YOUR_EXISTING_FRIGATE_CONTAINER
+    docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' YOUR_IMAGE_ID
+
+Choose the matching `ghcr.io/blakeblackshear/frigate@sha256:...` digest from that installed image, not a moving stable tag. Preserve the current architecture and GPU/detector variant; if an official digest is unavailable, stop rather than silently choose a different base image. The pinned source checkout must be clean, with the original four source hashes and no evidence helper.
+
+    python scripts/prepare_frigate_image.py ./frigate --config-json ./private-config.json --output ./htm-overlay-context --base-image 'ghcr.io/blakeblackshear/frigate@sha256:REPLACE_WITH_64_HEX_DIGEST' --camera CAMERA --model MODEL --zone ZONE
+
+The output directory must not exist and must be outside the upstream checkout. It contains only generated overlay files, a Dockerfile, source verification code, a redacted manifest and an allowlisting .dockerignore; it never copies the private configuration. Inspect the manifest and chosen camera/model/zone. The Dockerfile checks the actual original installed-image source bytes, not only the checkout, then verifies and compiles the patched files and smoke-tests the standalone helper. It inherits the original image's entrypoint, dependencies and configuration and copies only the four checked Python files into the final stage.
+
+Build separately, using the same platform as the installed image:
+
+    docker build --network=none --pull=false -t frigate-htm-evidence:0.18.2-local ./htm-overlay-context
+
+This builds a candidate image only; it does not start, stop or replace a container. If a build fails, do not bypass the source or digest checks. The automated source-contract tests compare generated overlay bytes with a pinned upstream checkout; they do not certify the user's actual Docker image or detector runtime.
+
+Before deployment, back up the existing compose configuration, config directory, database and trained models, retain the original image/digest, and verify the migration/rollback procedure and maintenance window. Do not run a second live instance on the same writable config/database, cameras, MQTT topic prefix or device allocations. Preserve existing mounts, network, GPU access, environment, health checks and other cameras. Changing only the image reference in a separately reviewed copy of the deployment and reverting to the original reference provides a narrow rollback path. No automatic image swap, container restart or camera setting change is implemented. The actual build, source/clock tests and live model/zone acceptance are still required.
+
 ## HA configuration after source acceptance
 
 Configure two MQTT sensors whose **state** contains the complete JSON message. Do not split state and timestamp into separate MQTT subscriptions/attributes. For example (replace all placeholders, including topic prefix):

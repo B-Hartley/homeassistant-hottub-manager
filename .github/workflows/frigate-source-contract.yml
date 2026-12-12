@@ -2,10 +2,10 @@ name: Frigate source contract
 on:
   pull_request:
     branches: [main]
-    paths: ['scripts/prepare_frigate_evidence.py', 'scripts/frigate_evidence_producer.py', '.github/workflows/frigate-source-contract.yml']
+    paths: ['scripts/prepare_frigate_evidence.py', 'scripts/frigate_evidence_producer.py', 'scripts/prepare_frigate_image.py', 'tests/test_frigate_image.py', '.github/workflows/frigate-source-contract.yml']
   push:
     branches: [main]
-    paths: ['scripts/prepare_frigate_evidence.py', 'scripts/frigate_evidence_producer.py', '.github/workflows/frigate-source-contract.yml']
+    paths: ['scripts/prepare_frigate_evidence.py', 'scripts/frigate_evidence_producer.py', 'scripts/prepare_frigate_image.py', 'tests/test_frigate_image.py', '.github/workflows/frigate-source-contract.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -25,7 +25,39 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             frigate
+      - name: Generate private-config-checked image context from pinned upstream bytes
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from scripts.prepare_frigate_image import create_context
+          config = {
+              "mqtt": {"enabled": True, "topic_prefix": "frigate"},
+              "cameras": {"ExampleCamera": {"enabled": True, "detect": {"enabled": True},
+                  "objects": {"track": ["person"]},
+                  "zones": {"ExampleZone": {"enabled": True, "objects": ["person"]}}}},
+              "classification": {"custom": {"ExampleLid": {"enabled": True, "threshold": .8,
+                  "state_config": {"interval": 20, "cameras": {"ExampleCamera": {"crop": [0,0,1,1]}}}}}}
+          }
+          Path("example-config.json").write_text(json.dumps(config))
+          manifest = create_context("upstream-frigate", "example-config.json", "overlay-context",
+              "ghcr.io/blakeblackshear/frigate@sha256:" + "a"*64,
+              "ExampleCamera", "ExampleLid", "ExampleZone")
+          assert not manifest["physical_acceptance"]
+          assert len(manifest["overlay_sha256"]) == 4
+          PY
       - run: python scripts/prepare_frigate_evidence.py upstream-frigate --camera ExampleCamera --model ExampleLid --zone ExampleZone
       - run: python scripts/prepare_frigate_evidence.py upstream-frigate --camera ExampleCamera --model ExampleLid --zone ExampleZone --apply
+      - name: Compare prepared overlay to exact patched source
+        run: |
+          python - <<'PY'
+          import json,hashlib
+          from pathlib import Path
+          root=Path("upstream-frigate")
+          context=Path("overlay-context")
+          for name,digest in json.loads((context/"manifest.json").read_text())["overlay_sha256"].items():
+              assert (root/name).read_bytes()==(context/"overlay"/name).read_bytes()
+              assert hashlib.sha256((root/name).read_bytes()).hexdigest()==digest
+          PY
       - run: python -m compileall -q upstream-frigate/frigate/util/hottub_evidence.py upstream-frigate/frigate/data_processing/real_time/custom_classification.py upstream-frigate/frigate/embeddings/maintainer.py upstream-frigate/frigate/track/object_processing.py
       - run: python -c "import runpy; m=runpy.run_path('upstream-frigate/frigate/util/hottub_evidence.py'); assert m['TARGET_CAMERA'] == 'ExampleCamera'; assert m['ClassificationEvidence']().observe('ExampleCamera', 100, 'Closed', .95, .8, 101)['value'] == 'unknown'"
