@@ -633,3 +633,14 @@ class ObserverRuntimeTests(unittest.IsolatedAsyncioTestCase):
             schedule_revision=3,id="once:test",start=t+1800,minutes=45,target=39)
         self.assertEqual(self.observer.session_store.state.bookings[0].target,39)
         self.hass.services.async_call.assert_not_awaited()
+
+    async def test_observer_reports_light_packets_without_sending_light_actions(self):
+        self.client.raw.update(light1=True,light2=False)
+        result=await self.refresh()
+        self.assertIs(result["spa_physical_light1"],True)
+        self.assertIs(result["spa_physical_light2"],False)
+        self.client.raw.update(light1=None,light2="on")
+        result=await self.refresh(30)
+        self.assertIsNone(result["spa_physical_light1"])
+        self.assertIsNone(result["spa_physical_light2"])
+        self.hass.services.async_call.assert_not_awaited()
