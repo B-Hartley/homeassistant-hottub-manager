@@ -1,6 +1,6 @@
 # Current implementation status
 
-Reviewed **11 December 2026**, including the dev.26 target-program, maintenance, Telegram and Frigate evidence changes. Current packaged preview: **0.1.0-dev.34**. The earlier [first-release scope](design-review-2026-12-05.md) remains the product boundary; its baseline findings are not a current feature inventory.
+Reviewed **11 December 2026**, including the dev.26 target-program, maintenance, Telegram and Frigate evidence changes. Current packaged preview: **0.1.0-dev.35**. The earlier [first-release scope](design-review-2026-12-05.md) remains the product boundary; its baseline findings are not a current feature inventory.
 
 **Normal operation remains observation-only with editable planning state. The optional administrator-only supervised test is disabled by default; there is no automatic thermostat or lighting writer. The optional Telegram planner replies only to explicitly authorized requests; it is disabled by default.** An accepted booking, a feasible forecast or a passing diagnostic checklist does not authorize a physical command. Existing heating automations remain responsible for operation.
 
@@ -78,3 +78,7 @@ A frozen-model cooling validation window can now span condition-only physical pa
 ## dev.34 commissioning preflight
 
 The administrator snapshot and bundled card now display the reviewed writer inventory with individual live state/execution counts, and the possible downward half-degree setpoint using the shared test eligibility rules. Neither the preview nor the local-only static reference audit creates a permit or asserts an exhaustive inventory. Review mixed workflows and external clients locally; real source timestamps and all existing independent safety checks remain required. See [dev.34 preview notes](dev34-preview.md). No live writer or automatic arming is enabled.
+
+## dev.35 natural switching candidates
+
+Continuously observed physical target/heater conditions may bridge unmeasured idle water for a separate diagnostic switching candidate. Require at least five minutes of the previous heater state, unchanged target, qualified conditions, and a real flow-associated measurement within 60 seconds of observing the change and 90 seconds of the preceding packet. Report bounded persisted counts, offsets and timing uncertainty independently from the strict thermostat-learning cohort. Do not treat candidates as thresholds or use them for readiness or controller forecasts. See [dev.35 preview notes](dev35-preview.md). No additional device commands or source deployment.
