@@ -64,9 +64,11 @@ def create_owner(hass,entry,grid_reader,is_open):
         pinned=configuration()
         def guard():
             return (is_open() and configuration()==pinned
+                    and owner.transmission_current()
                     and not preflight(hass.states,entry.options,dt_util.now())["blockers"])
         return create_pinned_light_transport(hass,source_config(entry)["thermostat"],
             entry.options.get("activity_bindings",{}).get("lights"),monotonic,Context(user_id=actor),guard=guard)
-    return LightCommissioning(FlashJournal(Store(hass,1,
+    owner=LightCommissioning(FlashJournal(Store(hass,1,
         f"hottub_manager.{entry.entry_id}.lighting_flash")),transport,admin,evidence,
         configuration,monotonic,time)
+    return owner

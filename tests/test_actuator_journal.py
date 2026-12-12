@@ -56,6 +56,95 @@ class JournalTests(JournalFixture,unittest.IsolatedAsyncioTestCase):
             await self.new_journal(None).begin("command",35.5)
         self.assertIsNone(self.store.data)
 
+    async def test_acknowledgement_survives_restart_as_source_bound_history(self):
+        await self.journal.begin("heating",38.5)
+        await self.journal.complete("heating","acknowledged")
+        expected={"operation":"heating","target":38.5,"source":SOURCE}
+        self.assertIsNone(self.store.data["pending"])
+        self.assertEqual(self.store.data["last_acknowledged"],expected)
+        restarted=self.new_journal()
+        self.assertFalse(await restarted.pending())
+        record=await restarted.acknowledged_record()
+        self.assertEqual(record,expected)
+        record["target"]=28
+        self.assertEqual(await restarted.acknowledged_record(),expected)
+        # Reading through a replacement or an unbound source never relabels
+        # the history as belonging to the new device.
+        self.assertEqual(await self.new_journal(REPLACEMENT).acknowledged_record(),expected)
+        self.assertEqual(await self.new_journal(None).acknowledged_record(),expected)
+
+    async def test_pending_and_definitely_unsent_intent_preserve_previous_acknowledgement(self):
+        await self.journal.begin("heating",38.5)
+        await self.journal.complete("heating","acknowledged")
+        previous=await self.journal.acknowledged_record()
+        await self.journal.begin("standby",28)
+        restarted=self.new_journal()
+        self.assertEqual(await restarted.acknowledged_record(),previous)
+        self.assertEqual((await restarted.pending_record())["target"],28)
+        await restarted.complete("standby","not_sent")
+        self.assertFalse(await restarted.pending())
+        self.assertEqual(await self.new_journal().acknowledged_record(),previous)
+
+    async def test_recovery_review_does_not_claim_a_new_acknowledgement(self):
+        await self.journal.begin("heating",38.5)
+        await self.journal.complete("heating","acknowledged")
+        previous=await self.journal.acknowledged_record()
+        for observed in (28,36):
+            await self.journal.begin("uncertain",28)
+            await self.journal.resolve_reviewed("uncertain",observed,"admin")
+            self.assertEqual(await self.journal.acknowledged_record(),previous)
+            self.assertEqual(await self.new_journal().acknowledged_record(),previous)
+
+    async def test_acknowledgement_only_replaced_by_an_actual_acknowledged_completion(self):
+        await self.journal.begin("heating",38.5)
+        await self.journal.complete("heating","acknowledged")
+        await self.journal.begin("standby",28)
+        await self.journal.complete("standby","acknowledged")
+        self.assertEqual(await self.new_journal().acknowledged_record(),
+                         {"operation":"standby","target":28,"source":SOURCE})
+
+    async def test_legacy_or_reviewed_journal_does_not_invent_acknowledgement_history(self):
+        for stored in (None,{"pending":None},
+                       {"pending":None,"last_operation":"old","outcome":"acknowledged","source":SOURCE},
+                       {"pending":None,"last_operation":"old","outcome":"reviewed_target_matches",
+                        "requested_target":38.5,"observed_target":38.5,"source":SOURCE}):
+            self.store.data=stored
+            with self.subTest(stored=stored):
+                self.assertIsNone(await self.new_journal().acknowledged_record())
+        self.store.data=None
+        self.journal=self.new_journal()
+        await self.journal.begin("not-sent",35.5)
+        await self.journal.complete("not-sent","not_sent")
+        self.assertIsNone(await self.new_journal().acknowledged_record())
+        await self.journal.begin("reviewed",35.5)
+        await self.journal.resolve_reviewed("reviewed",35.5,"admin")
+        self.assertIsNone(await self.new_journal().acknowledged_record())
+
+    async def test_malformed_acknowledgement_blocks_read_and_new_intent(self):
+        valid={"operation":"heating","target":38.5,"source":SOURCE}
+        invalid=(True,[],{},valid|{"target":True},valid|{"target":float("nan")},
+                 valid|{"target":28.2},valid|{"source":None},valid|{"source":REPLACEMENT[:-1]},
+                 {"operation":"heating","target":38.5},valid|{"unexpected":True})
+        for record in invalid:
+            self.store.data={"pending":None,"last_acknowledged":record}
+            journal=self.new_journal()
+            with self.subTest(record=record):
+                with self.assertRaises(ValueError):
+                    await journal.acknowledged_record()
+                with self.assertRaises(ValueError):
+                    await journal.begin("new",28)
+                self.assertFalse(journal.loaded)
+
+    async def test_changed_or_legacy_source_cannot_be_marked_acknowledged(self):
+        for record in ({"operation":"old","target":35.5,"source":REPLACEMENT},
+                       {"operation":"old","target":35.5}):
+            self.store.data={"pending":record}
+            journal=self.new_journal()
+            with self.subTest(record=record),self.assertRaisesRegex(ValueError,"source"):
+                await journal.complete("old","acknowledged")
+            self.assertTrue(await journal.pending())
+            self.assertIsNone(await journal.acknowledged_record())
+
     async def test_restart_preserves_source_and_review(self):
         await self.journal.begin("command",35.5)
         self.assertEqual(self.store.data["pending"]["source"],SOURCE)
@@ -108,8 +197,27 @@ class JournalTests(JournalFixture,unittest.IsolatedAsyncioTestCase):
             await self.journal.complete("command","acknowledged")
         with self.assertRaisesRegex(RuntimeError,"reload"):
             await self.journal.pending_record()
+        with self.assertRaisesRegex(RuntimeError,"reload"):
+            await self.journal.acknowledged_record()
         self.store.failure=None
-        self.assertFalse(await self.new_journal().pending())
+        restarted=self.new_journal()
+        self.assertFalse(await restarted.pending())
+        self.assertEqual(await restarted.acknowledged_record(),
+                         {"operation":"command","target":35.5,"source":SOURCE})
+
+    async def test_ambiguous_new_intent_does_not_erase_previous_acknowledgement(self):
+        await self.journal.begin("heating",38.5)
+        await self.journal.complete("heating","acknowledged")
+        previous=await self.journal.acknowledged_record()
+        self.store.failure=OSError("save response lost")
+        with self.assertRaises(OSError):
+            await self.journal.begin("standby",28)
+        with self.assertRaisesRegex(RuntimeError,"reload"):
+            await self.journal.acknowledged_record()
+        self.store.failure=None
+        restarted=self.new_journal()
+        self.assertTrue(await restarted.pending())
+        self.assertEqual(await restarted.acknowledged_record(),previous)
 
     async def test_source_cannot_change_within_one_instance(self):
         with self.assertRaisesRegex(ValueError,"source changed"):

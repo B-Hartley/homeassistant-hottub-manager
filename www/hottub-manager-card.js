@@ -1,5 +1,5 @@
 /* Hot Tub Manager advisory Lovelace card. No physical thermostat calls. */
-const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.43";
+const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.44";
 class HotTubManagerCard extends HTMLElement {
   constructor() {
     super();
@@ -379,6 +379,22 @@ class HotTubManagerCard extends HTMLElement {
       const section=this.disclosure(card,"controller","Controller commissioning (read-only)");
       this.node("small","Controller: "+(controller.state||"Unknown")+" · automatic physical commands disabled",section);
       this.node("small","Supervised testing: "+(controller.supervised_test_enabled===true?"enabled, explicit action only":"disabled"),section,"muted");
+      const acknowledged=controller.last_acknowledged_command;
+      if(acknowledged&&Number.isFinite(acknowledged.target)){
+        this.node("small","Last confirmed thermostat command: "+fmt(acknowledged.target," °C")+" (history; current target and ownership must be checked)",section,"muted");
+      }
+      const demand=controller.automatic_demand;
+      if(demand&&Number.isFinite(demand.last_acknowledged_target)){
+        this.node("small","Last confirmed managed target: "+fmt(demand.last_acknowledged_target," °C"),section,"muted");
+        if(demand.state==="uncertain"){
+          this.node("small","A command outcome is uncertain. Review the current thermostat and pending operation before resuming.",section,"error");
+        }else if(demand.review_required===true){
+          this.node("small","Control stopped with a previous heating target recorded. Check the current thermostat before resuming.",section,"error");
+        }else if(demand.state==="external_override"){
+          this.node("small","A different thermostat target was observed: "+fmt(demand.external_target," °C")+". Automatic ownership was released.",section,"muted");
+        }
+        if(demand.observation_deferred===true)this.node("small","Waiting for the current planning update; no command is being sent.",section,"muted");
+      }
       const checks=controller.diagnostics?.checks;
       if(checks&&typeof checks==="object"){
         const names={administrator:"Administrator",writers:"Competing controllers",grid:"Grid and Power Down",occupancy:"Occupancy and jets",lid:"Lid",physical:"Physical thermostat",controller:"Controller"};

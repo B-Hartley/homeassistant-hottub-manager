@@ -9,6 +9,7 @@ from custom_components.hottub_manager.controller_runtime import ControllerRuntim
 from custom_components.hottub_manager.commissioning_gate import CommissioningGate,Evidence as GateEvidence
 from custom_components.hottub_manager.supervised_test import Evidence
 from custom_components.hottub_manager.target_program import TargetProgram
+from custom_components.hottub_manager.observation_cycle import ProgramSnapshot
 
 class Transport:
     def __init__(self):
@@ -220,3 +221,206 @@ class RuntimeProgramTests(unittest.IsolatedAsyncioTestCase):
                                 program_current=lambda p:p==self.program)
         self.assertFalse(await fresh.arm_automatic("admin"))
         self.assertEqual((await fresh.run_automatic()).status,"automatic_disarmed")
+
+    def observing(self,status="refreshing",*,generation=1,started=100,deadline=115):
+        self.snapshot=ProgramSnapshot(status,"climate.spa",generation,
+            program=self.program if status=="ready" else None,started=started,deadline=deadline)
+        self.runtime.program_status=lambda:self.snapshot
+
+    async def test_bounded_refresh_preserves_permission_without_using_old_program(self):
+        await self.armed()
+        self.assertEqual((await self.runtime.run_automatic()).status,"acknowledged")
+        old=self.program
+        self.program=None
+        self.observing()
+        for now in (100,110,114.9):
+            self.clock=now
+            self.assertEqual((await self.runtime.run_automatic()).status,"awaiting_observation")
+            self.assertEqual(self.runtime.automatic_baseline,38.5)
+        self.assertEqual(self.transport.sent,[35.5,38.5])
+        self.program=replace(old,observed=self.clock,before=38.5,target=28,reason="standby")
+        self.observing("ready")
+        self.assertEqual((await self.runtime.run_automatic()).status,"acknowledged")
+        self.assertEqual(self.transport.sent,[35.5,38.5,28])
+        self.assertEqual(self.runtime.demand_status()["state"],"standby")
+        self.assertFalse(self.runtime.demand_status()["review_required"])
+
+    async def test_successive_refreshes_cannot_extend_deferral_deadline(self):
+        await self.armed()
+        self.program=None
+        self.observing()
+        self.assertEqual((await self.runtime.run_automatic()).status,"awaiting_observation")
+        self.clock=110
+        self.observing(generation=2,started=110,deadline=125)
+        self.assertEqual((await self.runtime.run_automatic()).status,"awaiting_observation")
+        self.clock=115
+        self.assertEqual((await self.runtime.run_automatic()).status,"program_unavailable")
+        self.assertEqual(self.runtime.demand_status()["state"],"review_required")
+        self.assertEqual(self.runtime.demand_status()["last_acknowledged_target"],35.5)
+        self.assertIsNone(self.runtime.automatic_baseline)
+        self.assertEqual(self.transport.sent,[35.5])
+
+    async def test_failed_or_malformed_refresh_never_preserves_automatic_permission(self):
+        for status in ("failed","source_unavailable","configuration_changed","refresh_timed_out"):
+            with self.subTest(status=status):
+                self.setUp()
+                await self.armed()
+                self.program=None
+                self.observing(status)
+                self.assertEqual((await self.runtime.run_automatic()).status,"program_unavailable")
+                self.assertIsNone(self.runtime.automatic_baseline)
+                self.assertTrue(self.runtime.demand_status()["review_required"])
+
+    async def test_completed_new_generation_cannot_revive_an_expired_defer_window(self):
+        await self.armed()
+        old=self.program
+        self.program=None
+        self.observing()
+        self.assertEqual((await self.runtime.run_automatic()).status,"awaiting_observation")
+        self.clock=110
+        self.observing(generation=2,started=110,deadline=125)
+        self.assertEqual((await self.runtime.run_automatic()).status,"awaiting_observation")
+        self.clock=120
+        self.program=replace(old,observed=120)
+        self.observing("ready",generation=2,started=110,deadline=125)
+        self.assertEqual((await self.runtime.run_automatic()).status,"program_unavailable")
+        self.assertIsNone(self.runtime.automatic_baseline)
+        self.assertEqual(self.transport.sent,[35.5])
+
+    async def test_physical_pretransmission_failure_is_never_mislabelled_as_refresh(self):
+        from custom_components.hottub_manager.actuator import PreTransmissionRejected
+        for status in ("ready","refreshing"):
+            with self.subTest(status=status):
+                self.setUp()
+                await self.armed()
+                self.observing("ready")
+                async def physical_rejected(*args,**kwargs):
+                    # The transport rejects a physical condition before the
+                    # observer guard has been called. A concurrent refresh is
+                    # not evidence that it caused the rejection.
+                    if status=="refreshing":
+                        self.program=None
+                        self.observing()
+                    raise PreTransmissionRejected("Native Ready mode not confirmed")
+                self.transport.set_temperature=physical_rejected
+                self.assertEqual((await self.runtime.run_automatic()).status,"pre_transmission_rejected")
+                self.assertIsNone(self.runtime.automatic_baseline)
+                self.assertEqual(self.transport.sent,[35.5])
+
+    async def test_refresh_during_durable_intent_defers_only_the_unsent_command(self):
+        await self.armed()
+        old=self.program
+        async def refresh_started():
+            self.program=None
+            self.observing()
+        self.journal.after_begin=refresh_started
+        result=await self.runtime.run_automatic()
+        self.assertEqual(result.status,"awaiting_observation")
+        self.assertEqual(self.journal.completed,["acknowledged","not_sent"])
+        self.assertEqual(self.runtime.automatic_baseline,35.5)
+        self.assertEqual(self.transport.sent,[35.5])
+        self.journal.after_begin=None
+        self.program=replace(old,observed=101,target=28,reason="standby")
+        self.clock=101
+        self.observing("ready")
+        self.assertEqual((await self.runtime.run_automatic()).status,"acknowledged")
+        self.assertEqual(self.transport.sent,[35.5,28])
+
+    async def test_completed_replacement_plan_can_follow_an_unsent_old_command(self):
+        await self.armed()
+        async def completed_refresh():
+            self.program=replace(self.program,target=28,reason="standby")
+            self.observing("ready")
+        self.journal.after_begin=completed_refresh
+        self.assertEqual((await self.runtime.run_automatic()).status,"awaiting_observation")
+        self.assertEqual(self.transport.sent,[35.5])
+        self.assertEqual(self.runtime.automatic_baseline,35.5)
+        self.journal.after_begin=None
+        self.assertEqual((await self.runtime.run_automatic()).status,"acknowledged")
+        self.assertEqual(self.transport.sent,[35.5,28])
+
+    async def test_revoked_gate_or_manual_change_during_refresh_cannot_defer_unsent_command(self):
+        for reason in ("gate","manual","cancel"):
+            with self.subTest(reason=reason):
+                self.setUp()
+                await self.armed()
+                async def changed():
+                    self.program=None
+                    self.observing()
+                    if reason=="gate": self.gate_clear=False
+                    elif reason=="manual": self.transport.target=37
+                    else: self.runtime.revoke()
+                self.journal.after_begin=changed
+                self.assertEqual((await self.runtime.run_automatic()).status,"authorization_changed")
+                self.assertIsNone(self.runtime.automatic_baseline)
+                self.assertEqual(self.transport.sent,[35.5])
+
+    async def test_supervised_acknowledgement_alone_is_not_an_automatic_demand_claim(self):
+        await self.supervised()
+        self.assertEqual(self.runtime.demand_status()["state"],"none")
+        self.assertIsNone(self.runtime.demand_status()["last_acknowledged_target"])
+        self.assertTrue(await self.runtime.arm_automatic("admin"))
+        self.assertEqual(self.runtime.demand_status()["state"],"owned")
+
+    async def test_revocation_retains_acknowledged_target_for_review_without_replay(self):
+        await self.armed()
+        self.assertEqual((await self.runtime.run_automatic()).status,"acknowledged")
+        await self.runtime.cancel()
+        status=self.runtime.demand_status()
+        self.assertEqual(status["state"],"review_required")
+        self.assertEqual(status["last_acknowledged_target"],38.5)
+        self.assertFalse(status["cleanup_authorized"])
+        self.assertEqual((await self.runtime.run_automatic()).status,"automatic_disarmed")
+        self.assertEqual(self.transport.sent,[35.5,38.5])
+
+    async def test_acknowledgement_after_cancellation_still_records_the_actual_command(self):
+        await self.armed()
+        async def acknowledged_after_revoke(operation,target):
+            self.runtime.revoke()
+            return await self.transport.read()
+        self.transport.wait_readback=acknowledged_after_revoke
+        result=await self.runtime.run_automatic()
+        self.assertEqual(result.status,"acknowledged")
+        status=self.runtime.demand_status()
+        self.assertEqual((status["state"],status["last_acknowledged_target"]),("review_required",38.5))
+        self.assertEqual(status["operation"],result.operation)
+        self.assertIsNone(self.runtime.automatic_baseline)
+        self.assertEqual(self.transport.sent,[35.5,38.5])
+
+    async def test_external_target_is_distinct_from_last_acknowledged_command(self):
+        await self.armed()
+        self.transport.target=37
+        self.assertEqual((await self.runtime.run_automatic()).status,"external_target_changed")
+        status=self.runtime.demand_status()
+        self.assertEqual((status["state"],status["last_acknowledged_target"],status["external_target"]),
+                         ("external_override",35.5,37))
+        self.assertFalse(status["cleanup_authorized"])
+
+    async def test_uncertain_command_does_not_promote_requested_target_to_acknowledged(self):
+        await self.armed()
+        self.transport.wait_readback=AsyncMock(side_effect=TimeoutError())
+        self.assertEqual((await self.runtime.run_automatic()).status,"write_uncertain")
+        status=self.runtime.demand_status()
+        self.assertEqual((status["state"],status["last_acknowledged_target"]),("uncertain",35.5))
+        self.assertTrue(status["review_required"])
+        self.assertEqual(self.journal.record["target"],38.5)
+
+    async def test_task_cancellation_during_readback_reports_uncertainty(self):
+        await self.armed()
+        self.transport.wait_readback=AsyncMock(side_effect=asyncio.CancelledError())
+        with self.assertRaises(asyncio.CancelledError):
+            await self.runtime.run_automatic()
+        self.assertEqual(self.runtime.demand_status()["state"],"uncertain")
+        self.assertEqual(self.runtime.demand_status()["last_acknowledged_target"],35.5)
+        self.assertTrue(self.runtime.supervised.actuator.faulted)
+        self.assertEqual(self.journal.record["target"],38.5)
+        self.assertIsNone(self.runtime.automatic_baseline)
+
+    async def test_failed_rearming_does_not_leave_demand_labelled_as_owned(self):
+        await self.armed()
+        self.assertEqual(self.runtime.demand_status()["state"],"owned")
+        self.program=None
+        self.assertFalse(await self.runtime.arm_automatic("admin"))
+        self.assertIsNone(self.runtime.automatic_baseline)
+        self.assertEqual(self.runtime.demand_status()["state"],"review_required")
+        self.assertFalse(self.runtime.demand_status()["cleanup_authorized"])

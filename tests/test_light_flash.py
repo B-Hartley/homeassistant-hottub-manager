@@ -38,7 +38,9 @@ class RunnerTests(unittest.IsolatedAsyncioTestCase):
         return self.auth
     async def read(self):
         return LightSample(self.seq,self.t,self.state,self.state)
-    async def edge(self,expected,target):
+    async def edge(self,expected,target,*,guard=lambda:True):
+        if guard() is not True:
+            raise PreTransmissionRejected()
         self.assertEqual(self.state,expected)
         self.assertEqual(self.store.raw["pending"],self.request.event_id)
         self.calls.append(target)
@@ -291,3 +293,61 @@ class HATransportRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.calls,["turn_on"])
         self.assertTrue(await FlashJournal(self.store).pending())
         self.assertTrue(self.packet["light1"])
+
+    async def test_runner_close_during_final_physical_read_prevents_service_entry(self):
+        entered,release=asyncio.Event(),asyncio.Event()
+        original=self.transport.frames
+        reads=0
+        async def frames():
+            nonlocal reads
+            reads+=1
+            if reads==2:
+                entered.set()
+                await release.wait()
+            return await original()
+        self.transport.frames=frames
+        execute=asyncio.create_task(self.runner.run(self.request))
+        await entered.wait()
+        self.runner.close()
+        release.set()
+        self.assertEqual(await execute,"pre_transmission_rejected")
+        self.assertEqual(self.calls,[])
+        self.hass.services.async_call.assert_not_awaited()
+        self.assertFalse(await self.journal.pending())
+        self.assertFalse(self.runner.faulted)
+
+    async def test_close_during_final_off_read_retains_the_first_on_edge(self):
+        entered,release=asyncio.Event(),asyncio.Event()
+        original=self.transport.frames
+        reads=0
+        async def frames():
+            nonlocal reads
+            reads+=1
+            if reads==4:
+                entered.set()
+                await release.wait()
+            return await original()
+        self.transport.frames=frames
+        execute=asyncio.create_task(self.runner.run(self.request))
+        await entered.wait()
+        self.runner.close()
+        release.set()
+        self.assertEqual(await execute,"interrupted_review_required")
+        self.assertEqual(self.calls,["turn_on"])
+        self.assertTrue(await self.journal.pending())
+        self.assertTrue(self.runner.faulted)
+
+    async def test_request_expiry_during_final_read_cannot_send(self):
+        original=self.transport.frames
+        reads=0
+        async def frames():
+            nonlocal reads
+            reads+=1
+            if reads==2:
+                self.now=131.
+                self.packet.update(sequence=2,received=self.now)
+            return await original()
+        self.transport.frames=frames
+        self.assertEqual(await self.runner.run(self.request),"pre_transmission_rejected")
+        self.assertEqual(self.calls,[])
+        self.assertFalse(await self.journal.pending())
