@@ -53,11 +53,15 @@ class ControllerOwner:
                 return {"state":"closed","physical_commands_enabled":False}
             try:
                 pending=await self.journal.pending()
+                acknowledged=await self.journal.acknowledged_record()
             except Exception:
                 return {"state":"journal_unavailable","physical_commands_enabled":False}
             faulted=self.runtime is not None and self.runtime.supervised.actuator.faulted
+            demand=self.runtime.demand_status() if self.runtime is not None else None
             return {"state":"recovery_required" if pending or faulted else "disarmed",
                     "physical_commands_enabled":False,
+                    "last_acknowledged_command":acknowledged,
+                    "automatic_demand":demand,
                     "supervised_test_enabled":self.test_enabled()}
 
     async def diagnostics(self,actor,now):
@@ -132,8 +136,9 @@ class ControllerOwner:
             observer=getattr(self.entry,"runtime_data",None)
             program_reader=getattr(observer,"current_target_program",None)
             program_current=getattr(observer,"target_program_is_current",None)
+            program_status=getattr(observer,"target_program_snapshot",None)
             self.runtime=ControllerRuntime(transport,self.journal,gate,evidence,monotonic,
-                                           program_reader=program_reader,program_current=program_current)
+                program_reader=program_reader,program_current=program_current,program_status=program_status)
             return self.runtime
 
     async def supervised_action(self,actor,command,**data):
@@ -198,6 +203,11 @@ class ControllerOwner:
                     "blockers":["Lighting diagnostics unavailable"]}
 
     async def lighting_action(self,actor,command,**data):
+        if command=="cancel":
+            if self.closed or not await administrator(self.hass,actor):
+                raise PermissionError("Active administrator required")
+            if self.light_owner is not None:
+                self.light_owner.cancel_pending()
         async with self.action_lock:
             if self.closed or not await administrator(self.hass,actor):
                 raise PermissionError("Active administrator required")

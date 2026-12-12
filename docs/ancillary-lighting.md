@@ -15,3 +15,7 @@ Separate opt-in, explicit administrator preparation and confirmed execution, wit
 ## dev.42 transmission outcomes
 
 Final source, cache and authorization checks distinguish commands rejected before entering the Home Assistant light service from commands whose transmission is uncertain. A definitely unsent first edge consumes the event without requiring physical recovery. If an earlier edge was already sent, or the service call may have transmitted, the unresolved journal remains for review. No compensating off command or retry is introduced.
+
+## dev.44 cancellation at the final boundary
+
+An authorized cancel revokes the current permission generation before waiting for the shared action or flash lock. Preparation and execution cannot retain a revoked generation, and the final HA sender checks the executing permit's expiry after its last physical read. The reusable transport also checks a synchronous runner/request guard at that boundary. A partially sent flash remains unresolved; cancellation does not issue a compensating edge. These are corrections to the explicit supervised service, not automatic session lighting.

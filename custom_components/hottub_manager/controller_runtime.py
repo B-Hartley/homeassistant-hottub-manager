@@ -4,13 +4,23 @@ Own exactly one supervised harness and its actuator/journal. Revocation is
 synchronous; close drains in-flight work before the caller replaces sources.
 """
 import asyncio
+from dataclasses import dataclass
 from .actuator import Result,valid,packet_thermal_ready
 from .policy import Decision
 from .target_program import TargetProgram
+from .observation_cycle import ProgramSnapshot
 from .supervised_test import SupervisedTest
 
+@dataclass(frozen=True)
+class AcknowledgedDemand:
+    """A same-runtime command history, never permission to restore or retry."""
+    operation: str
+    target: float
+    source: str
+
 class ControllerRuntime:
-    def __init__(self,transport,journal,gate,evidence,clock,*,program_reader=None,program_current=None):
+    def __init__(self,transport,journal,gate,evidence,clock,*,program_reader=None,program_current=None,
+                 program_status=None):
         self.gate=gate
         self.closed=False
         self.lock=asyncio.Lock()
@@ -23,9 +33,15 @@ class ControllerRuntime:
         self.clock=clock
         self.program_reader=program_reader
         self.program_current=program_current
+        self.program_status=program_status
+        self.refresh_deadline=None
+        self._program_withdrawn=False
         self.automatic_baseline=None
         self.automatic_program=None
         self.supervised_pass=None
+        self.acknowledged_demand=None
+        self.demand_state="none"
+        self.external_target=None
         # One actuator, fault latch and journal for both execution paths.
         self.supervised.actuator.authorize=self._authorize_decision
 
@@ -33,6 +49,40 @@ class ControllerRuntime:
         self.gate.disarm()
         self.automatic_baseline=None
         self.supervised_pass=None
+        self.refresh_deadline=None
+        self._withhold_demand()
+
+    def _withhold_demand(self):
+        if self.acknowledged_demand is None:
+            return
+        if self.supervised.actuator.faulted:
+            self.demand_state="uncertain"
+        elif (self.acknowledged_demand.target>28
+                and self.demand_state not in ("external_override","uncertain")):
+            self.demand_state="review_required"
+
+    def _record_demand(self,operation,target,*,authorized):
+        previous=self.acknowledged_demand
+        if operation is None and previous is not None:
+            operation=previous.operation
+        if not isinstance(operation,str) or not operation:
+            return
+        source=getattr(self.transport,"source_identity",self.gate.source)
+        self.acknowledged_demand=AcknowledgedDemand(operation,target,source)
+        self.external_target=None
+        self.demand_state=("standby" if target==28 else "owned" if authorized else "review_required")
+
+    def demand_status(self):
+        """Keep acknowledged history visible after authority has been revoked."""
+        record=self.acknowledged_demand
+        return {"state":self.demand_state,
+                "last_acknowledged_target":record.target if record is not None else None,
+                "operation":record.operation if record is not None else None,
+                "source":record.source if record is not None else None,
+                "external_target":self.external_target,
+                "observation_deferred":self.refresh_deadline is not None,
+                "review_required":self.demand_state in ("review_required","uncertain"),
+                "cleanup_authorized":False}
 
     def revoke(self):
         """Invalidate pending and in-flight permission before waiting for locks."""
@@ -45,9 +95,13 @@ class ControllerRuntime:
         if self.closed or self.active_generation is None or self.active_generation!=self.generation:
             return False
         if self.automatic_program is not None:
-            return (self.automatic_baseline==self.automatic_program.before
-                    and self.automatic_program.usable(self.clock())
-                    and self._program_current(self.automatic_program))
+            program=self.automatic_program
+            if self.automatic_baseline!=program.before or not program.usable(self.clock()):
+                return False
+            if self._program_current(program):
+                return True
+            self._note_program_withdrawn()
+            return False
         permit=self.supervised.executing
         return permit is not None and self.clock()<permit.expires
 
@@ -58,11 +112,63 @@ class ControllerRuntime:
         except Exception:
             return False
 
+    def _observation_can_defer(self,*,allow_ready=False):
+        """Bound a normal refresh without retaining its withdrawn program."""
+        try:
+            snapshot=self.program_status() if self.program_status is not None else None
+            if not isinstance(snapshot,ProgramSnapshot) or snapshot.source!=self.gate.source:
+                return False
+            now=self.clock()
+            if self.refresh_deadline is not None and now>=self.refresh_deadline:
+                return False
+            if snapshot.may_defer(now,self.gate.source):
+                if self.refresh_deadline is None:
+                    self.refresh_deadline=snapshot.deadline
+                # Consecutive refreshes cannot renew a suspended owner's wait.
+                return now<self.refresh_deadline
+            program=snapshot.program
+            if (allow_ready and snapshot.status=="ready" and isinstance(program,TargetProgram)
+                    and program.source==self.gate.source
+                    and program.before==self.automatic_baseline
+                    and program.usable(now) and self._program_current(program)):
+                self.refresh_deadline=None
+                return True
+        except Exception:
+            pass
+        return False
+
+    def _note_program_withdrawn(self):
+        # Record the cause at the authorization boundary. A physical packet or
+        # native-mode rejection must not be mistaken for a planning refresh.
+        if self._observation_can_defer(allow_ready=True):
+            self._program_withdrawn=True
+
+    async def _defer_unsent(self,result,program,generation):
+        """Only a proven-unsent command may wait for a completed observation."""
+        if (result.status not in ("authorization_changed","pre_transmission_rejected")
+                or not self._program_withdrawn
+                or self.closed or generation!=self.generation
+                or self.automatic_baseline!=program.before
+                or self.supervised.actuator.faulted
+                or not self._observation_can_defer(allow_ready=True)):
+            return False
+        if await self.journal.pending() or not await self.gate.permits():
+            return False
+        actual=await asyncio.wait_for(self.transport.read(),15)
+        return (not self.closed and generation==self.generation
+                and self.automatic_baseline==program.before
+                and valid(actual,program.before) and actual.native_mode=="ready"
+                and actual.target==program.before
+                and self._observation_can_defer(allow_ready=True))
+
     async def _program(self):
         try:
+            if self.refresh_deadline is not None and self.clock()>=self.refresh_deadline:
+                return None
             p=await self.program_reader() if self.program_reader is not None else None
             if (isinstance(p,TargetProgram) and p.usable(self.clock())
                     and p.source==self.gate.source and self._program_current(p)):
+                self.refresh_deadline=None
                 return p
         except Exception:
             pass
@@ -80,10 +186,13 @@ class ControllerRuntime:
         if not await self.gate.permits():
             return False
         latest=await self._program()
-        return (not self.closed and generation==self.generation
+        permission_current=(not self.closed and generation==self.generation
                 and self.automatic_baseline==program.before
-                and latest==program and program.usable(self.clock())
-                and self._program_current(program))
+                and program.usable(self.clock()))
+        if permission_current and (latest!=program or not self._program_current(program)):
+            self._note_program_withdrawn()
+            return False
+        return permission_current and latest==program
 
     async def arm_automatic(self,actor):
         """Internal acceptance path only; never invoked by HA services yet."""
@@ -94,6 +203,8 @@ class ControllerRuntime:
             before=self.supervised_pass[1]
             self.gate.disarm()
             self.automatic_baseline=None
+            self.refresh_deadline=None
+            self._withhold_demand()
             await self.supervised.cancel()
             try:
                 p=await self._program()
@@ -114,6 +225,7 @@ class ControllerRuntime:
                     self._revoke_automatic()
                     return False
                 self.automatic_baseline=before
+                self._record_demand(self.supervised_pass[2],before,authorized=True)
                 return True
             except asyncio.CancelledError:
                 self._revoke_automatic()
@@ -141,15 +253,21 @@ class ControllerRuntime:
                 baseline=self.automatic_baseline
                 if baseline is None or generation!=self.generation:
                     return Result("authorization_changed")
+                if self._observation_can_defer():
+                    return Result("awaiting_observation")
                 actual=await asyncio.wait_for(self.transport.read(),15)
                 if not valid(actual,baseline) or actual.native_mode!="ready":
                     self._revoke_automatic()
                     return Result("automatic_source_unverified")
                 if actual.target!=baseline:
+                    self.demand_state="external_override"
+                    self.external_target=actual.target
                     self._revoke_automatic()
                     return Result("external_target_changed")
                 p=await self._program()
                 if p is None:
+                    if self._observation_can_defer():
+                        return Result("awaiting_observation")
                     self._revoke_automatic()
                     return Result("program_unavailable")
                 if p.before!=actual.target:
@@ -161,13 +279,20 @@ class ControllerRuntime:
                     return Result("authorization_changed")
                 self.automatic_program=p
                 self.active_generation=generation
+                self._program_withdrawn=False
                 result=await self.supervised.actuator.apply(
                     Decision(p.target,p.reason,True),expected_before=p.before,
                     require_thermal=p.requires_thermal)
                 if result.status in ("acknowledged","already_set"):
-                    if not self.closed and generation==self.generation:
+                    authorized=not self.closed and generation==self.generation
+                    self._record_demand(result.operation,p.target,authorized=authorized)
+                    if authorized:
                         self.automatic_baseline=p.target
                 else:
+                    if await self._defer_unsent(result,p,generation):
+                        return Result("awaiting_observation",result.operation)
+                    if self.supervised.actuator.faulted:
+                        self.demand_state="uncertain"
                     self._revoke_automatic()
                 return result
             except asyncio.CancelledError:
@@ -179,6 +304,7 @@ class ControllerRuntime:
             finally:
                 self.active_generation=None
                 self.automatic_program=None
+                self._program_withdrawn=False
 
     async def _evidence(self,actor):
         generation=self.generation

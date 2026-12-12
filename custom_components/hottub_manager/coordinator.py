@@ -1,5 +1,6 @@
 """Read-only observer; deliberately contains no actuator."""
 from datetime import timedelta, timezone
+from dataclasses import replace
 from contextlib import contextmanager
 from .episode_collection import Collector, Sample
 from .calibration_store import Calibration
@@ -30,6 +31,7 @@ from .event_inputs import read_events,active_down,control_events,Feed
 from .policy import Context, decide
 from .shadow_control import shadow,ShadowStability
 from .target_program import build_program,TargetProgram
+from .observation_cycle import ObservationCycle
 from .economic_blocks import EconomicBlocks
 from .pulse_shadow import PulseShadow
 from .shadow_audit_store import ShadowAuditStore
@@ -70,6 +72,10 @@ class Observer(DataUpdateCoordinator):
         self._operations_drained=asyncio.Event()
         self._operations_drained.set()
         self.target_program=None
+        self._observation_lock=asyncio.Lock()
+        self._observation_cycle=ObservationCycle()
+        self._refresh_revisions=None
+        self._program_source=source_config(entry)["thermostat"]
         self.last_packet_water=LastPacketWater()
         self.native_heater_action_seen=False
         self.cooling_estimate=CoolingEstimate()
@@ -118,6 +124,7 @@ class Observer(DataUpdateCoordinator):
         """Revoke new work immediately, before waiting for any optional adapter."""
         self.closed=True
         self.target_program=None
+        self._observation_cycle.close()
 
     async def async_shutdown(self):
         self.begin_shutdown()
@@ -244,16 +251,48 @@ class Observer(DataUpdateCoordinator):
                 # Cap reached, conflicting booking or uncertain storage: retain existing plan.
                 return
 
-    def target_program_is_current(self,p):
-        """Synchronous final-boundary check, including edits during packet reads."""
+    def _program_configuration_current(self):
+        return (source_config(self.entry)["thermostat"]==self._program_source
+                and runtime_options(self.entry.options)==self.loaded_runtime_options
+                and self.entry.options.get("schedule",self.settings)==self.settings)
+
+    def _target_program_inputs_current(self,p):
+        """Check a completed calculation before publishing its cycle."""
         if (self.closed or self.session_store.save_uncertain or not isinstance(p,TargetProgram)
                 or p!=self.target_program or not p.usable(monotonic())
+                or p.source!=self._program_source
                 or self.entry.options.get("schedule_revision",0)!=p.schedule_revision
                 or self.session_store.state.revision!=p.session_revision
-                or runtime_options(self.entry.options)!=self.loaded_runtime_options
-                or self.entry.options.get("schedule",self.settings)!=self.settings):
+                or not self._program_configuration_current()):
             return False
         return True
+
+    def target_program_snapshot(self):
+        """Describe completed work or a bounded refresh without reusing old work."""
+        snapshot=self._observation_cycle.snapshot(self._program_source,monotonic())
+        if self.closed:
+            return replace(snapshot,status="closed")
+        if self.session_store.save_uncertain:
+            return replace(snapshot,status="storage_uncertain")
+        if not self._program_configuration_current():
+            return replace(snapshot,status="configuration_changed")
+        source=self.hass.states.get(self._program_source)
+        if source is None or source.state in ("unknown","unavailable"):
+            return replace(snapshot,status="source_unavailable")
+        if snapshot.status=="refreshing":
+            revisions=(self.entry.options.get("schedule_revision",0),self.session_store.state.revision)
+            if revisions!=self._refresh_revisions:
+                return replace(snapshot,status="configuration_changed")
+        if snapshot.status=="ready":
+            if not self._target_program_inputs_current(self.target_program):
+                return replace(snapshot,status="unavailable")
+            return replace(snapshot,program=self.target_program)
+        return snapshot
+
+    def target_program_is_current(self,p):
+        """Synchronous final-boundary check; refreshing never permits a write."""
+        snapshot=self.target_program_snapshot()
+        return snapshot.status=="ready" and snapshot.program is not None and snapshot.program==p
 
     async def current_target_program(self):
         """No stale program survives a session edit or a source option change."""
@@ -262,10 +301,27 @@ class Observer(DataUpdateCoordinator):
 
     async def _async_update_data(self):
         with self.operation():
-            return await self._observe()
+            async with self._observation_lock:
+                # A refresh queued before retirement must not start afterwards.
+                self.ensure_active()
+                self.target_program=None
+                generation=self._observation_cycle.begin(monotonic())
+                self._refresh_revisions=(self.entry.options.get("schedule_revision",0),
+                                         self.session_store.state.revision)
+                try:
+                    result=await self._observe()
+                    if not self._observation_cycle.complete(generation,monotonic(),
+                            self._target_program_inputs_current(self.target_program)):
+                        self.target_program=None
+                        if result["target_program_status"]=="candidate":
+                            result["target_program_status"]=self._observation_cycle.status
+                    return result
+                except BaseException:
+                    self.target_program=None
+                    self._observation_cycle.fail(generation)
+                    raise
 
     async def _observe(self):
-        self.target_program=None
         if self.telegram_planner is not None:
             self.telegram_planner.reconcile()
         program_observed=monotonic()
@@ -277,6 +333,10 @@ class Observer(DataUpdateCoordinator):
         frame=await self.spa_frames()
         packet_now=monotonic()
         physical=observe(frame,packet_now,requested)
+        if (physical.get("spa_status")!="fresh_high_range"
+                or physical.get("spa_target_agreement")!="match"
+                or physical.get("spa_native_mode")!="ready"):
+            self._observation_cycle.fail(self._observation_cycle.generation,"source_unavailable")
         physical.update(self.last_packet_water.update(frame,packet_now,physical))
         physical.update(self.water_sampling.update(frame,physical,packet_now))
         if physical["spa_thermal_source"]=="packet":
@@ -289,6 +349,7 @@ class Observer(DataUpdateCoordinator):
         await self._automatic_adjust(now,physical)
         session_state=self.session_store.state
         program_schedule_revision=self.entry.options.get("schedule_revision",0)
+        self._refresh_revisions=(program_schedule_revision,session_state.revision)
         upcoming=list(occurrences(session_state,self.recurring(now),now))
         if session_state.paused:
             upcoming=[]
@@ -568,7 +629,7 @@ class Observer(DataUpdateCoordinator):
             booking=(active or session).id if active or session else None,
             active_target=active.target if active else None,advice=advice)
         self.target_program=program
-        if program is not None and await self.current_target_program() is None:
+        if program is not None and not self._target_program_inputs_current(program):
             self.target_program=None
             program_status="configuration_changed"
         return {**physical,**cooling,"forecast_basis":forecast_basis,"target_program_status":program_status,"scheduled_pulse_shadow":"active" if scheduled_pulse else "inactive","gesture_observation":gesture_status,**self.hysteresis.summary(),**self.validator.summary(),**audit,**commissioning,"integration_version":VERSION,"expected_card_version":VERSION,"shadow_target":hypothetical.target,"shadow_reason":hypothetical.reason,"shadow_comparison":hypothetical.comparison,"forecast_blocking_reason":blocking_reason,"stored_calibration_count":len(self.calibration.episodes),"calibration_profile":profile,"event_feed_status":feed.status,"confirmed_event_count":len(feed.events),"usage_count":usage_summary["count"],"usage_total_minutes":usage_summary["minutes"],"usage_advice":usage.status,"observed_minutes":usage.duration_minutes,"lid_warning":"check_lid" if usage.lid_warning else "none","extension_until":usage.extension_until,"observed_at":now,"session_revision":session_state.revision,"session_status":"paused" if session_state.paused else "active" if active else "scheduled" if session else "idle","cheap_rate":cheap,"standard_rate":standard,"power_down":grid.power_down,"outage":grid.outage,"rate_source":rate_source,"tariff_status":display_advice["status"],"forecast_method":display_advice.get("method"),"forecast_maintenance":display_advice.get("maintenance_forecast"),"forecast_timeline":display_advice.get("timeline",[]),"forecast_cost":display_advice["cost"],"forecast_heat_start":display_advice["heat_start"],"policy_target":decision.target,"policy_reason":decision.reason,"loss":model["loss"],"gain":model["gain"],"cooling_count":model["cooling_count"],"heating_count":model["heating_count"],"activity":activity.value,"usage_profile":observed_profile(signals).value,

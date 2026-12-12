@@ -113,3 +113,7 @@ Reload now rejects stale or queued planner changes and waits for accepted saves 
 ## dev.43 control readiness and activity evidence
 
 Install the component and matching bundled card, restart Home Assistant and verify runtime version **0.1.0-dev.43**. Spa Client **3.7.1.dev4** remains compatible; no new Spa Client build or stored-data migration is required. This update adds final current-program validation, permits only already-owned non-increasing 28°C standby objectives without numeric thermal fields, and requires advancing source observations for optional automatic session durations. It does not enable automatic heating, alter existing automations or deploy the optional Frigate evidence source. See [dev.43 preview notes](dev43-preview.md).
+
+## dev.44 bounded refreshes and command history
+
+Install the component with its matching bundled card, restart Home Assistant and verify **0.1.0-dev.44**. Spa Client **3.7.1.dev4** remains compatible. Existing schedules, sessions and calibration do not require migration. New optional journal history records only acknowledged target/source information and never restores permission after restart; older versions may discard this diagnostic history when saving. The card now explains retained targets and uncertainty. Normal observer refreshes use a bounded completed-observation handoff, and authorized light-test cancellation revokes before waiting for locks. Automatic heating and lighting remain disabled; existing controllers stay responsible. See [dev.44 preview notes](dev44-preview.md).
