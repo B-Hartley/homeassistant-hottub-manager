@@ -63,3 +63,7 @@ Upgrade the component and bundled card from the successful dev.30 preview ZIP. N
 ## dev.31 thermal history preview
 
 Upgrade the component and bundled card together. Before replacing existing calibration, run `hottub_manager.history_import` with the manager `entry_id`, `days: 14` and `dry_run: true`. This returns a current/candidate comparison without changing calibration. Review the warnings and model quality before requesting a real replacement; the apply step re-queries history and rejects concurrent calibration/source changes. See [dev.31 preview notes](dev31-preview.md). No new configuration or automatic control is enabled.
+
+## dev.32 passive water sampling
+
+Upgrade the component and bundled card together. No calibration replacement is required. Observe the sampling status, raw water, advisory estimate and last flow-associated age during ordinary circulation. Compatible with Spa Client 3.7.1.dev2; the separately packaged dev3 fork adds a physical-status heartbeat recovery deadline. Neither package enables automatic physical control. Keep existing heating automations enabled.
