@@ -9,7 +9,7 @@ class Transport:
         self.target=36
         self.sent=[]
     async def read(self):
-        return Reading(self.target,26.5,40,.5,True,True,True)
+        return Reading(self.target,26.5,40,.5,True,True,True,native_mode="ready")
     async def set_temperature(self,target,*,expected_before=None):
         self.sent.append(target)
         self.target=target
