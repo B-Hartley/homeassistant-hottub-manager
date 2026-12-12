@@ -4,6 +4,8 @@ The caller must supply a pinned physical frame provider, a command context,
 and an independent authorization callback to FlashRunner. No setup, services,
 or automatic callbacks instantiate this bridge.
 """
+import hashlib
+import json
 from .light_flash import LightTransport
 from .spa_frames import FrameProvider
 
@@ -51,7 +53,9 @@ def create_light_transport(hass,registry,thermostat,light,frames,clock,context):
             raise ValueError("Spa Client toggle cache does not agree with the physical precondition")
         await hass.services.async_call("light","turn_on" if target else "turn_off",
                                        {"entity_id":light},blocking=True,context=context)
-    return LightTransport(checked_frames,reported,send,clock,pinned[-1])
+    transport=LightTransport(checked_frames,reported,send,clock,pinned[-1])
+    transport.source=hashlib.sha256(json.dumps(pinned,separators=(",",":")).encode()).hexdigest()
+    return transport
 
 
 def create_pinned_light_transport(hass,thermostat,light,clock,context):
