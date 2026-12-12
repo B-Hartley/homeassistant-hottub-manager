@@ -5,10 +5,13 @@ and an independent authorization callback to FlashRunner. No setup, services,
 or automatic callbacks instantiate this bridge.
 """
 from .light_flash import LightTransport
+from .spa_frames import FrameProvider
 
 def create_light_transport(hass,registry,thermostat,light,frames,clock,context):
     if not isinstance(thermostat,str) or not thermostat.startswith("climate.") or not isinstance(light,str) or not light.startswith("light."):
         raise ValueError("Expected a mapped spa climate and light")
+    if not isinstance(frames,FrameProvider) or frames.follow_replacements:
+        raise ValueError("Expected a pinned physical frame provider")
     def identity():
         climate=registry.async_get(thermostat)
         selected=registry.async_get(light)
@@ -40,6 +43,20 @@ def create_light_transport(hass,registry,thermostat,light,frames,clock,context):
         # Last synchronous check before entering HA's public light service.
         if reported() is not (not target):
             raise ValueError("Light state changed")
+        client=frames.resolve()
+        if client is None or client is not frames.identity:
+            raise ValueError("Spa Client replaced")
+        getter=getattr(client,"get_light",None)
+        if not callable(getter) or getter(pinned[-1]) is not (not target):
+            raise ValueError("Spa Client toggle cache does not agree with the physical precondition")
         await hass.services.async_call("light","turn_on" if target else "turn_off",
                                        {"entity_id":light},blocking=True,context=context)
     return LightTransport(checked_frames,reported,send,clock,pinned[-1])
+
+
+def create_pinned_light_transport(hass,thermostat,light,clock,context):
+    """Production factory binds frames to the same configured thermostat."""
+    from homeassistant.helpers import entity_registry as er
+    from .ha_spa_frames import create_frame_provider
+    frames=create_frame_provider(hass,thermostat,follow_replacements=False)
+    return create_light_transport(hass,er.async_get(hass),thermostat,light,frames,clock,context)
