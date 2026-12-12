@@ -72,3 +72,74 @@ class SessionTests(unittest.TestCase):
     def test_invalid_target(self):
         with self.assertRaises(ValueError):
             self.command(State(),"ready_by",id="extra",start=self.now+7200,target=41)
+
+    def test_edit_one_off_retains_identity_and_checks_overlap(self):
+        state=self.command(State(),"ready_by",id="once:extra",start=self.now+7200,target=38)
+        edited=self.command(state,"edit_booking",id="once:extra",start=self.now+9000,minutes=45,target=39.5)
+        self.assertEqual(edited.bookings,(Booking("once:extra",self.now+9000,self.now+11700,39.5),))
+        self.assertEqual(edited.revision,state.revision+1)
+        self.assertEqual(state.bookings[0].target,38)
+        with self.assertRaisesRegex(ValueError,"Overlapping"):
+            self.command(edited,"edit_booking",id="once:extra",start=self.evening.start,minutes=30,target=38)
+        for kwargs in ({"start":self.now},{"target":38.2},{"minutes":4},{"start":self.now+15*86400}):
+            args={"id":"once:extra","start":self.now+9000,"minutes":30,"target":38}|kwargs
+            with self.assertRaises(ValueError):
+                self.command(edited,"edit_booking",**args)
+
+    def test_named_cancel_and_restore_preserve_active_boost(self):
+        state=self.command(State(),"boost")
+        state=self.command(state,"ready_by",id="once:extra",start=self.now+7200,target=38)
+        cancelled=self.command(state,"cancel_booking",id="once:extra")
+        self.assertEqual(cancelled.restorable,(("once:extra",self.now+7200),))
+        self.assertEqual(cancelled.boost_id,self.morning.id)
+        self.assertEqual(len(effective(cancelled,self.recurring,self.now)),2)
+        restored=self.command(decode(json.loads(json.dumps(encode(cancelled)))),"restore_booking",id="once:extra")
+        self.assertEqual(restored.cancelled,())
+        self.assertEqual(restored.restorable,())
+        self.assertEqual(restored.boost_id,self.morning.id)
+        self.assertEqual(len(effective(restored,self.recurring,self.now)),3)
+
+    def test_skip_can_restore_only_same_future_occurrence(self):
+        skipped=self.command(State(),"skip_next")
+        self.assertEqual(skipped.restorable,((self.evening.id,self.evening.start),))
+        self.assertEqual(self.command(skipped,"restore_booking",id=self.evening.id).cancelled,())
+        changed=Booking(self.evening.id,self.evening.start+3600,self.evening.end+3600,39)
+        with self.assertRaises(ValueError):
+            apply(skipped,"restore_booking",self.now,(changed,),expected_revision=skipped.revision,id=changed.id)
+        with self.assertRaises(ValueError):
+            apply(skipped,"restore_booking",self.evening.start,self.recurring,expected_revision=skipped.revision,id=self.evening.id)
+        ended=self.command(State(),"end")
+        with self.assertRaises(ValueError):
+            self.command(ended,"restore_booking",id=self.morning.id)
+        # Old storage lacks proof that a cancellation was a future skip.
+        old=decode({"cancelled":[self.evening.id]})
+        with self.assertRaises(ValueError):
+            self.command(old,"restore_booking",id=self.evening.id)
+
+    def test_restore_refuses_overlap_and_paused_planner(self):
+        skipped=self.command(State(),"skip_next")
+        replacement=self.command(skipped,"ready_by",id="once:replacement",start=self.evening.start,target=38)
+        with self.assertRaisesRegex(ValueError,"Overlapping"):
+            self.command(replacement,"restore_booking",id=self.evening.id)
+        paused=self.command(skipped,"pause")
+        with self.assertRaises(ValueError):
+            self.command(paused,"restore_booking",id=self.evening.id)
+
+    def test_active_or_pulse_owned_oneoff_not_editable_or_cancellable_as_future(self):
+        active=apply(State(),"use_now",self.now,expected_revision=0,id="once:active",target=38)
+        for command in ("cancel_booking","edit_booking"):
+            with self.assertRaises(ValueError):
+                apply(active,command,self.now,expected_revision=active.revision,id="once:active",
+                      start=self.now+600,minutes=30,target=38)
+        future=Booking("once:future",self.now+60,self.now+1860,38)
+        owned=State(bookings=(future,),pulse_id=future.id,pulse_until=future.start)
+        with self.assertRaises(ValueError):
+            apply(owned,"edit_booking",self.now,expected_revision=0,id=future.id,
+                  start=self.now+600,minutes=30,target=38)
+
+    def test_invalid_restorable_storage_rejected(self):
+        for raw in ({"restorable":[["missing",self.now]]},
+                    {"cancelled":["x"],"restorable":[["x",self.now],["x",self.now]]},
+                    {"cancelled":["x"],"restorable":[["x",True]]}):
+            with self.assertRaises(ValueError):
+                decode(raw)
