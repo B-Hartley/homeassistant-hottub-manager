@@ -36,7 +36,7 @@ def timing_water(physical,cooling):
 
 def valid_booking(session):
     return (session is not None and aware(session.start) and aware(session.end)
-            and session.start<session.end and setpoint(session.target)
+            and session.start.timestamp()<session.end.timestamp() and setpoint(session.target)
             and isinstance(session.id,str) and bool(session.id))
 
 
@@ -65,17 +65,21 @@ def native_proposal(now,*,session,physical,grid,feed,event_down,paused,net_rate,
     if session is not None and not paused:
         if not valid_booking(session):
             return withheld("native_booking_invalid")
-        if session.start<=now<session.end:
+        # Compare instants, not local wall times: repeated autumn times can
+        # share a tzinfo object while representing different UTC instants.
+        now_ts=now.timestamp()
+        start_ts=session.start.timestamp()
+        if start_ts<=now_ts<session.end.timestamp():
             active_target=session.target
-        elif now<session.start:
+        elif now_ts<start_ts:
             due=heat_due(session,net_rate,timing)
             if due is None and committed is not True:
                 return withheld("native_preheat_unavailable")
-            remaining=(session.start-now).total_seconds()/3600
+            remaining=(start_ts-now_ts)/3600
             if remaining<=MAX_PREHEAT_HOURS:
                 local=now.astimezone(ZoneInfo(zone))
                 tariff=tariff_at(local,0,0,{session.start.astimezone(local.tzinfo).date()},events)
-                if tariff.allowed and tariff.preheat_eligible and (committed is True or now>=due):
+                if tariff.allowed and tariff.preheat_eligible and (committed is True or now_ts>=due.timestamp()):
                     planned=session.target
     proposal=shadow(now,physical=physical,grid=grid,feed=feed,event_down=event_down,
         paused=paused,active_target=active_target,advice={"status":"advisory"},
@@ -101,8 +105,8 @@ class NativeSchedule:
 
     def update(self,now,*,cooling,**kwargs):
         session=kwargs["session"]
-        valid=aware(now) and valid_booking(session) and now<session.end and not kwargs["paused"]
-        key=(session.id,session.start,session.target) if valid else None
+        valid=aware(now) and valid_booking(session) and now.timestamp()<session.end.timestamp() and not kwargs["paused"]
+        key=(session.id,session.start.timestamp(),session.target) if valid else None
         if key!=self.key or key is None:
             self.key=key
             self.started=False
