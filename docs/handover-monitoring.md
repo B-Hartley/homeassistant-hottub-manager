@@ -10,6 +10,8 @@ Keep the old target calculation running only if its final physical thermostat wr
 
 ## Alert when neither controller is in charge
 
+From dev.53, the control-health sensor also checks the reviewed writer inventory and publishes a local persistent notification after a sustained two-minute loss-of-control indication or possible writer conflict. A normal grid pause is not a loss of control. It does not monitor an unreviewed inventory, and unverified evidence does not clear a warning. This built-in monitor is best effort and requires the integration and its polling sensor to be functioning. The independent automation below remains useful if the integration itself is unavailable, and can be extended to send a phone notification.
+
 Before suspension of the old writer, configure a Home Assistant notification using the Manager's read-only control-health sensor. The following example is intentionally manual and uses placeholder entity IDs: replace them with the actual old thermostat-writing automation and control-health sensor. For multiple legacy writers adapt the condition to the reviewed inventory. Do not enable this until the entity mapping and notification destination are checked.
 
 ```yaml
