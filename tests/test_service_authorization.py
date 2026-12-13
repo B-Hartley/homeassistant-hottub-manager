@@ -156,3 +156,22 @@ class ServiceAuthorizationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["status"],"cancelled")
         self.assertIn("without a new thermostat command",result["message"])
         owner.supervised_action.assert_awaited_once_with("admin","cancel")
+
+    async def test_local_commissioning_requires_explicit_confirmation_in_each_action(self):
+        owner=SimpleNamespace(supervised_action=AsyncMock(return_value={"status":"prepared"}))
+        self.lookup.return_value=SimpleNamespace(domain="hottub_manager",state="loaded",
+            runtime_data=SimpleNamespace(controller_owner=owner))
+        self.hass.auth.async_get_user.return_value=SimpleNamespace(is_admin=True,is_active=True)
+        for command,fields in (("prepare_local",{"target":35.5}),("execute_local",{"token":"permit"})):
+            call=SimpleNamespace(context=SimpleNamespace(user_id="admin"),
+                data={"entry_id":"manager","command":command,**fields})
+            with self.assertRaises(RuntimeError):
+                await self.handlers["supervised_test"](call)
+            owner.supervised_action.assert_not_awaited()
+        call.data={"entry_id":"manager","command":"prepare_local","target":35.5,"confirm":True}
+        await self.handlers["supervised_test"](call)
+        owner.supervised_action.assert_awaited_once_with("admin","prepare_local",target=35.5)
+        owner.supervised_action.reset_mock()
+        call.data={"entry_id":"manager","command":"execute_local","token":"permit","confirm":True}
+        await self.handlers["supervised_test"](call)
+        owner.supervised_action.assert_awaited_once_with("admin","execute_local",token="permit")

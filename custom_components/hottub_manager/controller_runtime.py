@@ -23,7 +23,7 @@ class AcknowledgedDemand:
 class ControllerRuntime:
     def __init__(self,transport,journal,gate,evidence,clock,*,program_reader=None,program_current=None,
                  program_status=None,release_evidence=None,release_current=None,automatic_current=None,
-                 strategy="optimized",planned_pause_current=None):
+                 strategy="optimized",planned_pause_current=None,local_evidence=None):
         if strategy not in ("optimized","native"):
             raise ValueError("Unknown automatic strategy")
         self.strategy=strategy
@@ -33,8 +33,10 @@ class ControllerRuntime:
         self.lock=asyncio.Lock()
         self.generation=0
         self.active_generation=None
-        self.supervised=SupervisedTest(transport,journal,self._evidence,clock)
+        self.supervised=SupervisedTest(transport,journal,self._evidence,clock,
+                                       local_evidence=self._local_evidence)
         self.evidence=evidence
+        self.local_evidence=local_evidence
         self.journal=journal
         self.transport=transport
         self.clock=clock
@@ -637,7 +639,15 @@ class ControllerRuntime:
         result=await self.evidence(actor)
         return result if not self.closed and generation==self.generation else None
 
-    async def prepare(self,actor,target):
+    async def _local_evidence(self,actor):
+        generation=self.generation
+        if (self.closed or generation!=self.active_generation or self.strategy!="native"
+                or self.local_evidence is None):
+            return None
+        result=await self.local_evidence(actor)
+        return result if not self.closed and generation==self.generation else None
+
+    async def prepare(self,actor,target,*,locally_witnessed=False):
         async with self.lock:
             if self.closed:
                 raise RuntimeError("Controller closed")
@@ -645,7 +655,7 @@ class ControllerRuntime:
             generation=self.generation
             self.active_generation=generation
             try:
-                permit=await self.supervised.prepare(actor,target)
+                permit=await self.supervised.prepare(actor,target,locally_witnessed=locally_witnessed)
                 if self.closed or generation!=self.generation:
                     await self.supervised.cancel()
                     raise RuntimeError("Controller revoked")
@@ -653,7 +663,7 @@ class ControllerRuntime:
             finally:
                 self.active_generation=None
 
-    async def execute(self,actor,token):
+    async def execute(self,actor,token,*,locally_witnessed=False):
         async with self.lock:
             if self.closed:
                 return Result("controller_closed")
@@ -661,7 +671,7 @@ class ControllerRuntime:
             self.active_generation=self.generation
             permit=self.supervised.permit
             try:
-                result=await self.supervised.execute(actor,token)
+                result=await self.supervised.execute(actor,token,locally_witnessed=locally_witnessed)
                 if (result.status=="acknowledged" and permit is not None
                         and not self.closed and self.active_generation==self.generation):
                     self.supervised_pass=(actor,permit.target,result.operation)
