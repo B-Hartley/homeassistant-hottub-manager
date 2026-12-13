@@ -154,3 +154,54 @@ class NativeScheduleTests(unittest.TestCase):
         p,detail=planner.update(now,cooling={},**(self.args|{"session":late,"physical":warm}))
         self.assertEqual(p.target,28)
         self.assertFalse(detail["native_schedule_committed"])
+
+    def test_confirmed_power_down_advances_full_target_preheat(self):
+        start=self.session.start
+        down=Event(start-timedelta(hours=2),start-timedelta(hours=1),"down",True)
+        self.assertEqual(heat_due(self.session,2,34.5),start-timedelta(hours=2,minutes=15))
+        self.assertEqual(heat_due(self.session,2,34.5,(down,)),start-timedelta(hours=3,minutes=15))
+        self.assertEqual(self.proposal(start-timedelta(hours=3,minutes=16),
+            net_rate=2,timing=34.5,events=(down,)).target,28)
+        self.assertEqual(self.proposal(start-timedelta(hours=3,minutes=15),
+            net_rate=2,timing=34.5,events=(down,)).target,38.5)
+        self.assertEqual(self.proposal(start-timedelta(hours=1,minutes=30),
+            net_rate=2,timing=34.5,events=(down,),event_down=True).target,28)
+        self.assertEqual(self.proposal(start-timedelta(minutes=59),
+            net_rate=2,timing=34.5,events=(down,)).target,38.5)
+
+    def test_overlapping_and_chained_power_down_intervals_count_once(self):
+        start=self.session.start
+        a=Event(start-timedelta(hours=2),start-timedelta(hours=1),"down",True)
+        b=Event(start-timedelta(hours=1,minutes=30),start-timedelta(minutes=30),"down",True)
+        c=Event(start-timedelta(hours=3,minutes=30),start-timedelta(hours=3),"down",True)
+        self.assertEqual(heat_due(self.session,2,34.5,(b,a,c,a)),
+                         start-timedelta(hours=4,minutes=15))
+
+    def test_unconfirmed_irrelevant_and_discount_events_do_not_advance(self):
+        start=self.session.start
+        events=(Event(start-timedelta(hours=2),start-timedelta(hours=1),"down",False),
+                Event(start+timedelta(minutes=1),start+timedelta(hours=1),"down",True),
+                Event(start-timedelta(hours=5),start-timedelta(hours=4),"down",True),
+                Event(start-timedelta(hours=2),start-timedelta(hours=1),"discount",True,.05))
+        self.assertEqual(heat_due(self.session,2,34.5,events),heat_due(self.session,2,34.5))
+
+    def test_power_down_compensation_remains_bounded_and_cannot_override_grid(self):
+        start=self.session.start
+        down=Event(start-timedelta(hours=20),start-timedelta(hours=1),"down",True)
+        self.assertEqual(heat_due(self.session,2,34.5,(down,)),start-timedelta(hours=12))
+        self.assertEqual(self.proposal(start-timedelta(hours=12,minutes=1),
+            net_rate=2,timing=34.5,events=(down,)).target,28)
+        self.assertEqual(self.proposal(start-timedelta(hours=3),
+            net_rate=2,timing=34.5,events=(down,),event_down=True).target,28)
+        self.assertIsNone(self.proposal(start-timedelta(minutes=59),
+            net_rate=2,timing=34.5,events=(down,),feed=Feed(status="stale")).target)
+
+    def test_displayed_due_uses_same_event_adjustment_as_proposal(self):
+        start=self.session.start
+        down=Event(start-timedelta(hours=2),start-timedelta(hours=1),"down",True)
+        warm=self.physical|{"spa_physical_water":35,"spa_water_sampling":"flow_sample","spa_water_report_may_be_held":False}
+        planner=NativeSchedule()
+        now=start-timedelta(hours=4)
+        p,detail=planner.update(now,cooling={},**(self.args|{"physical":warm,"net_rate":2,"events":(down,)}))
+        self.assertEqual(p.target,28)
+        self.assertEqual(detail["native_schedule_start"],start-timedelta(hours=3,minutes=15))
