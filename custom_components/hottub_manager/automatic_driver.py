@@ -52,6 +52,8 @@ class AutomaticDriver:
             return Result("driver_already_running")
         if epoch is None or self.runtime.automatic_epoch is not epoch:
             return Result("automatic_disarmed")
+        if not self.runtime.claim_automatic_driver(epoch):
+            return Result("driver_already_running")
         self._epoch=epoch
         self._stop.clear()
         self.last_result=None
@@ -81,5 +83,6 @@ class AutomaticDriver:
             return Result("driver_stopped" if self._stop.is_set() else "automatic_disarmed")
         finally:
             self.runtime.revoke_automatic_epoch(epoch)
+            self.runtime.release_automatic_driver(epoch)
             self._epoch=None
             self._stop.clear()
