@@ -33,16 +33,23 @@ class TargetProgram:
     schedule_revision: int
     session_revision: int
     booking: str|None
+    strategy: str="optimized"
 
     @property
     def requires_thermal(self):
         """Heating objectives need numeric packet water and heater evidence."""
-        return not is_setback(self.reason,self.before,self.target)
+        return (not is_setback(self.reason,self.before,self.target)
+                and not self.requires_native)
+
+    @property
+    def requires_native(self):
+        return self.strategy=="native" and self.reason in ("planned_preheat","authorized_session")
 
     def usable(self,now):
         return (isinstance(self.source,str) and self.source.startswith("climate.")
                 and type(now) in (int,float) and type(self.observed) in (int,float)
                 and number(now-self.observed,0,MAX_AGE)
+                and self.strategy in ("optimized","native")
                 and setpoint(self.before) and setpoint(self.target)
                 and isinstance(self.reason,str) and self.reason in REASONS
                 and type(self.schedule_revision) is int and self.schedule_revision>=0
@@ -81,4 +88,26 @@ def build_program(shadow,physical,*,source,observed,now,schedule_revision,
         return None,"session_objective_unverified"
     program=TargetProgram(source,observed,physical.get("spa_physical_target"),shadow.target,
                           shadow.reason,schedule_revision,session_revision,booking)
+    return (program,"candidate") if program.usable(now) else (None,"invalid_or_stale_program")
+
+
+def build_native_program(shadow,physical,*,source,observed,now,schedule_revision,
+                         session_revision,booking,booking_target):
+    """Native thermostat objective, not a water-dependent duty-cycle forecast."""
+    if (physical.get("spa_status")!="fresh_high_range"
+            or physical.get("spa_target_agreement")!="match"
+            or physical.get("spa_native_mode")!="ready"
+            or physical.get("spa_thermal_source")!="packet"):
+        return None,"physical_evidence"
+    if shadow.comparison not in ("match","would_change") or shadow.target is None:
+        return None,"shadow_withheld"
+    if shadow.reason in ("planned_preheat","authorized_session"):
+        if type(physical.get("spa_physical_heating")) is not bool:
+            return None,"physical_evidence"
+        if not setpoint(booking_target) or booking_target!=shadow.target:
+            return None,"session_objective_unverified"
+    elif not is_setback(shadow.reason,physical.get("spa_physical_target"),shadow.target):
+        return None,"unsupported_temporary_objective"
+    program=TargetProgram(source,observed,physical.get("spa_physical_target"),shadow.target,
+                          shadow.reason,schedule_revision,session_revision,booking,"native")
     return (program,"candidate") if program.usable(now) else (None,"invalid_or_stale_program")

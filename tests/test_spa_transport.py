@@ -55,3 +55,17 @@ class SpaTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.writes,[])
         await self.t.set_temperature(38.5,require_thermal=True)
         self.assertEqual(self.writes,[38.5])
+
+    async def test_native_requires_fresh_ready_and_known_heater_not_water(self):
+        self.frame=replace(self.frame,native_mode="ready",thermal_supported=True,
+                           water=None,heating=False)
+        for changes in ({"heating":None},{"native_mode":"rest"},{"thermal_supported":False},
+                        {"received":80},{"range_name":"Low"}):
+            original=self.frame
+            self.frame=replace(original,**changes)
+            with self.assertRaises(ValueError):
+                await self.t.set_temperature(38.5,require_native=True)
+            self.frame=original
+        self.assertEqual(self.writes,[])
+        await self.t.set_temperature(38.5,require_native=True)
+        self.assertEqual(self.writes,[38.5])

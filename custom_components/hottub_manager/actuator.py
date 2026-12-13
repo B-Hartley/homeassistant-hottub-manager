@@ -37,12 +37,16 @@ def valid(r,target):
             and r.minimum<=target<=min(r.maximum,40)
             and abs((target-r.minimum)/r.step-round((target-r.minimum)/r.step))<1e-6)
 
-def packet_thermal_ready(r):
-    """Numeric thermal fields in a fresh Ready packet, not proof of a new probe sample."""
+def packet_native_ready(r):
+    """Fresh native thermostat and known heater state, without a numeric probe."""
     return (r.available is True and r.fresh is True and r.celsius is True
             and r.native_mode=="ready" and r.thermal_supported is True
-            and type(r.water) in (int,float) and isfinite(r.water)
-            and 20<=r.water<=42 and type(r.heating) is bool)
+            and type(r.heating) is bool)
+
+def packet_thermal_ready(r):
+    """Numeric thermal fields in a fresh Ready packet, not proof of a new probe sample."""
+    return (packet_native_ready(r) and type(r.water) in (int,float)
+            and isfinite(r.water) and 20<=r.water<=42)
 
 class PreTransmissionRejected(ValueError):
     """Transport guarantees no command was transmitted."""
@@ -67,7 +71,7 @@ class Actuator:
                 return "recovery_source_changed"
         return None
 
-    async def apply(self,decision,*,expected_before=None,require_thermal=False):
+    async def apply(self,decision,*,expected_before=None,require_thermal=False,require_native=False):
         async with self.lock:
             if not decision.may_write or decision.target is None:
                 return Result("observation_or_inhibited")
@@ -92,6 +96,8 @@ class Actuator:
                 return Result("invalid_or_unavailable")
             if require_thermal and not packet_thermal_ready(before):
                 return Result("physical_thermal_unverified")
+            if require_native and not packet_native_ready(before):
+                return Result("physical_native_unverified")
             if expected_before is not None and abs(before.target-expected_before)>1e-6:
                 return Result("physical_target_changed")
             if abs(before.target-target)<1e-6:
@@ -121,6 +127,9 @@ class Actuator:
                 if require_thermal and not packet_thermal_ready(latest):
                     await self.journal.complete(op,"not_sent")
                     return Result("physical_thermal_unverified",op)
+                if require_native and not packet_native_ready(latest):
+                    await self.journal.complete(op,"not_sent")
+                    return Result("physical_native_unverified",op)
                 if not await self.authorize(decision):
                     await self.journal.complete(op,"not_sent")
                     return Result("authorization_changed",op)
@@ -128,6 +137,8 @@ class Actuator:
                     kwargs={"expected_before":before.target}
                     if require_thermal:
                         kwargs["require_thermal"]=True
+                    if require_native:
+                        kwargs["require_native"]=True
                     await asyncio.wait_for(self.transport.set_temperature(
                         target,**kwargs),self.timeout)
                 except PreTransmissionRejected:

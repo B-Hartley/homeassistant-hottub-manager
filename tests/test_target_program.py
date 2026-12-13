@@ -1,6 +1,6 @@
 import unittest
 from dataclasses import replace
-from custom_components.hottub_manager.target_program import build_program,TargetProgram
+from custom_components.hottub_manager.target_program import build_program,build_native_program,TargetProgram
 from custom_components.hottub_manager.shadow_control import Shadow
 
 class ProgramTests(unittest.TestCase):
@@ -90,3 +90,20 @@ class ProgramTests(unittest.TestCase):
         # A scheduled 28-degree target remains a heating objective, even if it
         # happens to be equal to the standby value.
         self.assertTrue(replace(program,reason="authorized_session").requires_thermal)
+
+    def test_native_program_uses_full_booking_without_numeric_water(self):
+        kw={k:v for k,v in self.kw.items() if k not in ("active_target","advice")}
+        physical=self.physical|{"spa_physical_water":None,"spa_water_report_may_be_held":True}
+        proposal=Shadow(38.5,"planned_preheat","would_change")
+        p,status=build_native_program(proposal,physical,booking_target=38.5,**kw)
+        self.assertEqual(status,"candidate")
+        self.assertEqual(p.strategy,"native")
+        self.assertTrue(p.requires_native)
+        self.assertFalse(p.requires_thermal)
+        for key,value in (("spa_physical_heating",None),("spa_status","stale_packet"),
+                          ("spa_native_mode","rest"),("spa_thermal_source","legacy_entity"),
+                          ("spa_target_agreement","mismatch")):
+            self.assertIsNone(build_native_program(proposal,physical|{key:value},booking_target=38.5,**kw)[0])
+        self.assertIsNone(build_native_program(proposal,physical,booking_target=38,**kw)[0])
+        self.assertIsNone(self.build(physical=physical)[0])
+        self.assertFalse(replace(p,strategy="unexpected").usable(101))
