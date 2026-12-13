@@ -2,7 +2,6 @@
 from math import isfinite
 
 ACTIVE=frozenset(("active","grid_paused","releasing"))
-TRANSITIONAL=frozenset(("draining",))
 GRACE_SECONDS=120
 
 MESSAGES={
@@ -23,9 +22,8 @@ def handover_issue(health,inventory):
         return "unverified"
     if health in ACTIVE:
         return "clear" if all(row.get("clear") is True for row in rows) else "possible_conflict"
-    if health in TRANSITIONAL:
-        return "unverified"
-    if all(row.get("state")=="off" and row.get("current")==0 for row in automations):
+    if all(row.get("state")=="off" and type(row.get("current")) is int
+           and row["current"]==0 for row in automations):
         return "no_owner"
     if all(row.get("state")=="on" for row in automations):
         return "clear"
