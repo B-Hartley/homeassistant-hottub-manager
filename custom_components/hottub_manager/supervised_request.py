@@ -20,7 +20,7 @@ def validate_request(command,data,confirm):
 
 def validate_automatic_request(command,data,confirm):
     """An activation request cannot carry a target, token, actor or override."""
-    if command not in ("status","start","cancel") or data:
+    if command not in ("status","start","resume","cancel") or data:
         raise ValueError("Incorrect automatic control arguments")
-    if command=="start" and confirm is not True:
+    if command in ("start","resume") and confirm is not True:
         raise ValueError("Explicit automatic control confirmation required")

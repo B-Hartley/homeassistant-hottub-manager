@@ -17,12 +17,14 @@ from .ha_spa_transport import create_transport
 from .source_config import source_config,runtime_options
 from .ha_supervised_evidence import administrator,evidence_report,supervised_evidence,age_grid_sample
 from .spa_transport import reading
+from .restart_review import review_record,matches_review
 
 class ControllerOwner:
     def __init__(self,hass,entry):
         self.hass=hass
         self.entry=entry
         self.journal=Journal(hass,entry.entry_id)
+        self.restart_review=Store(hass,1,f"hottub_manager.{entry.entry_id}.restart_review")
         self.lock=asyncio.Lock()
         self.action_lock=asyncio.Lock()
         self.light_owner=None
@@ -216,7 +218,7 @@ class ControllerOwner:
                 return dt_util.now()
             authority=AutomaticAuthority(self.hass,self.entry,transport,entity,monotonic,now,self._grid_sample,
                 configuration_current=automatic_config_current,review_ready=review_ready,
-                proof_reader=lambda:self.runtime.supervised_pass if self.runtime is not None else None,
+                proof_reader=lambda:self.runtime.acceptance_proof if self.runtime is not None else None,
                 allow_planned_pause=strategy=="native")
             gate=CommissioningGate(Store(self.hass,1,
                 f"hottub_manager.{self.entry.entry_id}.commissioning"),entity,monotonic,authority.evidence)
@@ -228,8 +230,8 @@ class ControllerOwner:
             self.automatic_authority=authority
             return self.runtime
 
-    async def start_automatic(self,actor):
-        """Explicit acceptance only. Requires a same-runtime supervised pass.
+    async def start_automatic(self,actor,*,resume=False):
+        """Explicit acceptance; resume is limited to independently verified standby.
 
         Never called during setup, reload or read-only diagnostics.
         """
@@ -243,9 +245,31 @@ class ControllerOwner:
                 return {"status":"automatic_disabled"}
             if self._automatic_running():
                 return {"status":"driver_already_running"}
+            if resume:
+                if self.entry.options.get("control_strategy")!="native":
+                    return {"status":"supervised_test_required"}
+                try:
+                    # Check the private receipt before constructing a transport.
+                    saved=await self.restart_review.async_load()
+                    if not isinstance(saved,dict) or not matches_review(saved,actor,saved.get("source"),
+                            self.entry.data,self.entry.options):
+                        return {"status":"restart_review_required"}
+                    if self.closed or generation!=self.generation:
+                        return {"status":"automatic_disarmed"}
+                    runtime=await self.initialize()
+                    if (self.closed or generation!=self.generation
+                            or not matches_review(saved,actor,runtime.transport.source_identity,
+                                                  self.entry.data,self.entry.options)):
+                        return {"status":"restart_review_required"}
+                    if not await runtime.prepare_standby_reacceptance(actor):
+                        return {"status":"standby_reacceptance_blocked"}
+                except Exception:
+                    return {"status":"standby_reacceptance_blocked"}
             runtime=self.runtime
             authority=self.automatic_authority
             if runtime is None or authority is None:
+                return {"status":"supervised_test_required"}
+            if not resume and runtime.supervised_pass is None:
                 return {"status":"supervised_test_required"}
             self.automatic_task=None
             self.automatic_driver=None
@@ -255,6 +279,21 @@ class ControllerOwner:
                     return {"status":"review_required"}
                 if self.closed or generation!=self.generation or not await runtime.arm_automatic(actor):
                     return {"status":"automatic_disarmed"}
+                if self.closed or generation!=self.generation:
+                    return {"status":"automatic_disarmed"}
+                restart_review_saved=None
+                if not resume and runtime.strategy=="native":
+                    try:
+                        if not authority.current(actor,runtime.transport.source_identity):
+                            raise ValueError("Acceptance evidence changed")
+                        receipt=review_record(actor,runtime.transport.source_identity,
+                                              self.entry.data,self.entry.options)
+                        await self.restart_review.async_save(receipt)
+                        restart_review_saved=True
+                    except Exception:
+                        # Optional future reacceptance evidence must never
+                        # make a failed save into a reusable authorization.
+                        restart_review_saved=False
                 if self.closed or generation!=self.generation:
                     return {"status":"automatic_disarmed"}
                 epoch=runtime.automatic_epoch
@@ -282,13 +321,16 @@ class ControllerOwner:
                             self.automatic_outcome=completed.result().status
                 task.add_done_callback(retired)
                 started=True
-                return {"status":"automatic_started"}
+                response={"status":"automatic_started"}
+                if restart_review_saved is not None:
+                    response["restart_review_saved"]=restart_review_saved
+                return response
             finally:
                 if not started:
                     authority.revoke()
                     # A failed review may be retried while the supervised proof
                     # remains valid. Never leave a successful but unowned arm.
-                    if runtime.automatic_epoch is not None:
+                    if resume or runtime.automatic_epoch is not None:
                         runtime.revoke()
 
     async def supervised_action(self,actor,command,**data):

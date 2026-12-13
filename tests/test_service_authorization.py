@@ -135,6 +135,7 @@ class ServiceAuthorizationTests(unittest.IsolatedAsyncioTestCase):
         for data in ({"command":"start"},{"command":"start","confirm":False},
                      {"command":"start","confirm":True,"target":40},
                      {"command":"start","confirm":True,"actor":"other"},
+                     {"command":"resume"},{"command":"resume","confirm":True,"target":28},
                      {"command":"status","target":28},{"command":"unknown","confirm":True}):
             call.data={"entry_id":"manager",**data}
             with self.assertRaises(RuntimeError):
@@ -147,6 +148,9 @@ class ServiceAuthorizationTests(unittest.IsolatedAsyncioTestCase):
         call.data={"entry_id":"manager","command":"start","confirm":True}
         self.assertEqual(await handler(call),{"status":"automatic_started"})
         owner.start_automatic.assert_awaited_once_with("admin")
+        call.data={"entry_id":"manager","command":"resume","confirm":True}
+        self.assertEqual(await handler(call),{"status":"automatic_started"})
+        owner.start_automatic.assert_awaited_with("admin",resume=True)
         call.data={"entry_id":"manager","command":"cancel"}
         result=await handler(call)
         self.assertEqual(result["status"],"cancelled")
