@@ -56,7 +56,7 @@ def register(hass):
             raise HomeAssistantError(str(err)) from err
     hass.services.async_register(DOMAIN,"supervised_test",supervised_test,
         schema=vol.Schema({vol.Required("entry_id"):cv.string,
-            vol.Required("command"):vol.In(("prepare","execute","cancel","inspect_recovery","review_recovery")),
+            vol.Required("command"):vol.In(("prepare","execute","prepare_local","execute_local","cancel","inspect_recovery","review_recovery")),
             vol.Optional("target"):vol.All(vol.Coerce(float),vol.Range(min=28,max=40)),
             vol.Optional("token"):cv.string,vol.Optional("operation"):cv.string,
             vol.Optional("confirm",default=False):bool}),
