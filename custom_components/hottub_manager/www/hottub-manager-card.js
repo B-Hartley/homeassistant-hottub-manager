@@ -318,6 +318,10 @@ class HotTubManagerCard extends HTMLElement {
       this.node("small","Event feed: "+(t.event_feed_status||"Unknown")+" · "+(t.confirmed_event_count??"—")+" joined or confirmed events",diagnostics);
       this.node("small","Advisory target: "+fmt(t.policy_target," °C")+" · "+(t.policy_reason||"Unknown"),diagnostics);
       this.node("small","Shadow setpoint (never sent): "+fmt(t.shadow_target," °C")+" · "+(t.shadow_comparison||"Unknown"),diagnostics);
+      this.node("small","Native schedule preview: "+fmt(t.native_schedule_target," °C")+" · "+(t.native_schedule_reason||"Unknown"),diagnostics);
+      this.node("small","Legacy calculated target: "+fmt(t.legacy_target," °C")+" · "+(t.legacy_target_status||"not configured"),diagnostics);
+      if(Number.isFinite(t.native_legacy_difference))this.node("small","Native minus rounded legacy target: "+fmt(t.native_legacy_difference," °C"),diagnostics);
+      if(Number.isFinite(t.native_legacy_compared_minutes))this.node("small","Legacy comparison (up to 24h): "+t.native_legacy_compared_minutes+" min · mean absolute difference "+fmt(t.native_legacy_mean_difference," °C"),diagnostics,"muted");
       this.node("small","Commissioning: "+(t.commissioning_status||"Unknown")+" · "+(t.commissioning_blockers||"—"),diagnostics);
       this.node("small","Shadow audit (up to 24h): "+(t.shadow_match_minutes??0)+" min match / "+(t.shadow_change_minutes??0)+" min different / "+(t.shadow_withheld_minutes??0)+" min withheld",diagnostics);
       this.node("small","Mean absolute setpoint difference: "+fmt(t.shadow_mean_difference," °C")+" · main reason: "+(t.shadow_top_reason||"—"),diagnostics,"muted");

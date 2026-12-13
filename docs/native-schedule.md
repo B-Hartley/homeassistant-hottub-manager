@@ -1,0 +1,9 @@
+# Native thermostat schedule and legacy benchmark
+
+This first strategy is intentionally simple: a time-based half-degree target ramp to the next real booking using the configured net heating rate and a 15-minute preparation allowance. At the booking, use its requested temperature; after the booking, return to the 28°C standby objective. The native thermostat handles heater cycling. No held water value, fitted model, switching candidate or old target calculation is used as a temperature measurement.
+
+The read-only preview respects Ready mode, fresh physical target agreement, known heater state for heating objectives, grid and joined Power Down status, the existing overnight booking rule and pause/cancellation. Preheat is bounded to 12 hours. It does not yet compensate for every future tariff event, guarantee readiness or optimize electricity cost. Boost/pulse requests remain separate advanced features.
+
+Select the existing legacy temperature template in Manager options as the optional comparison source. Keep its schedule inputs/calculation running independently. The dashboard shows the raw Celsius target, the native preview and the difference from the legacy target rounded to half a degree. The separate, rolling comparison history is keyed to the chosen source. Unknown, out-of-range or incompatible units are withheld, not substituted. Target similarity does not prove energy/comfort parity; compare actual session readiness, measured heater energy and manual interventions over real sessions as well.
+
+This commit is observation-only for the new strategy. It does not alter the existing optimized command program, register a new writer, or change any live automation. The legacy sensor is not a command source. Before handover, identify and review every existing thermostat writer, including indirect scripts; retain calculation-only scheduling inputs but remove their physical write actions during the controlled acceptance.

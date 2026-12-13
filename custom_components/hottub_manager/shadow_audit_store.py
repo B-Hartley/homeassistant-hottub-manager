@@ -3,8 +3,8 @@ from homeassistant.helpers.storage import Store
 from .shadow_audit import ShadowAudit
 
 class ShadowAuditStore:
-    def __init__(self,hass,entry_id):
-        self.store=Store(hass,1,f"hottub_manager.{entry_id}.shadow_audit")
+    def __init__(self,hass,entry_id,*,suffix="shadow_audit"):
+        self.store=Store(hass,1,f"hottub_manager.{entry_id}.{suffix}")
         self.audit=ShadowAudit()
         self.last_saved=None
 

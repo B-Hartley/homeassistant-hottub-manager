@@ -945,3 +945,20 @@ class ObserverRuntimeTests(unittest.IsolatedAsyncioTestCase):
         await self.observer._sample_passively(None)
         self.assertEqual(self.observer.calibration.model.call_count,2)
         self.hass.services.async_call.assert_not_awaited()
+
+    async def test_native_preview_and_benchmark_do_not_change_existing_program_or_write(self):
+        self.client.raw.update(water=None,heating=False,native_mode="ready",
+                               pump1="Off",pump2="Off",circulation=False)
+        # Configure a comparison only. No booking and no legacy control input.
+        self.entry.options["legacy_target_entity"]="sensor.old"
+        self.observer.loaded_runtime_options=self.module.runtime_options(self.entry.options)
+        self.hass.states["sensor.old"]=SimpleNamespace(state="34.1",attributes={"unit_of_measurement":"°C"})
+        result=await self.refresh()
+        self.assertEqual(result["native_schedule_target"],28)
+        self.assertEqual(result["legacy_target"],34.1)
+        self.assertEqual(result["native_legacy_difference"],-6)
+        self.hass.states["sensor.old"].state="40"
+        result=await self.refresh(30)
+        self.assertEqual(result["native_schedule_target"],28)
+        self.assertEqual(result["native_legacy_difference"],-12)
+        self.hass.services.async_call.assert_not_awaited()

@@ -560,3 +560,15 @@ test("standby commissioning preview never suggests raising the temperature for a
   assert.ok(texts.some(t=>t.includes("Wait for a normal heating session")));
   assert.equal(requests.length,0);
 });
+
+test("native and legacy preview are read only and show signed difference",()=>{
+  const {card,requests}=createCard({telemetry:{available:true,observed_at:new Date().toISOString(),
+    native_schedule_target:34,native_schedule_reason:"planned_preheat",legacy_target:33.9,
+    legacy_target_status:"reported",native_legacy_difference:0,native_legacy_compared_minutes:60,
+    native_legacy_mean_difference:.3}});
+  const texts=descendants(card.shadowRoot).map(n=>n.textContent);
+  assert.ok(texts.some(t=>t.startsWith("Native schedule preview: 34")));
+  assert.ok(texts.some(t=>t.startsWith("Legacy calculated target: 33.9")));
+  assert.ok(texts.some(t=>t.startsWith("Native minus rounded legacy target: 0")));
+  assert.equal(requests.length,0);
+});

@@ -88,6 +88,10 @@ class ScheduleOptions(config_entries.OptionsFlow):
                         raise ValueError("Unknown maintenance source")
                 except ValueError:
                     errors["base"]="invalid_maintenance"
+                benchmark=user_input.get("legacy_target_entity")
+                if benchmark and (not isinstance(benchmark,str) or not benchmark.startswith("sensor.")
+                        or self.hass.states.get(benchmark) is None):
+                    errors["legacy_target_entity"]="invalid_legacy_target"
                 try:
                     inventory=inventory_options(user_input.get("commissioning_writers",[]),
                         user_input.get("commissioning_inventory_reviewed",False))
@@ -142,7 +146,7 @@ class ScheduleOptions(config_entries.OptionsFlow):
         return self._form(entry,current,errors)
 
     def _save(self,entry,user_input,updated,settings,inventory,maintenance,telegram,atomic,lighting):
-            return self.async_create_entry(title="",data={**entry.options,**updated,**inventory,**maintenance,**telegram,**lighting,"activity_evidence_bindings":atomic,"schedule":settings,"supervised_test_enabled":user_input.get("supervised_test_enabled") is True,"automatic_acceptance_enabled":user_input.get("automatic_acceptance_enabled") is True,"octopus_repeating":user_input["octopus_repeating"],"outage_inverted":user_input["outage_inverted"],"auto_extend":user_input["auto_extend"],"auto_finish":user_input["auto_finish"],"fixed_rates_confirmed":user_input["fixed_rates_confirmed"],"currency":user_input["currency"],**{k:user_input.get(k) for k in BINDINGS},"cheap_rate":user_input["cheap_rate"],"standard_rate":user_input["standard_rate"],"heater_power":user_input["heater_power"],"activity_bindings":{key:user_input[key] for key in (*BINARY_FIELDS,"lid","jets_second") if user_input.get(key)}})
+            return self.async_create_entry(title="",data={**entry.options,**updated,**inventory,**maintenance,**telegram,**lighting,"activity_evidence_bindings":atomic,"schedule":settings,"supervised_test_enabled":user_input.get("supervised_test_enabled") is True,"automatic_acceptance_enabled":user_input.get("automatic_acceptance_enabled") is True,"legacy_target_entity":user_input.get("legacy_target_entity"),"octopus_repeating":user_input["octopus_repeating"],"outage_inverted":user_input["outage_inverted"],"auto_extend":user_input["auto_extend"],"auto_finish":user_input["auto_finish"],"fixed_rates_confirmed":user_input["fixed_rates_confirmed"],"currency":user_input["currency"],**{k:user_input.get(k) for k in BINDINGS},"cheap_rate":user_input["cheap_rate"],"standard_rate":user_input["standard_rate"],"heater_power":user_input["heater_power"],"activity_bindings":{key:user_input[key] for key in (*BINARY_FIELDS,"lid","jets_second") if user_input.get(key)}})
     def _form(self,entry,current,errors):
         try:
             maintenance_sources,maintenance_days,maintenance_enabled=maintenance_options(entry.options)
@@ -159,6 +163,8 @@ class ScheduleOptions(config_entries.OptionsFlow):
             vol.Optional("jets_second", **({"default":entry.options["activity_bindings"]["jets_second"]} if "jets_second" in entry.options.get("activity_bindings",{}) else {})):selector.EntitySelector(selector.EntitySelectorConfig(domain=["binary_sensor","switch"])),
             vol.Optional("lid", **({"default":entry.options["activity_bindings"]["lid"]} if "lid" in entry.options.get("activity_bindings",{}) else {})):selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor")),
             **{vol.Optional(k,**({"default":entry.options[k]} if entry.options.get(k) else {})):selector.EntitySelector(selector.EntitySelectorConfig(domain=d)) for k,d in BINDINGS.items()},
+            vol.Optional("legacy_target_entity",**({"default":entry.options["legacy_target_entity"]} if entry.options.get("legacy_target_entity") else {})):
+                selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor",device_class="temperature")),
             vol.Optional("commissioning_writers",default=entry.options.get("commissioning_writers",[])):
                 selector.EntitySelector(selector.EntitySelectorConfig(domain=["automation","script"],multiple=True)),
             # Do not carry a prior attestation forward implicitly on options edits.
