@@ -1,5 +1,5 @@
 /* Hot Tub Manager advisory Lovelace card. No physical thermostat calls. */
-const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.49";
+const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.50";
 class HotTubManagerCard extends HTMLElement {
   constructor() {
     super();
@@ -321,6 +321,7 @@ class HotTubManagerCard extends HTMLElement {
       this.node("small","Native schedule preview: "+fmt(t.native_schedule_target," °C")+" · "+(t.native_schedule_reason||"Unknown"),diagnostics);
       this.node("small","Selected control strategy: "+(t.control_strategy||"optimized")+" · native program "+(t.native_program_status||"unavailable"),diagnostics,"muted");
       this.node("small","Native timing: "+(t.native_schedule_basis||"Unknown")+(t.native_schedule_committed===true?" · full booked target committed":""),diagnostics,"muted");
+      if(t.native_overnight_finish)this.node("small","Native preheat aims to finish before the verified overnight tariff ends (not a readiness guarantee).",diagnostics,"muted");
       this.node("small","Legacy calculated target: "+fmt(t.legacy_target," °C")+" · "+(t.legacy_target_status||"not configured"),diagnostics);
       if(Number.isFinite(t.native_legacy_difference))this.node("small","Native minus rounded legacy target: "+fmt(t.native_legacy_difference," °C"),diagnostics);
       if(Number.isFinite(t.native_legacy_compared_minutes))this.node("small","Legacy comparison (up to 24h): "+t.native_legacy_compared_minutes+" min · mean absolute difference "+fmt(t.native_legacy_mean_difference," °C"),diagnostics,"muted");

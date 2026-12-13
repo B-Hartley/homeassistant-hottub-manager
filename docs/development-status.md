@@ -144,3 +144,7 @@ A read-only native thermostat ramp is evaluated independently of the optimized f
 ## dev.49 native thermostat acceptance
 
 The selectable native strategy now uses full booked targets, conservative timing, booking-scoped commitment, and the shared explicitly commissioned actuator. A confirmed planned Power Down may pause a verified owned target and resume the current booking after clearance; unknown or lost grid evidence does not authorize resume. Native scheduling compares UTC instants across repeated clock hours. The optimized strategy remains the default. See [dev.49 preview notes](dev49-preview.md) for handover and rollback requirements. No automatic startup or physical commissioning is included.
+
+## dev.50 native control health, explicit restart acceptance and morning tariff timing
+
+The native schedule can target the verified overnight tariff end for eligible bookings within one hour afterwards, using contiguous known rate intervals and the existing Power Down compensation. Missing or dearer intervals retain ordinary timing. The full booked target remains unchanged. Includes the read-only control-health sensor and explicit standby-only reacceptance after initial commissioning. See [dev.50 preview notes](dev50-preview.md).

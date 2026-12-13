@@ -5,7 +5,7 @@ as a single objective; native Ready-mode thermostat regulates the heater.
 The legacy benchmark is never a control input.
 """
 from math import isfinite
-from datetime import timedelta
+from datetime import datetime,time,timedelta,timezone
 from zoneinfo import ZoneInfo
 from .tariff_windows import aware,tariff_at
 from .shadow_control import Shadow,shadow
@@ -40,7 +40,7 @@ def valid_booking(session):
             and isinstance(session.id,str) and bool(session.id))
 
 
-def heat_due(session,net_rate,water,events=()):
+def heat_due(session,net_rate,water,events=(),*,finish=None):
     """Latest bounded start allowing for confirmed unavailable heating time.
 
     This is a timing allowance, not a guarantee of thermal readiness. Work
@@ -53,8 +53,11 @@ def heat_due(session,net_rate,water,events=()):
     hours=max(0,session.target-water)/net_rate+PREPARATION_HOURS
     if hours>MAX_PREHEAT_HOURS:
         return None
-    finish=session.start.astimezone(ZoneInfo("UTC"))
-    earliest=finish-timedelta(hours=MAX_PREHEAT_HOURS)
+    booked=session.start.astimezone(timezone.utc)
+    earliest=booked-timedelta(hours=MAX_PREHEAT_HOURS)
+    finish=booked if finish is None else finish.astimezone(timezone.utc)
+    if not earliest<finish<=booked:
+        return None
     remaining=timedelta(hours=hours)
     cursor=finish
     blocked=sorted(
@@ -78,8 +81,45 @@ def heat_due(session,net_rate,water,events=()):
     return max(earliest,cursor-remaining)
 
 
+def schedule_due(session,net_rate,water,events,zone,cheap_rate=None,rates=()):
+    """Prefer cheap-window completion for bookings just after its end.
+
+    Only advance the ordinary deadline when the entire candidate preheat
+    interval is covered by the selected low rate and booking time is dearer.
+    This limited optimization does not change the full booked setpoint or
+    assume savings or readiness when forecasts are incomplete.
+    """
+    ordinary=heat_due(session,net_rate,water,events)
+    if ordinary is None or not rates or not number(cheap_rate,0,10) or water>=session.target:
+        return ordinary,None
+    tz=ZoneInfo(zone)
+    local=session.start.astimezone(tz)
+    finish=datetime.combine(local.date(),time(5,30),tz).astimezone(timezone.utc)
+    begin=datetime.combine(local.date()-timedelta(days=1),time(23,30),tz).astimezone(timezone.utc)
+    booked=session.start.astimezone(timezone.utc)
+    if not timedelta(0)<booked-finish<=timedelta(hours=1):
+        return ordinary,None
+    candidate=heat_due(session,net_rate,water,events,finish=finish)
+    if candidate is None or not begin<=candidate<finish or candidate>=ordinary:
+        return ordinary,None
+    booking_rates=[r.price for r in rates if r.start<=booked<r.end]
+    if len(booking_rates)!=1 or not number(booking_rates[0],0,10) or booking_rates[0]<=cheap_rate:
+        return ordinary,None
+    cursor=candidate
+    for r in sorted(rates,key=lambda r:r.start):
+        if r.end<=cursor:
+            continue
+        if r.start>cursor or not number(r.price,0,cheap_rate):
+            return ordinary,None
+        cursor=r.end
+        if cursor>=finish:
+            return candidate,finish
+    return ordinary,None
+
+
 def native_proposal(now,*,session,physical,grid,feed,event_down,paused,net_rate,
-                    zone,events=(),native_down_configured=False,timing=28,committed=False):
+                    zone,events=(),native_down_configured=False,timing=28,committed=False,
+                    cheap_rate=None,rates=()):
     """Bound full-target preheat by booking, time, native mode and grid."""
     def withheld(reason):
         return Shadow(None,reason,"withheld")
@@ -99,7 +139,7 @@ def native_proposal(now,*,session,physical,grid,feed,event_down,paused,net_rate,
         if start_ts<=now_ts<session.end.timestamp():
             active_target=session.target
         elif now_ts<start_ts:
-            due=heat_due(session,net_rate,timing,events)
+            due,_=schedule_due(session,net_rate,timing,events,zone,cheap_rate,rates)
             if due is None and committed is not True:
                 return withheld("native_preheat_unavailable")
             remaining=(start_ts-now_ts)/3600
@@ -129,6 +169,7 @@ class NativeSchedule:
         self.started=False
         self.start_time=None
         self.basis=None
+        self.overnight_finish=None
 
     def update(self,now,*,cooling,**kwargs):
         session=kwargs["session"]
@@ -137,19 +178,23 @@ class NativeSchedule:
         if key!=self.key or key is None:
             self.key=key
             self.started=False
-            self.start_time=self.basis=None
+            self.start_time=self.basis=self.overnight_finish=None
         water,basis=timing_water(kwargs["physical"],cooling)
-        due=heat_due(session,kwargs["net_rate"],water,kwargs.get("events",())) if valid else None
+        due,finish=(schedule_due(session,kwargs["net_rate"],water,kwargs.get("events",()),
+                     kwargs["zone"],kwargs.get("cheap_rate"),kwargs.get("rates",()))
+                    if valid else (None,None))
         proposal=native_proposal(now,timing=water,committed=self.started,**kwargs)
         if valid and proposal.reason in ("planned_preheat","authorized_session"):
             if not self.started:
                 self.started=True
                 self.start_time=now
                 self.basis=basis if proposal.reason=="planned_preheat" else "active_session"
+                self.overnight_finish=finish if proposal.reason=="planned_preheat" else None
         return proposal,{
             "native_schedule_start":self.start_time if self.started else due,
             "native_schedule_basis":self.basis if self.started else basis if valid else "no_booking",
             "native_schedule_committed":self.started,
+            "native_overnight_finish":self.overnight_finish if self.started else finish,
         }
 
 

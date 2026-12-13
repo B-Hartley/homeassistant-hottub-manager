@@ -58,6 +58,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
         ("native_program_status","Native control program status",None),
         ("control_strategy","Selected control strategy",None),
         ("native_schedule_start","Native scheduled heating start","timestamp"),
+        ("native_overnight_finish","Native overnight completion aim","timestamp"),
         ("native_schedule_basis","Native heating timing basis",None),
         ("legacy_target","Legacy calculated target","temperature"),
         ("native_legacy_difference","Native minus legacy target","temperature"),

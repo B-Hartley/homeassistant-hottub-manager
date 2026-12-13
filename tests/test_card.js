@@ -583,3 +583,11 @@ test("confirmed Power Down pause is distinct from disarm",()=>{
   assert.ok(!texts.some(t=>t.includes("Automatic control remains disarmed")));
   assert.equal(requests.length,0);
 });
+
+test("overnight completion aim is advisory and requires telemetry",()=>{
+  const {card,requests}=createCard({telemetry:{available:true,observed_at:new Date().toISOString(),
+    native_overnight_finish:"2026-12-14T05:30:00+00:00"}});
+  const texts=descendants(card.shadowRoot).map(n=>n.textContent);
+  assert.ok(texts.includes("Native preheat aims to finish before the verified overnight tariff ends (not a readiness guarantee)."));
+  assert.equal(requests.length,0);
+});
