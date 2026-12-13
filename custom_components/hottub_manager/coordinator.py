@@ -628,6 +628,7 @@ class Observer(DataUpdateCoordinator):
         native,native_timing=self.native_schedule.update(now,session=session,physical=physical,cooling=cooling,grid=grid,feed=feed,
             event_down=event_down,paused=session_state.paused,net_rate=config["net_rate"],
             zone=self.hass.config.time_zone,events=planning_events,
+            cheap_rate=cheap,rates=native_rates,
             native_down_configured=bool(options.get("octopus_power_down_events")))
         legacy,legacy_status=legacy_target(self.hass.states,options.get("legacy_target_entity"))
         compared,benchmark=compare_legacy(native,legacy,legacy_status)
