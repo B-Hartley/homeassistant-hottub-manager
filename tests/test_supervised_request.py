@@ -39,3 +39,10 @@ class RequestTests(unittest.TestCase):
         validate_automatic_request("resume",{},True)
         with self.assertRaises(ValueError):
             validate_automatic_request("resume",{"target":28},True)
+
+    def test_local_test_requires_both_explicit_confirmations(self):
+        for command,data in (("prepare_local",{"target":35.5}),("execute_local",{"token":"permit"})):
+            for confirm in (False,None,1,"true"):
+                with self.assertRaises(ValueError):
+                    validate_request(command,data,confirm)
+            validate_request(command,data,True)
