@@ -7,7 +7,7 @@ import asyncio
 from dataclasses import dataclass
 from .actuator import Result,valid,packet_thermal_ready
 from .policy import Decision
-from .target_program import TargetProgram
+from .target_program import TargetProgram,MAX_AGE
 from .observation_cycle import ProgramSnapshot
 from .demand_release import ReleaseClaim,ReleaseEvidence,RELEASE_SECONDS
 from .supervised_test import SupervisedTest
@@ -41,6 +41,7 @@ class ControllerRuntime:
         self.release_reason=None
         self.release_status=None
         self.refresh_deadline=None
+        self.baseline_deadline=None
         self._program_withdrawn=False
         self.automatic_baseline=None
         self.automatic_actor=None
@@ -58,6 +59,7 @@ class ControllerRuntime:
         self.automatic_actor=None
         self.supervised_pass=None
         self.refresh_deadline=None
+        self.baseline_deadline=None
         self._withhold_demand()
 
     def _withhold_demand(self):
@@ -89,7 +91,8 @@ class ControllerRuntime:
                 "operation":record.operation if record is not None else None,
                 "source":record.source if record is not None else None,
                 "external_target":self.external_target,
-                "observation_deferred":self.refresh_deadline is not None,
+                "observation_deferred":(self.refresh_deadline is not None or
+                                        self.baseline_deadline is not None),
                 "review_required":self.demand_state in ("review_required","uncertain"),
                 "release_reason":self.release_reason,
                 "release_status":self.release_status,
@@ -232,7 +235,7 @@ class ControllerRuntime:
             if not isinstance(snapshot,ProgramSnapshot) or snapshot.source!=self.gate.source:
                 return False
             now=self.clock()
-            if self.refresh_deadline is not None and now>=self.refresh_deadline:
+            if self._observation_wait_expired(now):
                 return False
             if snapshot.may_defer(now,self.gate.source):
                 if self.refresh_deadline is None:
@@ -245,6 +248,7 @@ class ControllerRuntime:
                     and program.before==self.automatic_baseline
                     and program.usable(now) and self._program_current(program)):
                 self.refresh_deadline=None
+                self.baseline_deadline=None
                 return True
         except Exception:
             pass
@@ -274,14 +278,24 @@ class ControllerRuntime:
                 and actual.target==program.before
                 and self._observation_can_defer(allow_ready=True))
 
+    def _observation_wait_expired(self,now):
+        return any(deadline is not None and now>=deadline
+                   for deadline in (self.refresh_deadline,self.baseline_deadline))
+
     async def _program(self):
         try:
-            if self.refresh_deadline is not None and self.clock()>=self.refresh_deadline:
+            if self._observation_wait_expired(self.clock()):
                 return None
             p=await self.program_reader() if self.program_reader is not None else None
-            if (isinstance(p,TargetProgram) and p.usable(self.clock())
+            now=self.clock()
+            # An awaited observation must not renew an already expired wait.
+            if self._observation_wait_expired(now):
+                return None
+            if (isinstance(p,TargetProgram) and p.usable(now)
                     and p.source==self.gate.source and self._program_current(p)):
-                self.refresh_deadline=None
+                if p.before==self.automatic_baseline:
+                    self.refresh_deadline=None
+                    self.baseline_deadline=None
                 return p
         except Exception:
             pass
@@ -320,6 +334,7 @@ class ControllerRuntime:
             self.automatic_baseline=None
             self.automatic_actor=None
             self.refresh_deadline=None
+            self.baseline_deadline=None
             self._withhold_demand()
             await self.supervised.cancel()
             try:
@@ -389,6 +404,14 @@ class ControllerRuntime:
                         return Result("awaiting_observation")
                     return await self._stop_automatic(Result("program_unavailable"),generation)
                 if p.before!=actual.target:
+                    # A normal observer may lag an acknowledged setpoint, but
+                    # successive wrong-baseline programs must not keep demand
+                    # owned indefinitely. Allow one observation-age window
+                    # (30-second poll plus 15-second refresh), never renew it.
+                    if self.closed or generation!=self.generation:
+                        return Result("authorization_changed")
+                    if self.baseline_deadline is None:
+                        self.baseline_deadline=self.clock()+MAX_AGE
                     return Result("awaiting_observation")
                 if p.requires_thermal and not packet_thermal_ready(actual):
                     return await self._stop_automatic(Result("automatic_source_unverified"),generation)

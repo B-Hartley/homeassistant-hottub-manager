@@ -105,6 +105,61 @@ class DemandReleaseTests(unittest.IsolatedAsyncioTestCase):
         self.now=115
         self.assertEqual((await self.runtime.run_automatic()).status,"demand_released")
 
+    async def test_wrong_baseline_programs_cannot_extend_owned_demand_forever(self):
+        await self.armed()
+        # A current, otherwise valid plan still refers to the pre-write target.
+        self.program=replace(self.program,before=35.5)
+        self.assertEqual((await self.runtime.run_automatic()).status,"awaiting_observation")
+        self.assertTrue(self.runtime.demand_status()["observation_deferred"])
+        for now in (130,144.9):
+            self.now=now
+            self.program=replace(self.program,observed=now)
+            self.assertEqual((await self.runtime.run_automatic()).status,"awaiting_observation")
+        self.now=145
+        self.program=replace(self.program,observed=145,before=38.5)
+        self.assertEqual((await self.runtime.run_automatic()).status,"demand_released")
+        self.assertEqual(self.transport.sent,[35.5,38.5,28])
+        self.assertFalse(self.runtime.demand_status()["observation_deferred"])
+
+    async def test_matching_baseline_before_deadline_clears_wait(self):
+        await self.armed()
+        self.program=replace(self.program,before=35.5)
+        self.assertEqual((await self.runtime.run_automatic()).status,"awaiting_observation")
+        self.now=144
+        self.program=replace(self.program,before=38.5,observed=144)
+        self.assertEqual((await self.runtime.run_automatic()).status,"already_set")
+        self.assertFalse(self.runtime.demand_status()["observation_deferred"])
+        self.now=146
+        self.program=replace(self.program,target=28,reason="standby",observed=146)
+        self.assertEqual((await self.runtime.run_automatic()).status,"acknowledged")
+        self.assertEqual(self.transport.sent,[35.5,38.5,28])
+
+    async def test_refresh_cannot_extend_a_baseline_wait(self):
+        await self.armed()
+        self.program=replace(self.program,before=35.5)
+        self.assertEqual((await self.runtime.run_automatic()).status,"awaiting_observation")
+        self.now=140
+        self.program=None
+        self.runtime.program_status=lambda:ProgramSnapshot("refreshing","climate.spa",1,
+            started=140,deadline=155)
+        self.assertEqual((await self.runtime.run_automatic()).status,"awaiting_observation")
+        self.now=145
+        self.assertEqual((await self.runtime.run_automatic()).status,"demand_released")
+        self.assertEqual(self.transport.sent,[35.5,38.5,28])
+
+    async def test_matching_program_arriving_after_awaited_deadline_cannot_revive(self):
+        await self.armed()
+        self.program=replace(self.program,before=35.5)
+        self.assertEqual((await self.runtime.run_automatic()).status,"awaiting_observation")
+        self.now=144
+        async def late():
+            self.now=145
+            self.program=replace(self.program,before=38.5,observed=145)
+            return self.program
+        self.runtime.program_reader=late
+        self.assertEqual((await self.runtime.run_automatic()).status,"demand_released")
+        self.assertEqual(self.transport.sent,[35.5,38.5,28])
+
     async def test_denied_or_malformed_independent_evidence_never_retries(self):
         for evidence in (None,True,ReleaseEvidence(1,True,True,"registry-source-a"),
                 ReleaseEvidence(False,True,True,"registry-source-a"),
