@@ -330,6 +330,19 @@ class HotTubManagerCard extends HTMLElement {
         this.node("small","Modelled saving: "+fmt(t.evening_saving,unit)+" · booked temperature overnight "+fmt(t.evening_booked_cost,unit)+" · 40 °C overnight "+fmt(t.evening_max_cost,unit),diagnostics,"muted");
         this.node("small","Constant ambient and closed lid assumed; "+(t.evening_tariff_projected===true?"includes projected rates.":"uses known rate intervals."),diagnostics,"muted");
       }
+      if(t.session_readiness_status&&t.session_readiness_status!=="not_assessed"){
+        const start=new Date(t.session_readiness_start);
+        const label=t.session_readiness_start&&!Number.isNaN(start.getTime())?start.toLocaleString():"Unknown booking time";
+        this.node("small","Last assessed booking: "+label+" · target "+fmt(t.session_readiness_target," °C"),diagnostics);
+        if(["sample_at_or_before_start","sample_after_start"].includes(t.session_readiness_status)&&Number.isFinite(t.session_readiness_water)&&Number.isFinite(t.session_readiness_offset_seconds)){
+          const delta=t.session_readiness_offset_seconds;
+          const offset=delta===0?"at start":fmt(Math.abs(delta)/60," min")+(delta<0?" before start":" after start");
+          this.node("small","Qualified water report: "+fmt(t.session_readiness_water," °C")+" · "+offset+" · shortfall "+fmt(t.session_readiness_shortfall," °C"),diagnostics,"muted");
+          this.node("small","Observed water report, not a guarantee of exact start-time temperature or controller performance.",diagnostics,"muted");
+        }else{
+          this.node("small","No qualified water report within the booking-start window. Readiness unverified.",diagnostics,"muted");
+        }
+      }
       this.node("small","Legacy calculated target: "+fmt(t.legacy_target," °C")+" · "+(t.legacy_target_status||"not configured"),diagnostics);
       if(Number.isFinite(t.native_legacy_difference))this.node("small","Native minus rounded legacy target: "+fmt(t.native_legacy_difference," °C"),diagnostics);
       if(Number.isFinite(t.native_legacy_compared_minutes))this.node("small","Legacy comparison (up to 24h): "+t.native_legacy_compared_minutes+" min · mean absolute difference "+fmt(t.native_legacy_mean_difference," °C"),diagnostics,"muted");
