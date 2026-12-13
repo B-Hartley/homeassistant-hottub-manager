@@ -189,6 +189,13 @@ class ControllerOwner:
                 result=await supervised_evidence(self.hass,self.entry,transport,actor,
                                                  dt_util.now,grid_reader=self._grid_sample)
                 return result if enabled() else None
+            async def local_evidence(actor):
+                if not enabled():
+                    return None
+                from homeassistant.util import dt as dt_util
+                result=await supervised_evidence(self.hass,self.entry,transport,actor,
+                    dt_util.now,grid_reader=self._grid_sample,locally_witnessed=True)
+                return result if enabled() else None
             strategy=pinned_options.get("control_strategy","optimized")
             observer=getattr(self.entry,"runtime_data",None)
             program_reader=getattr(observer,"current_target_program",None)
@@ -226,7 +233,7 @@ class ControllerOwner:
                 program_reader=program_reader,program_current=program_current,program_status=program_status,
                 automatic_current=authority.current,release_evidence=authority.release_evidence,
                 release_current=authority.release_current,strategy=strategy,
-                planned_pause_current=authority.pause_current)
+                planned_pause_current=authority.pause_current,local_evidence=local_evidence)
             self.automatic_authority=authority
             return self.runtime
 
@@ -355,7 +362,7 @@ class ControllerOwner:
             raise RuntimeError("Controller closed")
         if generation!=self.generation:
             raise RuntimeError("Controller request cancelled")
-        if command in ("prepare","execute") and not self.test_enabled():
+        if command in ("prepare","execute","prepare_local","execute_local") and not self.test_enabled():
             raise ValueError("Supervised test is disabled in integration options")
         if command=="cancel":
             await self._drain_automatic()
@@ -366,16 +373,19 @@ class ControllerOwner:
             raise RuntimeError("Stop automatic control before supervised testing")
         if self.automatic_authority is not None:
             self.automatic_authority.revoke()
-        if command=="execute":
+        local=command in ("prepare_local","execute_local")
+        if local and self.entry.options.get("control_strategy")!="native":
+            raise ValueError("Local commissioning requires native strategy")
+        if command in ("execute","execute_local"):
             # A permit cannot survive an entry reload or restart.
             if self.runtime is None:
                 return {"status":"invalid_permit","operation":None}
-            result=await self.runtime.execute(actor,data["token"])
-        elif command=="prepare":
+            result=await self.runtime.execute(actor,data["token"],locally_witnessed=True) if local else await self.runtime.execute(actor,data["token"])
+        elif command in ("prepare","prepare_local"):
             runtime=await self.initialize()
             if generation!=self.generation:
                 raise RuntimeError("Controller request cancelled")
-            permit=await runtime.prepare(actor,data["target"])
+            permit=await runtime.prepare(actor,data["target"],locally_witnessed=True) if local else await runtime.prepare(actor,data["target"])
             if generation!=self.generation:
                 runtime.revoke()
                 raise RuntimeError("Controller request cancelled")
