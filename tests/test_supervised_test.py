@@ -75,3 +75,28 @@ class Tests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(change=change):
                 self.assertIsNone(downward_candidate(replace(reading,**change)))
         self.assertEqual(downward_candidate(replace(reading,target=28.5)),28)
+
+    async def test_local_permit_requires_local_execution_and_separate_evidence(self):
+        async def local(actor):
+            return Evidence(actor=="admin",True,self.clear,True,True,True)
+        self.test.local_evidence=local
+        p=await self.test.prepare("admin",35.5,locally_witnessed=True)
+        self.assertTrue(p.locally_witnessed)
+        self.assertEqual((await self.test.execute("admin",p.token)).status,"invalid_permit")
+        p=await self.test.prepare("admin",35.5,locally_witnessed=True)
+        self.assertEqual((await self.test.execute("admin",p.token,locally_witnessed=True)).status,"acknowledged")
+        self.assertEqual(self.transport.sent,[35.5])
+
+    async def test_local_confirmation_does_not_bypass_current_checks(self):
+        async def local(actor):
+            return Evidence(actor=="admin",True,self.clear,True,True,True)
+        self.test.local_evidence=local
+        p=await self.test.prepare("admin",35.5,locally_witnessed=True)
+        self.clear=False
+        self.assertEqual((await self.test.execute("admin",p.token,locally_witnessed=True)).status,"authorization_changed")
+        self.assertEqual(self.transport.sent,[])
+
+    async def test_normal_permit_cannot_switch_to_local_evidence(self):
+        p=await self.test.prepare("admin",35.5)
+        self.assertEqual((await self.test.execute("admin",p.token,locally_witnessed=True)).status,"invalid_permit")
+        self.assertEqual(self.transport.sent,[])
