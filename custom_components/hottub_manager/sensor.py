@@ -3,6 +3,10 @@ from homeassistant.components.sensor import SensorEntity, SensorDeviceClass, Sen
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.const import UnitOfTemperature
 from .control_health import control_health
+from .handover_monitor import HandoverMonitor,MESSAGES
+from .writer_inventory import writer_report
+from time import monotonic
+import asyncio
 
 async def async_setup_entry(hass, entry, async_add_entities):
     coordinator=entry.runtime_data
@@ -134,8 +138,10 @@ class ControlHealthSensor(SensorEntity):
         self._attr_unique_id=f"{entry.entry_id}_control_health"
         self._attr_native_value="unavailable"
         self._attr_extra_state_attributes={"attention_required":True}
+        self.handover_monitor=HandoverMonitor()
 
     async def async_update(self):
+        observer=None
         try:
             observer=self.entry.runtime_data
             owner=getattr(observer,"controller_owner",None)
@@ -149,3 +155,23 @@ class ControlHealthSensor(SensorEntity):
             value,attrs="unavailable",{"attention_required":True}
         self._attr_native_value=value
         self._attr_extra_state_attributes=attrs
+        # Monitoring must never affect the physical authority or sensor state.
+        # A retired observer cannot publish a fresh handover notification.
+        if observer is not None and self.entry.runtime_data is observer and not observer.closed:
+            try:
+                report=writer_report(self.hass.states,self.entry.options)
+                action=self.handover_monitor.update(monotonic(),value,report)
+                if action is None:
+                    return
+                notification_id=f"hottub_manager_handover_{self.entry.entry_id}"
+                data={"notification_id":notification_id}
+                if action!="clear":
+                    data.update(title="Hot Tub Manager handover attention",message=MESSAGES[action])
+                await asyncio.wait_for(self.hass.services.async_call(
+                    "persistent_notification","dismiss" if action=="clear" else "create",
+                    data,blocking=True),5)
+                self.handover_monitor.delivered_action(action)
+            except Exception:
+                # Retry on a later poll; notifications are best effort.
+                pass
+
