@@ -129,3 +129,21 @@ class CoolingEstimateTests(unittest.TestCase):
         result=self.step(9310,True,36)
         self.assertEqual(result["cooling_estimate_status"],"circulation_sample")
         self.assertFalse(result["spa_water_report_may_be_held"])
+
+    def test_common_sampling_evidence_can_anchor_a_late_off_report_once(self):
+        self.step(100,True,None,spa_water_sampling="flow_water_unknown")
+        self.step(125,True,None,spa_water_sampling="flow_water_unknown")
+        self.step(130,False,None,spa_water_sampling="water_unknown")
+        r=self.step(145,False,37,spa_water_sampling="post_flow_report")
+        self.assertEqual(r["estimated_water"],37)
+        self.assertEqual(r["estimated_water_age"],0)
+        self.assertFalse(r["spa_water_report_may_be_held"])
+        self.assertEqual(self.step(150,False,37,spa_water_sampling="idle_report_unverified")["estimated_water_age"],5)
+        r=self.step(155,False,37.5,spa_water_sampling="idle_report_unverified")
+        self.assertEqual(r["estimated_water_age"],10)
+
+    def test_explicit_unqualified_packet_never_anchors_from_internal_settle_timer(self):
+        self.step(100,True,37,spa_water_sampling="flow_settling")
+        r=self.step(130,True,37,spa_water_sampling="flow_settling")
+        self.assertEqual(r["cooling_estimate_status"],"waiting_for_circulation_sample")
+        self.assertIsNone(self.step(160,False,37.5,spa_water_sampling="idle_report_unverified")["estimated_water"])

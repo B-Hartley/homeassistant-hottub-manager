@@ -19,6 +19,7 @@ class WaterSampling:
         self.flow_since=None
         self.last_flow=None
         self.last_sample=None
+        self.post_flow_used=False
 
     def update(self,frame,physical,now):
         def result(status,uncertain=False):
@@ -41,7 +42,8 @@ class WaterSampling:
         flowing=circ or any(p in ("Low","High") for p in pumps)
         idle=not circ and pumps==("Off","Off") and frame.heating is False
         stamp,seq=frame.received,frame.sequence
-        signature=(flowing,idle,water,frame.native_mode)
+        signature=(flowing,idle,water,frame.native_mode,circ,pumps,frame.heating,
+                   physical.get("spa_physical_target"))
         previous=self.last
         if previous is not None:
             old_stamp,old_seq,old_signature,old_status,old_uncertain=previous
@@ -58,6 +60,9 @@ class WaterSampling:
         if flowing:
             if not previous_flow or self.flow_since is None:
                 self.flow_since=stamp
+                # A new, unsettled burst cannot borrow a previous cycle's proof.
+                self.last_flow=None
+                self.post_flow_used=False
             settled=stamp-self.flow_since>=SETTLE_SECONDS
             if settled:
                 self.last_flow=stamp
@@ -72,12 +77,13 @@ class WaterSampling:
             self.flow_since=None
             if not numeric:
                 status,uncertain="water_unknown",False
-            elif (idle and self.last_flow is not None
+            elif (idle and not self.post_flow_used and self.last_flow is not None
                   and 0<=stamp-self.last_flow<=POST_FLOW_SECONDS
                   and water!=previous_water):
                 # Some spas report the refreshed value after circulation stops.
                 # A newly changed value near a known settled cycle is plausible.
                 self.last_sample=stamp
+                self.post_flow_used=True
                 status,uncertain="post_flow_report",False
             elif idle:
                 status,uncertain="idle_report_unverified",True

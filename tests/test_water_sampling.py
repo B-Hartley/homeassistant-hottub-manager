@@ -74,3 +74,24 @@ class SamplingTests(unittest.TestCase):
         self.assertEqual(r["spa_water_sampling"],"circulation_not_reported")
         self.assertIsNone(r["spa_last_flow_sample_age"])
         self.assertFalse(r["spa_sampling_uncertain"])
+
+    def test_only_one_delayed_numeric_report_per_settled_cycle(self):
+        self.step(100,True,None)
+        self.step(125,True,None)
+        self.step(130,False,None)
+        self.assertEqual(self.step(145,False,37)["spa_water_sampling"],"post_flow_report")
+        r=self.step(150,False,37.5)
+        self.assertEqual(r["spa_water_sampling"],"idle_report_unverified")
+        self.assertEqual(r["spa_last_flow_sample_age"],5)
+        self.step(155,True,None)
+        self.step(180,True,None)
+        self.assertEqual(self.step(185,False,37.5)["spa_water_sampling"],"post_flow_report")
+
+    def test_unsettled_new_burst_cannot_borrow_prior_flow_qualification(self):
+        self.step(100,True,37)
+        self.step(125,True,37)
+        self.step(130,False,None)
+        self.step(135,True,None)
+        r=self.step(140,False,36.5)
+        self.assertEqual(r["spa_water_sampling"],"idle_report_unverified")
+        self.assertTrue(r["spa_sampling_uncertain"])

@@ -72,6 +72,12 @@ async def async_setup_entry(hass, entry, async_add_entities):
         ("spa_packet_age","Physical spa packet age",None),
         ("spa_physical_target","Physical spa setpoint","temperature"),
         ("spa_target_agreement","Physical setpoint agreement",None),
+        ("spa_water_sampling","Spa water sampling status",None),
+        ("spa_last_flow_sample_age","Spa flow sample age",None),
+        ("spa_passive_polls","Spa passive packet polls",None),
+        ("cooling_estimate_status","Spa cooling estimate status",None),
+        ("switch_candidate_start_count","Natural switching start candidates",None),
+        ("switch_candidate_stop_count","Natural switching stop candidates",None),
         ("mode","Mode",None))])
 
 class ObservationSensor(CoordinatorEntity,SensorEntity):
