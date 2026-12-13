@@ -682,3 +682,29 @@ class OwnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(fixture.transport.sent,sent)
         self.assertIsNone(fixture.runtime.supervised_pass)
         await self.owner.supervised_action("admin","cancel")
+
+    async def test_local_resume_uses_same_prior_receipt_and_current_standby(self):
+        from custom_components.hottub_manager.restart_review import review_record
+        from custom_components.hottub_manager.supervised_test import Evidence
+        from dataclasses import replace
+        fixture=await self._automatic_fixture()
+        fixture.runtime.strategy="native"
+        fixture.authority.source=fixture.transport.source_identity="a"*64
+        fixture.authority.proof_reader=lambda:fixture.runtime.acceptance_proof
+        self.owner.entry.options["control_strategy"]="native"
+        fixture.transport.target=28
+        fixture.states["climate.spa"].attributes["temperature"]=28
+        fixture.program=replace(fixture.program,strategy="native",before=28,target=28,reason="standby",booking=None)
+        fixture.journal.acknowledged_record=AsyncMock(return_value={"source":"a"*64,
+            "target":28,"operation":"standby"})
+        fixture.runtime.evidence=AsyncMock(return_value=Evidence(True,True,True,False,False,True))
+        fixture.runtime.local_evidence=AsyncMock(return_value=Evidence(True,True,True,True,True,True))
+        receipt=review_record("admin","a"*64,self.owner.entry.data,self.owner.entry.options)
+        self.owner.restart_review=SimpleNamespace(async_load=AsyncMock(return_value=receipt))
+        sent=list(fixture.transport.sent)
+        self.assertEqual((await self.owner.start_automatic("admin",resume=True))["status"],"standby_reacceptance_blocked")
+        fixture.runtime.local_evidence.assert_not_awaited()
+        self.assertEqual((await self.owner.start_automatic("admin",resume=True,locally_witnessed=True))["status"],"automatic_started")
+        fixture.runtime.local_evidence.assert_awaited_once_with("admin")
+        self.assertEqual(fixture.transport.sent,sent)
+        await self.owner.supervised_action("admin","cancel")
