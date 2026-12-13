@@ -16,3 +16,7 @@ Confirmed planned Power Down can reduce the still-owned target to 28°C once and
 - Keep a rollback route. After stopping the manager and checking any uncertain journal operation, restore the prior controller. A restart disarms the manager; do not assume its prior authority returns. If communication fails, the spa may retain its last acknowledged setpoint.
 
 This preview is not a completed physical commissioning or an unattended-release certification. Native economic optimization, physical gesture/lighting parity and restart/rollback acceptance still require separate validation. Do not disable the existing physical controller merely to install this preview.
+
+## Operational visibility
+
+The read-only **Hot Tub Manager control health** sensor polls the controller owner's status separately from thermal observations. `acceptance_required` indicates that automatic acceptance is enabled but no current controller is armed (including after restart); `recovery_required`, `review_required` and `unavailable` also require attention. `grid_paused` is a normal verified planned pause, not a loss of control. The sensor's `attention_required` attribute supports local notification automations. Check unavailable/missing sensor states too. The last confirmed setpoint attribute is historical, not a physical reading. This sensor does not grant permissions, send commands, rearm after restart or implement automatic fallback. For a handover, configure a local notification and verify rollback before suspending the old controller.
