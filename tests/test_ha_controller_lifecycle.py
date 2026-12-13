@@ -645,3 +645,40 @@ class OwnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(report["state"],"disarmed")
         self.assertFalse(report["physical_commands_enabled"])
         self.assertFalse(report["automatic_controller"]["armed"])
+
+    async def test_explicit_native_resume_checks_stored_review_before_transport(self):
+        self.owner.hass=SimpleNamespace(auth=SimpleNamespace(
+            async_get_user=AsyncMock(return_value=SimpleNamespace(is_admin=True,is_active=True))))
+        self.owner.entry.options.update(supervised_test_enabled=True,
+            automatic_acceptance_enabled=True,control_strategy="native")
+        self.owner.restart_review=SimpleNamespace(async_load=AsyncMock(return_value=None))
+        self.assertEqual((await self.owner.start_automatic("admin",resume=True))["status"],
+                         "restart_review_required")
+        self.transport_factory.assert_not_called()
+
+    async def test_native_acceptance_records_review_and_can_explicitly_resume_from_standby(self):
+        from custom_components.hottub_manager.restart_review import matches_review
+        from dataclasses import replace
+        fixture=await self._automatic_fixture()
+        fixture.runtime.strategy="native"
+        fixture.authority.source=fixture.transport.source_identity="a"*64
+        fixture.authority.proof_reader=lambda:fixture.runtime.acceptance_proof
+        fixture.program=replace(fixture.program,strategy="native")
+        self.owner.entry.options["control_strategy"]="native"
+        self.owner.restart_review=SimpleNamespace(async_save=AsyncMock(),async_load=AsyncMock())
+        result=await self.owner.start_automatic("admin")
+        self.assertEqual(result,{"status":"automatic_started","restart_review_saved":True})
+        receipt=self.owner.restart_review.async_save.await_args.args[0]
+        self.assertTrue(matches_review(receipt,"admin","a"*64,self.owner.entry.data,self.owner.entry.options))
+        await self.owner.supervised_action("admin","cancel")
+        fixture.transport.target=28
+        fixture.states["climate.spa"].attributes["temperature"]=28
+        fixture.program=replace(fixture.program,before=28,target=28,reason="standby",booking=None)
+        fixture.journal.acknowledged_record=AsyncMock(return_value={"source":"a"*64",
+            "target":28,"operation":"standby"})
+        self.owner.restart_review.async_load.return_value=receipt
+        sent=list(fixture.transport.sent)
+        self.assertEqual((await self.owner.start_automatic("admin",resume=True))["status"],"automatic_started")
+        self.assertEqual(fixture.transport.sent,sent)
+        self.assertIsNone(fixture.runtime.supervised_pass)
+        await self.owner.supervised_action("admin","cancel")
