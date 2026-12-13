@@ -20,3 +20,7 @@ Native scheduled setpoint control after commissioning uses the current booking, 
 A read-only model compares late heating with overnight heat storage, including the booked setpoint and 40°C cutoff. Displays provisional heater cost and energy estimates, rate projection status and assumptions. It does not introduce an automatic 40°C overnight target.
 
 See [dev.50](dev50-preview.md), [dev.49](dev49-preview.md) and [Frigate evidence](frigate-frame-evidence.md) for further commissioning and recovery boundaries.
+
+## Local standby restart reacceptance (development after dev.51)
+
+After successful initial commissioning and a previously acknowledged 28°C standby, the same administrator may explicitly use `hottub_manager.automatic_control` with `command: resume_local` and `confirm: true` while actually beside the empty, closed tub throughout reacceptance. This uses the same narrow corroboration of ordinary sensors as the local downward test. It still requires the private source/configuration-bound receipt, clear journal, independently verified 28°C physical target, current program, suspended competing writers, clear grid, Ready mode and physical jet pumps off. It cannot adopt an elevated target or replay a saved command; normal scheduler writes remain subject to current checks. The ordinary resume path remains unchanged. No automatic startup, remote attestation or synthetic camera evidence. Until this change is packaged and installed, dev.51 does not expose the local resume action.

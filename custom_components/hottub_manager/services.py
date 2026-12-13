@@ -83,6 +83,8 @@ def register(hass):
                 return await owner.start_automatic(actor)
             if command=="resume":
                 return await owner.start_automatic(actor,resume=True)
+            if command=="resume_local":
+                return await owner.start_automatic(actor,resume=True,locally_witnessed=True)
             result=await owner.supervised_action(actor,"cancel")
             return {**result,"message":"Control cancelled without a new thermostat command. Check the physical target before handing control back."}
         except PermissionError as err:
@@ -91,7 +93,7 @@ def register(hass):
             raise HomeAssistantError(str(err)) from err
     hass.services.async_register(DOMAIN,"automatic_control",automatic_control,
         schema=vol.Schema({vol.Required("entry_id"):cv.string,
-            vol.Required("command"):vol.In(("status","start","resume","cancel")),
+            vol.Required("command"):vol.In(("status","start","resume","resume_local","cancel")),
             vol.Optional("confirm",default=False):bool}),
         supports_response=SupportsResponse.ONLY)
 

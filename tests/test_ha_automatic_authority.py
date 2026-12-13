@@ -375,3 +375,40 @@ class AuthorityTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await task)
         self.assertIsNone(self.runtime.acceptance_proof)
         self.assertEqual(self.transport.sent,[])
+
+    async def test_local_standby_reacceptance_does_not_require_camera_timestamp(self):
+        self.configure_restart()
+        self.runtime.evidence=AsyncMock(return_value=Evidence(True,True,True,False,False,True))
+        self.runtime.local_evidence=AsyncMock(return_value=Evidence(True,True,True,True,True,True))
+        self.assertFalse(await self.runtime.prepare_standby_reacceptance("admin"))
+        self.runtime.local_evidence.assert_not_awaited()
+        self.assertTrue(await self.runtime.prepare_standby_reacceptance("admin",locally_witnessed=True))
+        self.runtime.local_evidence.assert_awaited_once_with("admin")
+        self.assertIsNone(self.runtime.supervised_pass)
+        self.assertIsNone(self.runtime.automatic_epoch)
+        self.assertEqual(self.transport.sent,[])
+        self.assertTrue(await self.authority.review("admin"))
+        self.assertTrue(await self.runtime.arm_automatic("admin"))
+        self.assertEqual((await self.runtime.run_automatic()).status,"already_set")
+        self.assertEqual(self.transport.sent,[])
+
+    async def test_local_reacceptance_does_not_override_journal_or_physical_state(self):
+        for condition in ("pending","physical","history","local","no_reader","bad_flag"):
+            with self.subTest(condition=condition):
+                self.setUp()
+                self.configure_restart()
+                self.runtime.local_evidence=AsyncMock(return_value=Evidence(True,True,True,True,True,True))
+                if condition=="pending":
+                    self.journal.record={"operation":"pending"}
+                elif condition=="physical":
+                    self.transport.target=37
+                elif condition=="history":
+                    self.journal.acknowledged_record.return_value["target"]=37
+                elif condition=="local":
+                    self.runtime.local_evidence.return_value=Evidence(True,True,True,False,True,True)
+                elif condition=="no_reader":
+                    self.runtime.local_evidence=None
+                self.assertFalse(await self.runtime.prepare_standby_reacceptance(
+                    "admin",locally_witnessed=1 if condition=="bad_flag" else True))
+                self.assertIsNone(self.runtime.acceptance_proof)
+                self.assertEqual(self.transport.sent,[])
