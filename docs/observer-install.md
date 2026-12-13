@@ -125,3 +125,7 @@ Install the component with its matching bundled card, restart Home Assistant and
 ## dev.46 explicit acceptance workflow
 
 Install the component with its matching bundled card, restart Home Assistant and verify **0.1.0-dev.46**. Spa Client **3.7.1.dev7** is the tested live communication baseline; no new Spa Client build is needed. Existing stores require no migration. Leave automatic acceptance and supervised tests disabled during normal observation. A read-only status action and a separately confirmed, gated automatic start are available for commissioning, not ordinary operation yet. Existing controllers remain responsible. See [dev.46 preview notes](dev46-preview.md) before attempting physical commissioning.
+
+## dev.47 passive water observation
+
+Install the component and bundled card, restart Home Assistant and verify **0.1.0-dev.47**. Spa Client **3.7.1.dev7** remains compatible. No store migration or change to legacy automations. The five-second sampling callback reads the local packet cache only, while the planner remains on its existing interval. New sampling and natural-switching diagnostic sensors can be exposed to Assist for inspection. Automatic acceptance remains opt-in and requires the existing physical readiness and supervised checks.

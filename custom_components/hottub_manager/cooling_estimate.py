@@ -99,6 +99,9 @@ class CoolingEstimate:
                     k=self.anchor[2]
                     midpoint=(ambient+last_ambient)/2
                     self.estimate=midpoint+(self.estimate-midpoint)*exp(-k*(stamp-previous)/3600)
+        # The packet sampler is the common qualification source when available.
+        # Older mapped-circulation callers retain their existing fallback.
+        sampling=physical.get("spa_water_sampling") if type(packet_circ) is bool else None
         previous_circ=self.last[4] if self.last is not None else None
         previous_stamp=self.last[0] if self.last is not None else None
         self.last=(stamp,frame.sequence,ambient,target,circulation,source,water)
@@ -106,7 +109,9 @@ class CoolingEstimate:
             if previous_circ is not True or self.circulation_since is None:
                 self.circulation_since=stamp
             water=physical.get("spa_physical_water")
-            if stamp-self.circulation_since>=SETTLE and number(water,28,40):
+            qualified=(sampling=="flow_sample" if sampling is not None
+                       else stamp-self.circulation_since>=SETTLE)
+            if qualified and number(water,28,40):
                 if self.anchor is not None and stamp-self.anchor[0]>=MIN_COMPARISON_AGE:
                     self.errors=(self.errors+[water-self.estimate])[-40:]
                 self.anchor=(stamp,water,loss)
@@ -118,11 +123,12 @@ class CoolingEstimate:
         # settled circulation cycle. Accept that one transition, but never
         # extend an existing anchor with repeated unchanged idle reports.
         water=physical.get("spa_physical_water")
-        if (previous_circ is True and self.circulation_since is not None
-                and previous_stamp-self.circulation_since>=SETTLE
-                and number(water,28,40)
-                and (self.anchor is None or self.anchor[0]<self.circulation_since
-                     or water!=self.anchor[1])):
+        qualified=(sampling=="post_flow_report" if sampling is not None else
+                   previous_circ is True and self.circulation_since is not None
+                   and previous_stamp-self.circulation_since>=SETTLE
+                   and (self.anchor is None or self.anchor[0]<self.circulation_since
+                        or water!=self.anchor[1]))
+        if qualified and number(water,28,40):
             if self.anchor is not None and stamp-self.anchor[0]>=MIN_COMPARISON_AGE:
                 self.errors=(self.errors+[water-self.estimate])[-40:]
             self.anchor=(stamp,water,loss)

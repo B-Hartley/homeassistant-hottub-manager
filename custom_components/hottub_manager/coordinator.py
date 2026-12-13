@@ -80,6 +80,12 @@ class Observer(DataUpdateCoordinator):
         self.native_heater_action_seen=False
         self.cooling_estimate=CoolingEstimate()
         self.water_sampling=WaterSampling()
+        self._passive_frames=create_frame_provider(hass,source_config(entry)['thermostat'])
+        self._passive_unsubscribe=None
+        self._passive_busy=False
+        self._passive_polls=0
+        self._passive_model=None
+        self._passive_model_episodes=None
         self.telegram_planner=None
         self.telegram_setup_status="disabled"
         self.loaded_runtime_options=runtime_options(entry.options)
@@ -125,6 +131,9 @@ class Observer(DataUpdateCoordinator):
         self.closed=True
         self.target_program=None
         self._observation_cycle.close()
+        if self._passive_unsubscribe is not None:
+            unsubscribe,self._passive_unsubscribe=self._passive_unsubscribe,None
+            unsubscribe()
 
     async def async_shutdown(self):
         self.begin_shutdown()
@@ -138,6 +147,51 @@ class Observer(DataUpdateCoordinator):
         await self.hysteresis.load()
         await self.session_store.load()
         await self.usage_store.load()
+        # Read the already-received packet more often, without polling the spa
+        # network or recalculating the tariff plan. The normal refresh remains 30s.
+        from homeassistant.helpers.event import async_track_time_interval
+        if not self.closed and self._passive_unsubscribe is None:
+            self._passive_unsubscribe=async_track_time_interval(
+                self.hass,self._sample_passively,timedelta(seconds=5))
+
+    def _water_evidence(self,frame,physical,packet_now,signals,ambient,model):
+        physical.update(self.water_sampling.update(frame,physical,packet_now))
+        return self.cooling_estimate.update(packet_now,frame,physical,signals,ambient,model)
+
+    async def _sample_passively(self,_now):
+        """Read-only cache sampling; no actuator, planner or persistent writes."""
+        if self.closed or self._passive_busy:
+            return
+        self._passive_busy=True
+        try:
+            with self.operation():
+                if not self._program_configuration_current():
+                    self.water_sampling.reset()
+                    self.cooling_estimate.reset()
+                    return
+                frame=await self._passive_frames()
+                if self.closed or not self._program_configuration_current():
+                    return
+                packet_now=monotonic()
+                config=source_config(self.entry)
+                source=self.hass.states.get(config['thermostat'])
+                target=numeric(source.attributes.get('temperature')) if source is not None and source.state not in ('unknown','unavailable') else None
+                physical=observe(frame,packet_now,target)
+                signals=read_signals(self.hass.states,self.entry.options.get('activity_bindings',{}))
+                ambient=outside_temperature(self.hass.states,config.get('outside'))
+                # Calibration replaces the episode list after a completed save.
+                if self._passive_model_episodes is not self.calibration.episodes:
+                    self._passive_model=self.calibration.model()
+                    self._passive_model_episodes=self.calibration.episodes
+                self._water_evidence(frame,physical,packet_now,signals,ambient,self._passive_model)
+                self._passive_polls+=1
+        except Exception:
+            # Optional read-only sampling must not interrupt the main observer.
+            # Break continuity rather than assume a missed sample was measured.
+            self.water_sampling.reset()
+            self.cooling_estimate.reset()
+        finally:
+            self._passive_busy=False
 
     def recurring(self,now):
         config=source_config(self.entry)
@@ -338,12 +392,19 @@ class Observer(DataUpdateCoordinator):
                 or physical.get("spa_native_mode")!="ready"):
             self._observation_cycle.fail(self._observation_cycle.generation,"source_unavailable")
         physical.update(self.last_packet_water.update(frame,packet_now,physical))
-        physical.update(self.water_sampling.update(frame,physical,packet_now))
         if physical["spa_thermal_source"]=="packet":
             water=physical["spa_physical_water"]
         physical["spa_connection"]=self.spa_frames.connection_diagnostics()
         native_blocked=physical["spa_native_mode"] not in ("ready","legacy_unknown","unavailable")
         ambient=outside_temperature(self.hass.states,config.get("outside"))
+        # Update both sampling trackers before the first subsequent await; a
+        # timer tick must never make this refresh process an older frame twice.
+        signals=read_signals(self.hass.states,self.entry.options.get("activity_bindings",{}))
+        prior_model=self.calibration.model()
+        self._passive_model=prior_model
+        self._passive_model_episodes=self.calibration.episodes
+        cooling=self._water_evidence(frame,physical,packet_now,signals,ambient,prior_model)
+        physical['spa_passive_polls']=self._passive_polls
         now=dt_util.now()
         gesture_status=self.gesture_observation.update(now.timestamp(),physical,finish_threshold=config['finish_threshold'])
         await self._automatic_adjust(now,physical)
@@ -365,7 +426,6 @@ class Observer(DataUpdateCoordinator):
                 heat_at=session.start-duration
                 ready_by=max(now,heat_at)+duration
                 reason="Fallback estimate only: no learned heat-loss model"
-        signals=read_signals(self.hass.states,self.entry.options.get("activity_bindings",{}))
         activity=classify(signals,self.previously_occupied)
         profile="closed" if signals.lid=="closed" and signals.jets is False else observed_profile(signals).value
         # Do not reinterpret Ready as heating if an action or version temporarily disappears.
@@ -382,8 +442,6 @@ class Observer(DataUpdateCoordinator):
         if (not native_blocked and config.get("learn_from_mode",False) and water is not None and ambient is not None and heating is not None
                 and physical["spa_status"]=="fresh_high_range" and physical["spa_target_agreement"]=="match"):
             sample=Sample(now.timestamp(),water,ambient,heating,profile)
-        prior_model=self.calibration.model()
-        cooling=self.cooling_estimate.update(packet_now,frame,physical,signals,ambient,prior_model)
         held_water=(cooling["spa_water_report_may_be_held"] or physical["spa_sampling_uncertain"])
         cooling["spa_water_report_may_be_held"]=held_water
         physical["spa_water_report_may_be_held"]=held_water

@@ -888,3 +888,60 @@ class ObserverRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaisesRegex(ValueError,"unloading"):
                     await task
         self.assertEqual(self.hass.storage,{})
+
+    async def test_passive_sampling_captures_delayed_report_without_planner_or_commands(self):
+        self.observer.calibration.episodes=[Episode(38,37,10,4,False,"closed")]*3+[
+            Episode(35,37,10,1,True,"closed")]*3
+        self.client.raw.update(heating=False,native_mode="ready",pump1="Off",pump2="Off",circulation=False,water=None)
+        await self.refresh(0)
+        # A settled circulation burst starts and ends between planner refreshes.
+        # Water becomes numeric after the off edge; the cache reader sees it.
+        for t in range(5,76,5):
+            self.mono=100+t
+            self.client.raw.update(sequence=t+1,received=self.mono,
+                circulation=t<65,water=37 if t>=70 else None)
+            await self.observer._sample_passively(None)
+        self.assertEqual(self.observer._passive_polls,15)
+        self.assertEqual(self.observer.cooling_estimate.anchor[0],170)
+        result=await self.refresh(90)
+        self.assertEqual(result["spa_water_sampling"],"idle_report_unverified")
+        self.assertTrue(result["spa_water_report_may_be_held"])
+        self.assertEqual(result["estimated_water_age"],20)
+        self.assertEqual(result["spa_passive_polls"],15)
+        self.assertEqual(self.observer.collector.samples,[])
+        self.hass.services.async_call.assert_not_awaited()
+
+    async def test_passive_sampling_is_retired_and_does_not_publish_after_unload(self):
+        from unittest.mock import Mock
+        remove=Mock()
+        self.observer._passive_unsubscribe=remove
+        entered,resume=asyncio.Event(),asyncio.Event()
+        async def delayed():
+            entered.set()
+            await resume.wait()
+            return None
+        self.observer._passive_frames=delayed
+        poll=asyncio.create_task(self.observer._sample_passively(None))
+        await entered.wait()
+        shutdown=asyncio.create_task(self.observer.async_shutdown())
+        await asyncio.sleep(0)
+        self.assertTrue(self.observer.closed)
+        self.assertFalse(shutdown.done())
+        remove.assert_called_once()
+        resume.set()
+        await asyncio.gather(poll,shutdown)
+        await self.observer._sample_passively(None)
+        self.assertEqual(self.observer._passive_polls,0)
+        self.hass.services.async_call.assert_not_awaited()
+
+    async def test_passive_sampler_does_not_refit_unchanged_episode_list(self):
+        original=self.observer.calibration.model
+        from unittest.mock import Mock
+        self.observer.calibration.model=Mock(side_effect=original)
+        await self.observer._sample_passively(None)
+        await self.observer._sample_passively(None)
+        self.observer.calibration.model.assert_called_once()
+        self.observer.calibration.episodes=list(self.observer.calibration.episodes)
+        await self.observer._sample_passively(None)
+        self.assertEqual(self.observer.calibration.model.call_count,2)
+        self.hass.services.async_call.assert_not_awaited()
