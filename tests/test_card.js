@@ -572,3 +572,14 @@ test("native and legacy preview are read only and show signed difference",()=>{
   assert.ok(texts.some(t=>t.startsWith("Native minus rounded legacy target: 0")));
   assert.equal(requests.length,0);
 });
+
+test("confirmed Power Down pause is distinct from disarm",()=>{
+  const {card,requests}=createCard({controller:{state:"automatic_grid_paused",physical_commands_enabled:true,
+    automatic_controller:{enabled:true,armed:true,running:true,last_cycle:"grid_paused"},
+    automatic_demand:{state:"standby",last_acknowledged_target:28,review_required:false,
+      release_reason:"authorization_changed",release_status:"acknowledged",release_in_progress:false}}});
+  const texts=descendants(card.shadowRoot).map(n=>n.textContent);
+  assert.ok(texts.includes("Standby release was confirmed at 28.0 °C. Planned Power Down pause; the current schedule will be rechecked when clearance returns."));
+  assert.ok(!texts.some(t=>t.includes("Automatic control remains disarmed")));
+  assert.equal(requests.length,0);
+});

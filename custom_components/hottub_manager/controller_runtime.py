@@ -552,6 +552,10 @@ class ControllerRuntime:
                         source=owned.source if owned is not None else None)
                     if authorized:
                         self.automatic_baseline=p.target
+                        if p.target>28:
+                            # A new acknowledged demand supersedes the old
+                            # standby release display, including after Power Down.
+                            self.release_reason=self.release_status=None
                 else:
                     if await self._defer_unsent(result,p,generation):
                         return Result("awaiting_observation",result.operation)

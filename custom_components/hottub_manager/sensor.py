@@ -2,6 +2,7 @@
 from homeassistant.components.sensor import SensorEntity, SensorDeviceClass, SensorStateClass
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.const import UnitOfTemperature
+from .control_health import control_health
 
 async def async_setup_entry(hass, entry, async_add_entities):
     coordinator=entry.runtime_data
@@ -89,6 +90,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
         ("switch_candidate_start_count","Natural switching start candidates",None),
         ("switch_candidate_stop_count","Natural switching stop candidates",None),
         ("mode","Mode",None))])
+    async_add_entities([ControlHealthSensor(entry)], True)
 
 class ObservationSensor(CoordinatorEntity,SensorEntity):
     _attr_has_entity_name=True
@@ -108,3 +110,31 @@ class ObservationSensor(CoordinatorEntity,SensorEntity):
     @property
     def native_value(self):
         return self.coordinator.data.get(self.key)
+
+
+class ControlHealthSensor(SensorEntity):
+    """Poll only the owner's read-only status; never initialize an actuator."""
+    _attr_name="Hot Tub Manager control health"
+    _attr_has_entity_name=True
+    _attr_should_poll=True
+
+    def __init__(self,entry):
+        self.entry=entry
+        self._attr_unique_id=f"{entry.entry_id}_control_health"
+        self._attr_native_value="unavailable"
+        self._attr_extra_state_attributes={"attention_required":True}
+
+    async def async_update(self):
+        try:
+            observer=self.entry.runtime_data
+            owner=getattr(observer,"controller_owner",None)
+            if owner is None or observer.closed:
+                raise RuntimeError("Controller unavailable")
+            status=await owner.status()
+            if self.entry.runtime_data is not observer or observer.closed:
+                raise RuntimeError("Controller replaced")
+            value,attrs=control_health(status)
+        except Exception:
+            value,attrs="unavailable",{"attention_required":True}
+        self._attr_native_value=value
+        self._attr_extra_state_attributes=attrs
