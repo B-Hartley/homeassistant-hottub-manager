@@ -95,10 +95,10 @@ class ControllerOwner:
             faulted=self.runtime is not None and self.runtime.supervised.actuator.faulted
             demand=self.runtime.demand_status() if self.runtime is not None else None
             running=self._automatic_running()
-            armed=(running and self.automatic_enabled() and self.runtime is not None
+            armed=(running and not faulted and self.automatic_enabled() and self.runtime is not None
                    and self.runtime.automatic_epoch is not None
                    and self.automatic_authority is not None and self.automatic_authority.reviewed)
-            releasing=(running and self.automatic_enabled() and demand is not None
+            releasing=(running and not faulted and self.automatic_enabled() and demand is not None
                        and demand["release_in_progress"] is True)
             state=("recovery_required" if faulted or (pending and not running)
                    else "automatic_releasing" if releasing else "automatic_armed" if armed

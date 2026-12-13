@@ -1,6 +1,6 @@
 """Volatile HA authority for an explicitly reviewed automatic acceptance run.
 
-No service, startup or diagnostics path grants a review. This adapter cannot
+Only an explicit owner review can grant authority; no startup or diagnostics path does. This adapter cannot
 arm a runtime or send commands. The owner pins configuration and the physical
 transport; the independent release path never depends on heating eligibility.
 """

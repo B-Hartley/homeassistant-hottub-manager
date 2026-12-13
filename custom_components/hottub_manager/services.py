@@ -212,7 +212,7 @@ def register(hass):
             result["maintenance"]={"status":"unavailable","logging_enabled":False}
         telegram=getattr(observer,"telegram_planner",None)
         result["telegram_planner"]={"status":telegram.status if telegram is not None else getattr(observer,"telegram_setup_status","disabled")}
-        result["mode"]="observe_only"
+        result["mode"]="automatic_acceptance" if result["controller"]["physical_commands_enabled"] is True else "observe_only"
         return result
     hass.services.async_register(DOMAIN,"planner_snapshot",planner_snapshot,
         schema=vol.Schema({vol.Optional("entry_id"):cv.string}),
