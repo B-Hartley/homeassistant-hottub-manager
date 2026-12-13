@@ -22,7 +22,8 @@ def review_record(actor,source,data,options):
 
 def matches_review(record,actor,source,data,options):
     try:
-        return type(record) is dict and record==review_record(actor,source,data,options)
+        return (type(record) is dict and type(record.get("version")) is int
+                and record==review_record(actor,source,data,options))
     except (TypeError,ValueError,OverflowError):
         return False
 
