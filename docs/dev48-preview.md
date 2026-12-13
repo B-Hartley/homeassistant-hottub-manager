@@ -1,0 +1,9 @@
+# Hot Tub Manager dev.48 — native schedule comparison
+
+The first operating strategy under evaluation is a time-based half-degree ramp using the configured net heating rate, a 15-minute preparation allowance, a maximum 12-hour preheat horizon, and the scheduled booking target. The Balboa thermostat remains responsible for actual heater cycling. At the end of a booking, the preview requests 28°C standby. The proposal retains physical Ready-mode, target agreement, grid and Power Down checks. It does not assume any unmeasured water temperature.
+
+Select the existing legacy target template as a read-only comparison source. The new manager never uses its value as a command input. Retain the existing template and its scheduling inputs after eventual handover, but remove competing physical writers. The comparison displays raw legacy target, native target, signed difference after half-degree rounding, and a separate rolling 24-hour mean and maximum difference. Unknown or invalid legacy readings are withheld. A difference does not by itself mean one strategy is wrong; compare actual readiness, heating energy and manual interventions as well.
+
+The native strategy remains a preview in this release. The existing optimized control authorization is unchanged. A controlled native handover still needs the independent physical-write guard, reviewed competing writer inventory, acknowledged supervised test, and explicit acceptance. In particular, distinguish a known planned Power Down from a loss of communication: the current automatic runtime deliberately disarms on lost clearance, and needs a tested safe pause/resume mechanism before unattended replacement of the old schedule.
+
+Install the complete dev.48 component and bundled card. Spa Client 3.7.1.dev7 remains compatible. Keep the current heating controller responsible until the handover has been verified.

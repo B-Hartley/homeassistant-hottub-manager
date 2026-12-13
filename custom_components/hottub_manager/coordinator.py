@@ -30,6 +30,8 @@ from .octopus_rates import read_octopus,repeating_rates
 from .event_inputs import read_events,active_down,control_events,Feed
 from .policy import Context, decide
 from .shadow_control import shadow,ShadowStability
+from .native_schedule import native_proposal,legacy_target,compare_legacy
+from hashlib import sha256
 from .target_program import build_program,TargetProgram
 from .observation_cycle import ObservationCycle
 from .economic_blocks import EconomicBlocks
@@ -97,6 +99,9 @@ class Observer(DataUpdateCoordinator):
         self.usage_store=UsageStore(hass,entry.entry_id)
         self.collector=Collector()
         self.shadow_audit=ShadowAuditStore(hass,entry.entry_id)
+        benchmark=entry.options.get("legacy_target_entity")
+        self.legacy_audit=(ShadowAuditStore(hass,entry.entry_id,suffix="legacy_comparison."+sha256(benchmark.encode()).hexdigest()[:16])
+                           if isinstance(benchmark,str) and benchmark.startswith("sensor.") else None)
         self.shadow_stability=ShadowStability()
         self.economic_blocks=EconomicBlocks()
         self.pulse_shadow=PulseShadow()
@@ -144,6 +149,8 @@ class Observer(DataUpdateCoordinator):
         await self.calibration.load()
         await self.validator.load()
         await self.shadow_audit.load(dt_util.now().timestamp())
+        if self.legacy_audit is not None:
+            await self.legacy_audit.load(dt_util.now().timestamp())
         await self.hysteresis.load()
         await self.session_store.load()
         await self.usage_store.load()
@@ -615,6 +622,21 @@ class Observer(DataUpdateCoordinator):
             advice=advice,water=water,session_target=session.target if session else None,
             occupied=activity==Activity.OCCUPIED,pulse=pulse,boost=boost,
             native_down_configured=bool(options.get("octopus_power_down_events")),economic_target=economic_target,use_blocks=True,scheduled_pulse=scheduled_pulse)
+        # Independent time-based schedule, evaluated even while the advanced
+        # optimizer is blocked. Neither this preview nor the benchmark writes.
+        native=native_proposal(now,session=session,physical=physical,grid=grid,feed=feed,
+            event_down=event_down,paused=session_state.paused,net_rate=config["net_rate"],
+            zone=self.hass.config.time_zone,events=planning_events,
+            native_down_configured=bool(options.get("octopus_power_down_events")))
+        legacy,legacy_status=legacy_target(self.hass.states,options.get("legacy_target_entity"))
+        compared,benchmark=compare_legacy(native,legacy,legacy_status)
+        if self.legacy_audit is not None:
+            await self.legacy_audit.observe(now.timestamp(),compared,
+                {"spa_physical_target":benchmark["legacy_rounded_target"]})
+            comparison_audit=self.legacy_audit.summary(now.timestamp())
+            benchmark.update(native_legacy_compared_minutes=round(comparison_audit["shadow_match_minutes"]+comparison_audit["shadow_change_minutes"],1),
+                native_legacy_mean_difference=comparison_audit["shadow_mean_difference"],
+                native_legacy_max_difference=comparison_audit["shadow_max_difference"])
         # Fixed-boundary intent already stabilizes economic decisions; do not delay safety or session decisions.
         await self.shadow_audit.observe(now.timestamp(),hypothetical,physical)
         audit=self.shadow_audit.summary(now.timestamp())
@@ -690,7 +712,7 @@ class Observer(DataUpdateCoordinator):
         if program is not None and not self._target_program_inputs_current(program):
             self.target_program=None
             program_status="configuration_changed"
-        return {**physical,**cooling,"forecast_basis":forecast_basis,"target_program_status":program_status,"scheduled_pulse_shadow":"active" if scheduled_pulse else "inactive","gesture_observation":gesture_status,**self.hysteresis.summary(),**self.validator.summary(),**audit,**commissioning,"integration_version":VERSION,"expected_card_version":VERSION,"shadow_target":hypothetical.target,"shadow_reason":hypothetical.reason,"shadow_comparison":hypothetical.comparison,"forecast_blocking_reason":blocking_reason,"stored_calibration_count":len(self.calibration.episodes),"calibration_profile":profile,"event_feed_status":feed.status,"confirmed_event_count":len(feed.events),"usage_count":usage_summary["count"],"usage_total_minutes":usage_summary["minutes"],"usage_advice":usage.status,"observed_minutes":usage.duration_minutes,"lid_warning":"check_lid" if usage.lid_warning else "none","extension_until":usage.extension_until,"observed_at":now,"session_revision":session_state.revision,"session_status":"paused" if session_state.paused else "active" if active else "scheduled" if session else "idle","cheap_rate":cheap,"standard_rate":standard,"power_down":grid.power_down,"outage":grid.outage,"rate_source":rate_source,"tariff_status":display_advice["status"],"forecast_method":display_advice.get("method"),"forecast_maintenance":display_advice.get("maintenance_forecast"),"forecast_timeline":display_advice.get("timeline",[]),"forecast_cost":display_advice["cost"],"forecast_heat_start":display_advice["heat_start"],"policy_target":decision.target,"policy_reason":decision.reason,"loss":model["loss"],"gain":model["gain"],"cooling_count":model["cooling_count"],"heating_count":model["heating_count"],"activity":activity.value,"usage_profile":observed_profile(signals).value,
+        return {**physical,**cooling,**benchmark,"native_schedule_target":native.target,"native_schedule_reason":native.reason,"native_schedule_comparison":native.comparison,"forecast_basis":forecast_basis,"target_program_status":program_status,"scheduled_pulse_shadow":"active" if scheduled_pulse else "inactive","gesture_observation":gesture_status,**self.hysteresis.summary(),**self.validator.summary(),**audit,**commissioning,"integration_version":VERSION,"expected_card_version":VERSION,"shadow_target":hypothetical.target,"shadow_reason":hypothetical.reason,"shadow_comparison":hypothetical.comparison,"forecast_blocking_reason":blocking_reason,"stored_calibration_count":len(self.calibration.episodes),"calibration_profile":profile,"event_feed_status":feed.status,"confirmed_event_count":len(feed.events),"usage_count":usage_summary["count"],"usage_total_minutes":usage_summary["minutes"],"usage_advice":usage.status,"observed_minutes":usage.duration_minutes,"lid_warning":"check_lid" if usage.lid_warning else "none","extension_until":usage.extension_until,"observed_at":now,"session_revision":session_state.revision,"session_status":"paused" if session_state.paused else "active" if active else "scheduled" if session else "idle","cheap_rate":cheap,"standard_rate":standard,"power_down":grid.power_down,"outage":grid.outage,"rate_source":rate_source,"tariff_status":display_advice["status"],"forecast_method":display_advice.get("method"),"forecast_maintenance":display_advice.get("maintenance_forecast"),"forecast_timeline":display_advice.get("timeline",[]),"forecast_cost":display_advice["cost"],"forecast_heat_start":display_advice["heat_start"],"policy_target":decision.target,"policy_reason":decision.reason,"loss":model["loss"],"gain":model["gain"],"cooling_count":model["cooling_count"],"heating_count":model["heating_count"],"activity":activity.value,"usage_profile":observed_profile(signals).value,
                 "lid":signals.lid,"water":reported_water,"requested":requested,"outside":ambient,
                 "heating":heating,
                 "next_session":session.start if session else None,
