@@ -76,3 +76,9 @@ class TelemetryTests(unittest.TestCase):
             for key in data:
                 self.assertIs(telemetry(data,True)[key],value if type(value) is bool else None)
                 self.assertIsNone(telemetry(data,False)[key])
+
+    def test_overnight_completion_aim_is_aware_and_cleared_when_unavailable(self):
+        data={"native_overnight_finish":datetime(2026,12,14,5,30,tzinfo=timezone.utc)}
+        self.assertEqual(telemetry(data,True)["native_overnight_finish"],"2026-12-14T05:30:00+00:00")
+        self.assertIsNone(telemetry(data,False)["native_overnight_finish"])
+        self.assertIsNone(telemetry({"native_overnight_finish":"not a timestamp"},True)["native_overnight_finish"])
