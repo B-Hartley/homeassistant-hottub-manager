@@ -312,3 +312,66 @@ class AuthorityTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await self.authority.review("admin"))
         self.assertFalse(self.authority.pause_current("admin",self.source))
         self.assertFalse(await self.runtime.arm_automatic("admin"))
+
+    def configure_restart(self):
+        self.runtime.strategy="native"
+        self.authority.allow_planned_pause=True
+        self.authority.proof_reader=lambda:self.runtime.acceptance_proof
+        self.transport.target=28
+        self.states["climate.spa"].attributes["temperature"]=28
+        self.program=replace(self.program,before=28,target=28,reason="standby",booking=None,strategy="native")
+        self.journal.acknowledged_record=AsyncMock(return_value={"source":self.source,
+            "operation":"previous-standby","target":28})
+
+    async def test_standby_reacceptance_is_not_a_new_physical_test_or_automatic_start(self):
+        self.configure_restart()
+        self.assertFalse(await self.runtime.arm_automatic("admin"))
+        self.assertTrue(await self.runtime.prepare_standby_reacceptance("admin"))
+        self.assertIsNone(self.runtime.supervised_pass)
+        self.assertIsNone(self.runtime.automatic_epoch)
+        self.assertEqual(self.transport.sent,[])
+        self.assertTrue(await self.authority.review("admin"))
+        self.assertTrue(await self.runtime.arm_automatic("admin"))
+        self.assertIsNone(self.runtime.restart_pass)
+        self.assertEqual((await self.runtime.run_automatic()).status,"already_set")
+        self.assertEqual(self.transport.sent,[])
+        self.program=replace(self.program,target=38.5,reason="planned_preheat",booking="booking")
+        self.assertEqual((await self.runtime.run_automatic()).status,"acknowledged")
+        self.assertEqual(self.transport.sent,[38.5])
+
+    async def test_standby_reacceptance_blocks_uncertain_or_nonstandby_sources(self):
+        for condition in ("pending","physical","history","source","evidence","strategy"):
+            with self.subTest(condition=condition):
+                self.setUp()
+                self.configure_restart()
+                if condition=="pending":
+                    self.journal.record={"operation":"pending"}
+                elif condition=="physical":
+                    self.transport.target=37
+                elif condition=="history":
+                    self.journal.acknowledged_record.return_value["target"]=37
+                elif condition=="source":
+                    self.journal.acknowledged_record.return_value["source"]="changed"
+                elif condition=="evidence":
+                    self.runtime.evidence=AsyncMock(return_value=Evidence(True,True,True,False,True,True))
+                else:
+                    self.runtime.strategy="optimized"
+                self.assertFalse(await self.runtime.prepare_standby_reacceptance("admin"))
+                self.assertIsNone(self.runtime.acceptance_proof)
+                self.assertEqual(self.transport.sent,[])
+
+    async def test_cancellation_during_standby_reacceptance_discards_proof(self):
+        self.configure_restart()
+        entered,release=asyncio.Event(),asyncio.Event()
+        async def evidence(actor):
+            entered.set()
+            await release.wait()
+            return Evidence(True,True,True,True,True,True)
+        self.runtime.evidence=evidence
+        task=asyncio.create_task(self.runtime.prepare_standby_reacceptance("admin"))
+        await entered.wait()
+        self.runtime.revoke()
+        release.set()
+        self.assertFalse(await task)
+        self.assertIsNone(self.runtime.acceptance_proof)
+        self.assertEqual(self.transport.sent,[])
