@@ -6,6 +6,8 @@ hardware lock. Scripts must be idle and must not be invoked during testing.
 No state changes or service calls occur here.
 """
 from math import isfinite
+from dataclasses import replace
+from .activity_inputs import read_signals
 from time import monotonic
 from .automatic_evidence import read_evidence,source_evidence,activity_source
 from .grid_inputs import read_grid
@@ -132,7 +134,7 @@ async def administrator(hass,actor):
     user=await hass.auth.async_get_user(actor)
     return bool(user is not None and user.is_admin is True and user.is_active is True)
 
-async def supervised_evidence(hass,entry,transport,actor,now,*,grid_reader=None):
+async def supervised_evidence(hass,entry,transport,actor,now,*,grid_reader=None,locally_witnessed=False):
     """Re-read evidence on each authorization; unknowns fail closed."""
     try:
         admin=await administrator(hass,actor)
@@ -145,7 +147,21 @@ async def supervised_evidence(hass,entry,transport,actor,now,*,grid_reader=None)
         admin=await administrator(hass,actor)
         physical=await transport.read()
         grid_sample=age_grid_sample(grid_sample,grid_started,monotonic())
-        evidence,_=evidence_report(hass.states,entry.options,entity,physical,admin,now(),grid_sample=grid_sample)
+        evidence,report=evidence_report(hass.states,entry.options,entity,physical,admin,now(),grid_sample=grid_sample)
+        # A local administrator can attest only the missing source-time
+        # evidence for a downward physical test. Require ordinary sensor
+        # agreement, both physical pumps off, and every other normal check.
+        # Never synthesize timestamps or replace bad configured atomic feeds.
+        if locally_witnessed is True and entry.options.get("control_strategy")=="native":
+            signals=read_signals(hass.states,entry.options.get("activity_bindings",{}))
+            sources=report["sources"]
+            eligible=lambda key: (sources[key]["method"]=="source_timestamp"
+                                 and sources[key]["status"]=="missing_source_timestamp")
+            pumps=(physical is not None and physical.available is True and physical.fresh is True
+                   and physical.celsius is True and physical.pump1=="Off" and physical.pump2=="Off")
+            evidence=replace(evidence,
+                unoccupied=evidence.unoccupied or (eligible("people") and signals.people is False and pumps),
+                lid_closed=evidence.lid_closed or (eligible("lid") and signals.lid=="closed"))
         return evidence
     except Exception:
         return Evidence(False,False,False,False,False,False)
