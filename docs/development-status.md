@@ -164,3 +164,7 @@ Packages the evening-only advisory comparison and the explicitly witnessed downw
 ## dev.52 booking-start assessment and local standby reacceptance
 
 Adds a read-only latest booking assessment using only qualified physical packet water within five minutes either side of the booked start. The signed sample offset distinguishes a report before or after the booking; actual start temperature and controller attribution remain unproven. No sample is explicitly reported as unverified. Held water, model estimates and thermostat target are not temperature measurements. In-memory assessment resets on restart; ordinary HA sensor history may preserve prior observations. Also packages explicit `resume_local` after commissioned standby, subject to the same independent checks and local human observation. See [dev.52](dev52-preview.md).
+
+## dev.53 handover warnings and final legacy target
+
+Adds a reviewed-inventory, notification-only handover monitor to the control-health sensor. A sustained gap in control or potential writer conflict creates one local persistent notification; it never changes any writer, setpoint or permission. Also packages the final legacy numeric-helper benchmark. See [dev.53 preview](dev53-preview.md).
