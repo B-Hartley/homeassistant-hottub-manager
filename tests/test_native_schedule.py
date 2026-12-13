@@ -267,3 +267,20 @@ class NativeScheduleTests(unittest.TestCase):
         self.assertEqual(detail["native_overnight_finish"],cutoff)
         p,detail=planner.update(due+timedelta(minutes=2),cooling={},**(args|{"paused":True}))
         self.assertIsNone(detail["native_overnight_finish"])
+
+    def test_final_legacy_numeric_helper_is_a_read_only_benchmark(self):
+        states={"input_number.old":SimpleNamespace(state="40",attributes={"unit_of_measurement":"°C"})}
+        before=self.proposal()
+        value,status=legacy_target(states,"input_number.old")
+        self.assertEqual((value,status),(40,"reported"))
+        _,data=compare_legacy(before,value,status)
+        self.assertEqual(data["native_legacy_difference"],-1.5)
+        self.assertEqual(self.proposal(),before)
+        states["input_number.old"].attributes["unit_of_measurement"]="°F"
+        self.assertEqual(legacy_target(states,"input_number.old"),(None,"invalid_unit"))
+        states["input_number.old"].attributes["unit_of_measurement"]="°C"
+        states["input_number.old"].state="10"
+        self.assertEqual(legacy_target(states,"input_number.old"),(None,"invalid_value"))
+        for entity in ("climate.spa","switch.spa","number.spa"):
+            states[entity]=SimpleNamespace(state="38.5",attributes={"unit_of_measurement":"°C"})
+            self.assertEqual(legacy_target(states,entity),(None,"invalid_source"))
