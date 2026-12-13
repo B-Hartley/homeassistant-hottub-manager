@@ -7,13 +7,13 @@ from .target_program import setpoint
 
 def control_health(status):
     if not isinstance(status,dict):
-        return "unavailable",{}
+        return "unavailable",{"attention_required":True}
     state=status.get("state")
     automatic=status.get("automatic_controller") or {}
     demand=status.get("automatic_demand") or {}
     history=status.get("last_acknowledged_command") or {}
     if not all(isinstance(v,dict) for v in (automatic,demand,history)):
-        return "unavailable",{}
+        return "unavailable",{"attention_required":True}
     enabled=automatic.get("enabled") is True
     running=automatic.get("running") is True
     armed=automatic.get("armed") is True
