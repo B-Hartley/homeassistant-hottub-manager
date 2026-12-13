@@ -30,6 +30,7 @@ class AutomaticAuthority:
         self.proof_reader=proof_reader
         self.generation=0
         self.actor=None
+        self.reviewed=False
         self._user=None
         self._user_at=None
         self._grid=None
@@ -41,6 +42,7 @@ class AutomaticAuthority:
     def revoke(self):
         self.generation+=1
         self.actor=None
+        self.reviewed=False
         self._clear_sample()
 
     def _clear_sample(self):
@@ -81,20 +83,22 @@ class AutomaticAuthority:
             return None
         return {**self._grid,"age_seconds":self._grid["age_seconds"]+elapsed}
 
+    def _release_current(self,actor,source):
+        return self._base(actor,source) and self._admin_current(actor)
+
     def release_current(self,actor,source):
         """Synchronous final guard for reducing demand, even on grid loss."""
         try:
-            return self._base(actor,source) and self._admin_current(actor)
+            return self.reviewed and self._release_current(actor,source)
         except Exception:
             return False
 
-    def current(self,actor,source):
-        """Synchronous final heating authority; no HA I/O or cached plan."""
+    def _heating_current(self,actor,source):
         try:
             age=self._age(self.clock(),self._physical_at)
             state=self.hass.states.get(self.entity)
             target=state.attributes.get("temperature") if state is not None else None
-            return (self.release_current(actor,source) and self._heating_sample
+            return (self._release_current(actor,source) and self._heating_sample
                     and age is not None and age<AUTH_SECONDS
                     and state is not None and state.state not in ("unknown","unavailable")
                     and type(target) in (float,int) and isfinite(target)
@@ -103,6 +107,10 @@ class AutomaticAuthority:
                                           grid_sample=self._aged_grid()))
         except Exception:
             return False
+
+    def current(self,actor,source):
+        """Final heating guard; a review in progress grants no permission."""
+        return self.reviewed and self._heating_current(actor,source)
 
     def _agreement(self,physical):
         state=self.hass.states.get(self.entity)
@@ -144,8 +152,8 @@ class AutomaticAuthority:
             self._physical_target=physical.target
             self._physical_at=physical_at
             self._heating_sample=True
-            return physical if self.current(actor,self.source) else None
-        return self.release_current(actor,self.source)
+            return physical if self._heating_current(actor,self.source) else None
+        return self._release_current(actor,self.source)
 
     async def review(self,actor):
         """Explicit internal review, tied to actual same-runtime test proof.
@@ -165,8 +173,9 @@ class AutomaticAuthority:
             self.actor=actor
             physical=await self._sample(actor,heating=True)
             if (generation==self.generation and self.proof_reader()==proof
-                    and self.review_ready() is True and self.current(actor,self.source)
+                    and self.review_ready() is True and self._heating_current(actor,self.source)
                     and self._agreement(physical) and physical.target==proof[1]):
+                self.reviewed=True
                 return True
         except Exception:
             pass
@@ -180,9 +189,13 @@ class AutomaticAuthority:
 
     async def evidence(self,actor):
         """Heating gate rechecks the administrator, inventory, grid and spa."""
+        generation=self.generation
+        if not self.reviewed:
+            return None
         try:
             physical=await self._sample(actor,heating=True)
-            if self.current(actor,self.source) and self._agreement(physical):
+            if (generation==self.generation and self.current(actor,self.source)
+                    and self._agreement(physical)):
                 return Evidence(True,True,True,True,True,self.entity)
         except Exception:
             pass
@@ -190,8 +203,12 @@ class AutomaticAuthority:
 
     async def release_evidence(self,actor):
         """Independent release evidence; numeric water/grid clearance not needed."""
+        generation=self.generation
+        if not self.reviewed:
+            return None
         try:
-            if await self._sample(actor,heating=False) is True:
+            if (await self._sample(actor,heating=False) is True
+                    and generation==self.generation and self.release_current(actor,self.source)):
                 return ReleaseEvidence(True,True,True,self.source)
         except Exception:
             pass
