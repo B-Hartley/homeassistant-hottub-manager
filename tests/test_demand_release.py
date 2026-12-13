@@ -37,6 +37,7 @@ class DemandReleaseTests(unittest.IsolatedAsyncioTestCase):
         self.runtime=ControllerRuntime(self.transport,self.journal,self.gate,supervised,
             lambda:self.now,program_reader=program,program_current=lambda p:p==self.program,
             release_evidence=release,
+            automatic_current=lambda actor,source:actor=="admin" and source=="registry-source-a",
             release_current=lambda actor,source:actor=="admin" and
                 isinstance(self.release_clear,ReleaseEvidence) and self.release_clear.permits(source))
         self.original_send=self.transport.set_temperature
@@ -203,7 +204,7 @@ class DemandReleaseTests(unittest.IsolatedAsyncioTestCase):
     async def test_changed_source_cannot_relabel_or_release_history(self):
         await self.armed()
         self.transport.source_identity="registry-source-b"
-        self.assertEqual((await self.failed_plan()).status,"program_unavailable")
+        self.assertEqual((await self.failed_plan()).status,"authorization_changed")
         self.assertEqual(self.runtime.demand_status()["source"],"registry-source-a")
         self.assertEqual(self.transport.sent,[35.5,38.5])
 

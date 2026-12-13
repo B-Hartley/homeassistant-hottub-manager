@@ -187,9 +187,10 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         from custom_components.hottub_manager.commissioning_gate import CommissioningGate,Evidence as GateEvidence
         from custom_components.hottub_manager.supervised_test import Evidence
         from custom_components.hottub_manager.target_program import TargetProgram
-        for change in ("session_revision","inhibited","expired"):
+        for change in ("session_revision","inhibited","expired","authority_withdrawn"):
             with self.subTest(change=change):
                 clock=[100.0]
+                current_authority=[True]
                 frame=[replace(self.frame,target=36,received=100,water=37.5,
                                heating=False,thermal_supported=True,pump1="Off",pump2="Off")]
                 program=[TargetProgram("climate.hot_tub",100,35.5,38.5,"planned_preheat",1,2,"session")]
@@ -222,7 +223,9 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
                 async def read_program():
                     return program[0]
                 runtime=ControllerRuntime(transport,journal,gate,evidence,lambda:clock[0],
-                    program_reader=read_program,program_current=lambda p:p==program[0])
+                    program_reader=read_program,program_current=lambda p:p==program[0],
+                    automatic_current=lambda actor,source:current_authority[0] and
+                        actor=="admin" and source==transport.source_identity)
                 permit=await runtime.prepare("admin",35.5)
                 self.assertEqual((await runtime.execute("admin",permit.token)).status,"acknowledged")
                 self.assertTrue(await runtime.arm_automatic("admin"))
@@ -238,6 +241,8 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
                         program[0]=replace(program[0],session_revision=3)
                     elif change=="inhibited":
                         program[0]=None
+                    elif change=="authority_withdrawn":
+                        current_authority[0]=False
                     else:
                         clock[0]=146
                 finally:

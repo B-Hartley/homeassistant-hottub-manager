@@ -21,7 +21,7 @@ class AcknowledgedDemand:
 
 class ControllerRuntime:
     def __init__(self,transport,journal,gate,evidence,clock,*,program_reader=None,program_current=None,
-                 program_status=None,release_evidence=None,release_current=None):
+                 program_status=None,release_evidence=None,release_current=None,automatic_current=None):
         self.gate=gate
         self.closed=False
         self.lock=asyncio.Lock()
@@ -37,6 +37,10 @@ class ControllerRuntime:
         self.program_status=program_status
         self.release_evidence=release_evidence
         self.release_current=release_current
+        self.automatic_current=automatic_current
+        self.automatic_epoch=None
+        self._driver_epoch=None
+        self._release_epoch=None
         self.release_claim=None
         self.release_reason=None
         self.release_status=None
@@ -55,6 +59,7 @@ class ControllerRuntime:
 
     def _revoke_automatic(self):
         self.gate.disarm()
+        self.automatic_epoch=None
         self.automatic_baseline=None
         self.automatic_actor=None
         self.supervised_pass=None
@@ -102,9 +107,46 @@ class ControllerRuntime:
     def revoke(self):
         """Invalidate pending and in-flight permission before waiting for locks."""
         self.generation+=1
+        self._release_epoch=None
         self.release_claim=None
         self.supervised.permit=None
         self._revoke_automatic()
+
+    def claim_automatic_driver(self,epoch):
+        """One driver per runtime, including while an older owner drains."""
+        if (self.closed or epoch is None or epoch is not self.automatic_epoch
+                or self._driver_epoch is not None):
+            return False
+        self._driver_epoch=epoch
+        return True
+
+    def release_automatic_driver(self,epoch):
+        if epoch is not None and self._driver_epoch is epoch:
+            self._driver_epoch=None
+
+    def revoke_automatic_epoch(self,epoch):
+        """Retire only the scheduler's own arm, including an in-flight release."""
+        if epoch is not None and (epoch is self.automatic_epoch or epoch is self._release_epoch):
+            self.revoke()
+            return True
+        return False
+
+    def _authority_current(self,actor,source):
+        try:
+            return (isinstance(actor,str) and bool(actor.strip())
+                    and isinstance(source,str) and bool(source.strip())
+                    and self.automatic_current is not None
+                    and self.automatic_current(actor,source) is True)
+        except Exception:
+            return False
+
+    def _automatic_authority_current(self):
+        record=self.acknowledged_demand
+        return (self.automatic_epoch is not None and record is not None
+                and self.automatic_actor is not None
+                and self.gate.actor==self.automatic_actor
+                and record.source==self._source_identity()
+                and self._authority_current(self.automatic_actor,record.source))
 
     def transmission_current(self):
         """Synchronous final-boundary check; independent evidence is checked earlier."""
@@ -114,7 +156,8 @@ class ControllerRuntime:
             return self._release_current()
         if self.automatic_program is not None:
             program=self.automatic_program
-            if self.automatic_baseline!=program.before or not program.usable(self.clock()):
+            if (not self._automatic_authority_current()
+                    or self.automatic_baseline!=program.before or not program.usable(self.clock())):
                 return False
             if self._program_current(program):
                 return True
@@ -171,6 +214,7 @@ class ControllerRuntime:
         Independent release evidence is absent in the installed HA runtime.
         """
         record=self.acknowledged_demand
+        epoch=self.automatic_epoch
         claim=None
         if (self.release_evidence is not None and self.release_current is not None
                 and record is not None
@@ -191,6 +235,7 @@ class ControllerRuntime:
         if claim is None:
             return cause
         self.release_claim=claim
+        self._release_epoch=epoch
         self.release_reason=cause.status
         self.release_status="checking"
         self.automatic_program=None
@@ -219,6 +264,7 @@ class ControllerRuntime:
         finally:
             # The eligibility is consumed even when definitely not sent.
             self.release_claim=None
+            self._release_epoch=None
             self.active_generation=None
 
     def _program_current(self,program):
@@ -269,11 +315,13 @@ class ControllerRuntime:
                 or self.supervised.actuator.faulted
                 or not self._observation_can_defer(allow_ready=True)):
             return False
-        if await self.journal.pending() or not await self.gate.permits():
+        if (await self.journal.pending() or not await self.gate.permits()
+                or not self._automatic_authority_current()):
             return False
         actual=await asyncio.wait_for(self.transport.read(),15)
         return (not self.closed and generation==self.generation
                 and self.automatic_baseline==program.before
+                and self._automatic_authority_current()
                 and valid(actual,program.before) and actual.native_mode=="ready"
                 and actual.target==program.before
                 and self._observation_can_defer(allow_ready=True))
@@ -312,11 +360,12 @@ class ControllerRuntime:
                 or self.automatic_baseline!=program.before
                 or decision.target!=program.target or decision.reason!=program.reason):
             return False
-        if not await self.gate.permits():
+        if not await self.gate.permits() or not self._automatic_authority_current():
             return False
         latest=await self._program()
         permission_current=(not self.closed and generation==self.generation
                 and self.automatic_baseline==program.before
+                and self._automatic_authority_current()
                 and program.usable(self.clock()))
         if permission_current and (latest!=program or not self._program_current(program)):
             self._note_program_withdrawn()
@@ -331,6 +380,7 @@ class ControllerRuntime:
             generation=self.generation
             before=self.supervised_pass[1]
             self.gate.disarm()
+            self.automatic_epoch=None
             self.automatic_baseline=None
             self.automatic_actor=None
             self.refresh_deadline=None
@@ -338,6 +388,9 @@ class ControllerRuntime:
             self._withhold_demand()
             await self.supervised.cancel()
             try:
+                source=self._source_identity()
+                if not self._authority_current(actor,source):
+                    return False
                 p=await self._program()
                 if (p is None or p.before!=before or self.supervised.actuator.faulted
                         or await self.journal.pending()):
@@ -350,6 +403,8 @@ class ControllerRuntime:
                 latest=await self._program()
                 actual=await asyncio.wait_for(self.transport.read(),15)
                 if (self.closed or generation!=self.generation or latest!=p
+                        or self.gate.actor!=actor or self._source_identity()!=source
+                        or not self._authority_current(actor,source)
                         or not p.usable(self.clock()) or not self._program_current(p)
                         or not valid(actual,before)
                         or not packet_thermal_ready(actual) or actual.target!=before):
@@ -357,6 +412,7 @@ class ControllerRuntime:
                     return False
                 self.automatic_baseline=before
                 self.automatic_actor=actor
+                self.automatic_epoch=object()
                 self.release_reason=None
                 self.release_status=None
                 self._record_demand(self.supervised_pass[2],before,authorized=True)
@@ -368,7 +424,7 @@ class ControllerRuntime:
                 self._revoke_automatic()
                 return False
 
-    async def run_automatic(self):
+    async def run_automatic(self,*,expected_epoch=None):
         """Apply at most one current target with the shared actuator.
 
         Only for a future explicitly commissioned scheduler. Installed HA
@@ -377,12 +433,13 @@ class ControllerRuntime:
         async with self.lock:
             if self.closed:
                 return Result("controller_closed")
-            if self.automatic_baseline is None:
+            if (self.automatic_baseline is None or self.automatic_epoch is None
+                    or expected_epoch is not None and expected_epoch is not self.automatic_epoch):
                 return Result("automatic_disarmed")
             generation=self.generation
             owned=self.acknowledged_demand
             try:
-                if not await self.gate.permits():
+                if not await self.gate.permits() or not self._automatic_authority_current():
                     return await self._stop_automatic(Result("authorization_changed"),generation)
                 baseline=self.automatic_baseline
                 if baseline is None or generation!=self.generation:

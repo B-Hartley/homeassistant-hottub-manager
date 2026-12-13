@@ -66,7 +66,8 @@ class RuntimeProgramTests(unittest.IsolatedAsyncioTestCase):
             return Evidence(actor=="admin",True,True,True,True,True)
         self.runtime=ControllerRuntime(self.transport,self.journal,self.gate,evidence,
                                        lambda:self.clock,program_reader=read_program,
-                                       program_current=lambda p:p==self.program)
+                                       program_current=lambda p:p==self.program,
+                                       automatic_current=lambda actor,source:actor=="admin" and source=="climate.spa")
     async def supervised(self):
         permit=await self.runtime.prepare("admin",35.5)
         self.assertEqual((await self.runtime.execute("admin",permit.token)).status,"acknowledged")
@@ -81,6 +82,45 @@ class RuntimeProgramTests(unittest.IsolatedAsyncioTestCase):
         self.gate_clear=False
         self.assertFalse(await self.runtime.arm_automatic("admin"))
         self.assertEqual(self.transport.sent,[35.5])
+    async def test_missing_invalid_or_failed_final_authority_cannot_arm(self):
+        for guard in (None,lambda a,s:False,lambda a,s:1,lambda a,s:1/0):
+            with self.subTest(guard=guard):
+                self.setUp()
+                await self.supervised()
+                self.runtime.automatic_current=guard
+                self.assertFalse(await self.runtime.arm_automatic("admin"))
+                self.assertEqual(self.transport.sent,[35.5])
+
+    async def test_stale_epoch_cannot_run_or_revoke_new_arm(self):
+        await self.armed()
+        old=self.runtime.automatic_epoch
+        await self.supervised_again()
+        self.assertTrue(await self.runtime.arm_automatic("admin"))
+        self.assertIsNot(self.runtime.automatic_epoch,old)
+        self.assertFalse(self.runtime.revoke_automatic_epoch(old))
+        self.assertEqual((await self.runtime.run_automatic(expected_epoch=old)).status,"automatic_disarmed")
+        self.assertEqual((await self.runtime.run_automatic(expected_epoch=self.runtime.automatic_epoch)).status,"acknowledged")
+        self.assertEqual(self.transport.sent,[35.5,35,38.5])
+
+    async def supervised_again(self):
+        await self.runtime.cancel()
+        permit=await self.runtime.prepare("admin",35)
+        self.assertEqual((await self.runtime.execute("admin",permit.token)).status,"acknowledged")
+        self.program=replace(self.program,before=35)
+
+    async def test_independent_authority_loss_during_final_transport_guard(self):
+        from custom_components.hottub_manager.actuator import PreTransmissionRejected
+        await self.armed()
+        async def reject(*args,**kwargs):
+            self.runtime.automatic_current=lambda actor,source:False
+            self.assertFalse(self.runtime.transmission_current())
+            raise PreTransmissionRejected("Authority withdrawn")
+        self.transport.set_temperature=reject
+        self.assertEqual((await self.runtime.run_automatic()).status,"pre_transmission_rejected")
+        self.assertEqual(self.transport.sent,[35.5])
+        self.assertEqual(self.journal.completed,["acknowledged","not_sent"])
+        self.assertIsNone(self.runtime.automatic_epoch)
+
     async def test_full_target_immediately_and_wait_for_new_observation(self):
         await self.armed()
         self.assertEqual((await self.runtime.run_automatic()).status,"acknowledged")
