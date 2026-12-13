@@ -1,23 +1,59 @@
-"""Independent native-thermostat schedule and optional legacy comparison.
+"""Full-target native thermostat schedule with independent legacy comparison.
 
-The ramp is time-based, not an estimate of measured water temperature.
-It delegates heater regulation to the spa's own Ready-mode thermostat.
-The legacy sensor is read-only and never contributes to the ramp.
+Only the start time uses temperature estimates. The booked setpoint is sent
+as a single objective; native Ready-mode thermostat regulates the heater.
+The legacy benchmark is never a control input.
 """
-from math import ceil,isfinite
+from math import isfinite
 from datetime import timedelta
 from zoneinfo import ZoneInfo
 from .tariff_windows import aware,tariff_at
 from .shadow_control import Shadow,shadow
-from .target_program import setpoint
+from .target_program import setpoint,number
 
 PREPARATION_HOURS=.25
 MAX_PREHEAT_HOURS=12
 
 
+def timing_water(physical,cooling):
+    """Conservative planning input, explicitly not physical write evidence."""
+    if (physical.get("spa_status")=="fresh_high_range"
+            and physical.get("spa_target_agreement")=="match"
+            and physical.get("spa_thermal_source")=="packet"
+            and physical.get("spa_native_mode")=="ready"):
+        measured=physical.get("spa_physical_water")
+        if (physical.get("spa_water_sampling") in ("flow_sample","post_flow_report")
+                and physical.get("spa_water_report_may_be_held") is False
+                and number(measured,28,40)):
+            return max(28,measured-.5),"qualified_water_with_allowance"
+        lower=cooling.get("estimated_water_low")
+        if (cooling.get("cooling_estimate_status")=="estimated"
+                and number(cooling.get("estimated_water_age"),0,9000)
+                and number(lower,28,40)):
+            return lower,"provisional_cooling_lower"
+    return 28,"standby_assumption"
+
+
+def valid_booking(session):
+    return (session is not None and aware(session.start) and aware(session.end)
+            and session.start<session.end and setpoint(session.target)
+            and isinstance(session.id,str) and bool(session.id))
+
+
+def heat_due(session,net_rate,water):
+    if (not valid_booking(session) or not number(net_rate,.1,10)
+            or not number(water,28,40)):
+        return None
+    hours=max(0,session.target-water)/net_rate+PREPARATION_HOURS
+    if hours>MAX_PREHEAT_HOURS:
+        return None
+    # UTC arithmetic so the duration is a real interval across DST changes.
+    return session.start.astimezone(ZoneInfo("UTC"))-timedelta(hours=hours)
+
+
 def native_proposal(now,*,session,physical,grid,feed,event_down,paused,net_rate,
-                    zone,events=(),native_down_configured=False):
-    """Bound the target to an eligible booking, with existing grid precedence."""
+                    zone,events=(),native_down_configured=False,timing=28,committed=False):
+    """Bound full-target preheat by booking, time, native mode and grid."""
     def withheld(reason):
         return Shadow(None,reason,"withheld")
     if not aware(now) or not setpoint(physical.get("spa_physical_target")):
@@ -27,28 +63,20 @@ def native_proposal(now,*,session,physical,grid,feed,event_down,paused,net_rate,
         return withheld("native_thermostat_unverified")
     active_target=planned=None
     if session is not None and not paused:
-        if (not aware(session.start) or not aware(session.end)
-                or not session.start<session.end or not setpoint(session.target)
-                or not isinstance(session.id,str) or not session.id):
+        if not valid_booking(session):
             return withheld("native_booking_invalid")
         if session.start<=now<session.end:
             active_target=session.target
         elif now<session.start:
-            if type(net_rate) not in (int,float) or not isfinite(net_rate) or not .1<=net_rate<=10:
-                return withheld("native_rate_invalid")
-            if (session.target-28)/net_rate+PREPARATION_HOURS>MAX_PREHEAT_HOURS:
-                return withheld("native_preheat_exceeds_limit")
+            due=heat_due(session,net_rate,timing)
+            if due is None and committed is not True:
+                return withheld("native_preheat_unavailable")
             remaining=(session.start-now).total_seconds()/3600
             if remaining<=MAX_PREHEAT_HOURS:
                 local=now.astimezone(ZoneInfo(zone))
                 tariff=tariff_at(local,0,0,{session.start.astimezone(local.tzinfo).date()},events)
-                if tariff.allowed and tariff.preheat_eligible:
-                    # Round upward to the next supported half-degree. Never
-                    # exceed the booked target or use a held water reading.
-                    target=min(session.target,max(28,ceil(
-                        (session.target-net_rate*max(0,remaining-PREPARATION_HOURS))*2-1e-8)/2))
-                    if target>28:
-                        planned=target
+                if tariff.allowed and tariff.preheat_eligible and (committed is True or now>=due):
+                    planned=session.target
     proposal=shadow(now,physical=physical,grid=grid,feed=feed,event_down=event_down,
         paused=paused,active_target=active_target,advice={"status":"advisory"},
         water=None,session_target=None,economic_target=planned,use_blocks=True,
@@ -56,6 +84,42 @@ def native_proposal(now,*,session,physical,grid,feed,event_down,paused,net_rate,
     if proposal.reason in ("planned_preheat","authorized_session") and type(physical.get("spa_physical_heating")) is not bool:
         return withheld("native_heater_state_unverified")
     return proposal
+
+
+class NativeSchedule:
+    """Latch an eligible full-target objective for this booking only.
+
+    This is a planning commitment, not an acknowledgment or authority. It
+    survives an interrupted observation or known grid constraint, but a
+    changed booking, pause or end clears it. Restart does not restore it.
+    """
+    def __init__(self):
+        self.key=None
+        self.started=False
+        self.start_time=None
+        self.basis=None
+
+    def update(self,now,*,cooling,**kwargs):
+        session=kwargs["session"]
+        valid=aware(now) and valid_booking(session) and now<session.end and not kwargs["paused"]
+        key=(session.id,session.start,session.target) if valid else None
+        if key!=self.key or key is None:
+            self.key=key
+            self.started=False
+            self.start_time=self.basis=None
+        water,basis=timing_water(kwargs["physical"],cooling)
+        due=heat_due(session,kwargs["net_rate"],water) if valid else None
+        proposal=native_proposal(now,timing=water,committed=self.started,**kwargs)
+        if valid and proposal.reason in ("planned_preheat","authorized_session"):
+            if not self.started:
+                self.started=True
+                self.start_time=now
+                self.basis=basis if proposal.reason=="planned_preheat" else "active_session"
+        return proposal,{
+            "native_schedule_start":self.start_time if self.started else due,
+            "native_schedule_basis":self.basis if self.started else basis if valid else "no_booking",
+            "native_schedule_committed":self.started,
+        }
 
 
 def legacy_target(states,entity):

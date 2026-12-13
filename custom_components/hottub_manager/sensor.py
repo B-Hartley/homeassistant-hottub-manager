@@ -54,6 +54,8 @@ async def async_setup_entry(hass, entry, async_add_entities):
         ("shadow_top_reason","Shadow audit main reason",None),
         ("native_schedule_target","Native schedule target","temperature"),
         ("native_schedule_reason","Native schedule reason",None),
+        ("native_schedule_start","Native scheduled heating start","timestamp"),
+        ("native_schedule_basis","Native heating timing basis",None),
         ("legacy_target","Legacy calculated target","temperature"),
         ("native_legacy_difference","Native minus legacy target","temperature"),
         ("native_legacy_compared_minutes","Native legacy compared minutes",None),
