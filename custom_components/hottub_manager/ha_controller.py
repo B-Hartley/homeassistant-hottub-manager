@@ -284,6 +284,8 @@ class ControllerOwner:
                 restart_review_saved=None
                 if not resume and runtime.strategy=="native":
                     try:
+                        if not authority.current(actor,runtime.transport.source_identity):
+                            raise ValueError("Acceptance evidence changed")
                         receipt=review_record(actor,runtime.transport.source_identity,
                                               self.entry.data,self.entry.options)
                         await self.restart_review.async_save(receipt)
