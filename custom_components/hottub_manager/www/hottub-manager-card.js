@@ -377,7 +377,14 @@ class HotTubManagerCard extends HTMLElement {
     const controller=p.controller;
     if(controller){
       const section=this.disclosure(card,"controller","Controller commissioning (read-only)");
-      this.node("small","Controller: "+(controller.state||"Unknown")+" · automatic physical commands disabled",section);
+      this.node("small","Controller: "+(controller.state||"Unknown")+" · "+(controller.physical_commands_enabled===true?"automatic acceptance active (each write requires current evidence)":"automatic physical commands disabled"),section);
+      const automatic=controller.automatic_controller;
+      if(automatic){
+        this.node("small","Automatic acceptance: "+(automatic.enabled===true?"opt-in enabled; explicit start required":"opt-in disabled"),section,"muted");
+        this.node("small","Same-runtime supervised test: "+(automatic.supervised_pass_available===true?"pass recorded":"pass required"),section,"muted");
+        if(automatic.running===true)this.node("small","Scheduler running · "+(automatic.last_cycle||"starting"),section,"muted");
+        if(automatic.last_outcome)this.node("small","Last automatic outcome: "+automatic.last_outcome,section,"muted");
+      }
       this.node("small","Supervised testing: "+(controller.supervised_test_enabled===true?"enabled, explicit action only":"disabled"),section,"muted");
       const acknowledged=controller.last_acknowledged_command;
       if(acknowledged&&Number.isFinite(acknowledged.target)){
@@ -439,7 +446,7 @@ class HotTubManagerCard extends HTMLElement {
       }
       const preview=controller.diagnostics?.test_preview;
       if(preview){
-        this.node("small",preview.candidate_available===true&&Number.isFinite(preview.target)&&Number.isFinite(preview.before)?"Possible supervised test: "+fmt(preview.before," °C")+" to "+fmt(preview.target," °C")+" (not authorized)":"No eligible downward half-degree test setpoint",section,"muted");
+        this.node("small",preview.candidate_available===true&&Number.isFinite(preview.target)&&Number.isFinite(preview.before)?"Possible supervised test: "+fmt(preview.before," °C")+" to "+fmt(preview.target," °C")+" (not authorized)":preview.candidate_reason==="at_standby"?"At 28 °C standby. Wait for a normal heating session to raise the setpoint before the downward test.":"No eligible downward half-degree test setpoint",section,"muted");
         this.node("small","Test prerequisites: "+(preview.evidence_clear===true?"evidence currently clear":"blocked")+" · "+(preview.enabled===true?"option enabled":"option disabled"),section,"muted");
       }
       this.node("small","Diagnostic checks do not grant permission to control the spa.",section,"muted");

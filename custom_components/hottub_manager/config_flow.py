@@ -95,6 +95,10 @@ class ScheduleOptions(config_entries.OptionsFlow):
                         raise ValueError("Unknown writer")
                 except ValueError:
                     errors["commissioning_writers"]="invalid_inventory"
+                if user_input.get("automatic_acceptance_enabled") is True and (
+                        user_input.get("supervised_test_enabled") is not True
+                        or user_input.get("commissioning_inventory_reviewed") is not True):
+                    errors["automatic_acceptance_enabled"]="automatic_requires_review"
                 try:
                     lighting=lighting_options(user_input.get("lighting_writers",[]),
                         user_input.get("lighting_inventory_reviewed",False),
@@ -138,7 +142,7 @@ class ScheduleOptions(config_entries.OptionsFlow):
         return self._form(entry,current,errors)
 
     def _save(self,entry,user_input,updated,settings,inventory,maintenance,telegram,atomic,lighting):
-            return self.async_create_entry(title="",data={**entry.options,**updated,**inventory,**maintenance,**telegram,**lighting,"activity_evidence_bindings":atomic,"schedule":settings,"supervised_test_enabled":user_input.get("supervised_test_enabled") is True,"octopus_repeating":user_input["octopus_repeating"],"outage_inverted":user_input["outage_inverted"],"auto_extend":user_input["auto_extend"],"auto_finish":user_input["auto_finish"],"fixed_rates_confirmed":user_input["fixed_rates_confirmed"],"currency":user_input["currency"],**{k:user_input.get(k) for k in BINDINGS},"cheap_rate":user_input["cheap_rate"],"standard_rate":user_input["standard_rate"],"heater_power":user_input["heater_power"],"activity_bindings":{key:user_input[key] for key in (*BINARY_FIELDS,"lid","jets_second") if user_input.get(key)}})
+            return self.async_create_entry(title="",data={**entry.options,**updated,**inventory,**maintenance,**telegram,**lighting,"activity_evidence_bindings":atomic,"schedule":settings,"supervised_test_enabled":user_input.get("supervised_test_enabled") is True,"automatic_acceptance_enabled":user_input.get("automatic_acceptance_enabled") is True,"octopus_repeating":user_input["octopus_repeating"],"outage_inverted":user_input["outage_inverted"],"auto_extend":user_input["auto_extend"],"auto_finish":user_input["auto_finish"],"fixed_rates_confirmed":user_input["fixed_rates_confirmed"],"currency":user_input["currency"],**{k:user_input.get(k) for k in BINDINGS},"cheap_rate":user_input["cheap_rate"],"standard_rate":user_input["standard_rate"],"heater_power":user_input["heater_power"],"activity_bindings":{key:user_input[key] for key in (*BINARY_FIELDS,"lid","jets_second") if user_input.get(key)}})
     def _form(self,entry,current,errors):
         try:
             maintenance_sources,maintenance_days,maintenance_enabled=maintenance_options(entry.options)
@@ -160,6 +164,7 @@ class ScheduleOptions(config_entries.OptionsFlow):
             # Do not carry a prior attestation forward implicitly on options edits.
             vol.Required("commissioning_inventory_reviewed",default=False):bool,
             vol.Required("supervised_test_enabled",default=False):bool,
+            vol.Required("automatic_acceptance_enabled",default=False):bool,
             vol.Optional("lighting_writers",default=entry.options.get("lighting_writers",[])):
                 selector.EntitySelector(selector.EntitySelectorConfig(domain=["automation","script"],multiple=True)),
             vol.Required("lighting_inventory_reviewed",default=False):bool,
