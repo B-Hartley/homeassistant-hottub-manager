@@ -9,14 +9,14 @@ from math import isfinite
 from .actuator import valid
 from .commissioning_gate import Evidence
 from .demand_release import ReleaseEvidence
-from .ha_supervised_evidence import age_grid_sample,grid_blockers,writers_suspended
+from .ha_supervised_evidence import age_grid_sample,grid_blockers,writers_suspended,planned_power_down
 
 AUTH_SECONDS=5
 
 
 class AutomaticAuthority:
     def __init__(self,hass,entry,transport,entity,clock,now,grid_reader,
-                 *,configuration_current,review_ready,proof_reader):
+                 *,configuration_current,review_ready,proof_reader,allow_planned_pause=False):
         self.hass=hass
         self.entry=entry
         self.transport=transport
@@ -28,6 +28,7 @@ class AutomaticAuthority:
         self.configuration_current=configuration_current
         self.review_ready=review_ready
         self.proof_reader=proof_reader
+        self.allow_planned_pause=allow_planned_pause is True
         self.generation=0
         self.actor=None
         self.reviewed=False
@@ -93,7 +94,7 @@ class AutomaticAuthority:
         except Exception:
             return False
 
-    def _heating_current(self,actor,source):
+    def _physical_current(self,actor,source):
         try:
             age=self._age(self.clock(),self._physical_at)
             state=self.hass.states.get(self.entity)
@@ -102,9 +103,24 @@ class AutomaticAuthority:
                     and age is not None and age<AUTH_SECONDS
                     and state is not None and state.state not in ("unknown","unavailable")
                     and type(target) in (float,int) and isfinite(target)
-                    and target==self._physical_target
+                    and target==self._physical_target)
+        except Exception:
+            return False
+
+    def _heating_current(self,actor,source):
+        try:
+            return (self._physical_current(actor,source)
                     and not grid_blockers(self.hass.states,self.entry.options,self.now(),
                                           grid_sample=self._aged_grid()))
+        except Exception:
+            return False
+
+    def pause_current(self,actor,source):
+        """Separate evidence for retaining ownership in a confirmed Power Down."""
+        try:
+            return (self.allow_planned_pause and self.reviewed and self._physical_current(actor,source)
+                    and planned_power_down(self.hass.states,self.entry.options,self.now(),
+                                           grid_sample=self._aged_grid()))
         except Exception:
             return False
 
@@ -152,7 +168,8 @@ class AutomaticAuthority:
             self._physical_target=physical.target
             self._physical_at=physical_at
             self._heating_sample=True
-            return physical if self._heating_current(actor,self.source) else None
+            return physical if (self._heating_current(actor,self.source)
+                                or self.pause_current(actor,self.source)) else None
         return self._release_current(actor,self.source)
 
     async def review(self,actor):
@@ -194,8 +211,8 @@ class AutomaticAuthority:
             return None
         try:
             physical=await self._sample(actor,heating=True)
-            if (generation==self.generation and self.current(actor,self.source)
-                    and self._agreement(physical)):
+            if (generation==self.generation and self._agreement(physical)
+                    and (self.current(actor,self.source) or self.pause_current(actor,self.source))):
                 return Evidence(True,True,True,True,True,self.entity)
         except Exception:
             pass

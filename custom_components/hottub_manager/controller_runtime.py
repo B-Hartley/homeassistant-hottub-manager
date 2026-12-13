@@ -22,10 +22,11 @@ class AcknowledgedDemand:
 class ControllerRuntime:
     def __init__(self,transport,journal,gate,evidence,clock,*,program_reader=None,program_current=None,
                  program_status=None,release_evidence=None,release_current=None,automatic_current=None,
-                 strategy="optimized"):
+                 strategy="optimized",planned_pause_current=None):
         if strategy not in ("optimized","native"):
             raise ValueError("Unknown automatic strategy")
         self.strategy=strategy
+        self.planned_pause_current=planned_pause_current
         self.gate=gate
         self.closed=False
         self.lock=asyncio.Lock()
@@ -219,7 +220,7 @@ class ControllerRuntime:
             return False
         return True
 
-    async def _stop_automatic(self,cause,generation):
+    async def _stop_automatic(self,cause,generation,*,preserve_pause=False):
         """Disarm heating, then optionally reduce one still-owned target once.
 
         This is only reached by the internal automatic acceptance path. It is
@@ -244,7 +245,8 @@ class ControllerRuntime:
                     claim=candidate
             except Exception:
                 pass
-        self._revoke_automatic()
+        if not preserve_pause or claim is None:
+            self._revoke_automatic()
         if claim is None:
             return cause
         self.release_claim=claim
@@ -261,8 +263,14 @@ class ControllerRuntime:
                 RELEASE_SECONDS)
             self.release_status=result.status
             if result.status=="acknowledged":
-                # Real acknowledgement after revocation remains history only.
+                # A planned pause retains the same volatile ownership only
+                # after an acknowledged standby write, never after a fault.
                 self._record_demand(result.operation,28,authorized=False,source=claim.source)
+                if (preserve_pause and not self.closed and generation==self.generation
+                        and self.automatic_epoch is epoch and self.gate.actor==claim.actor):
+                    self.automatic_baseline=28
+                    self.refresh_deadline=self.baseline_deadline=None
+                    return Result("grid_paused",result.operation)
                 return Result("demand_released",result.operation)
             self._withhold_demand()
             return Result("demand_release_withheld",result.operation)
@@ -279,6 +287,43 @@ class ControllerRuntime:
             self.release_claim=None
             self._release_epoch=None
             self.active_generation=None
+            if preserve_pause and self.release_status!="acknowledged":
+                self._revoke_automatic()
+
+    def _pause_authority_current(self):
+        record=self.acknowledged_demand
+        try:
+            return (self.strategy=="native" and self.automatic_epoch is not None
+                    and self.automatic_actor is not None and self.gate.actor==self.automatic_actor
+                    and record is not None and record.source==self._source_identity()
+                    and self.automatic_baseline==record.target
+                    and self.demand_state in ("owned","standby")
+                    and self.planned_pause_current is not None
+                    and self.planned_pause_current(self.automatic_actor,record.source) is True)
+        except Exception:
+            return False
+
+    async def _pause_or_stop(self,cause,generation):
+        """Continue only a verified same-epoch planned restraint at standby."""
+        if (self.closed or generation!=self.generation or not self._pause_authority_current()
+                or self.supervised.actuator.faulted or await self.journal.pending()):
+            return await self._stop_automatic(cause,generation)
+        actual=await asyncio.wait_for(self.transport.read(),15)
+        baseline=self.automatic_baseline
+        if not valid(actual,baseline) or actual.native_mode!="ready" or not packet_native_ready(actual):
+            self._revoke_automatic()
+            return Result("automatic_source_unverified")
+        if actual.target!=baseline:
+            self.demand_state="external_override"
+            self.external_target=actual.target
+            self._revoke_automatic()
+            return Result("external_target_changed")
+        if (self.closed or generation!=self.generation or not self._pause_authority_current()):
+            return await self._stop_automatic(cause,generation)
+        if baseline==28:
+            self.refresh_deadline=self.baseline_deadline=None
+            return Result("grid_paused")
+        return await self._stop_automatic(cause,generation,preserve_pause=True)
 
     def _program_current(self,program):
         """Never await between verifying the observer's intent and service entry."""
@@ -456,8 +501,10 @@ class ControllerRuntime:
             generation=self.generation
             owned=self.acknowledged_demand
             try:
-                if not await self.gate.permits() or not self._automatic_authority_current():
+                if not await self.gate.permits():
                     return await self._stop_automatic(Result("authorization_changed"),generation)
+                if not self._automatic_authority_current():
+                    return await self._pause_or_stop(Result("authorization_changed"),generation)
                 baseline=self.automatic_baseline
                 if baseline is None or generation!=self.generation:
                     return Result("authorization_changed")
@@ -510,7 +557,9 @@ class ControllerRuntime:
                         return Result("awaiting_observation",result.operation)
                     if self.supervised.actuator.faulted:
                         self.demand_state="uncertain"
-                    if result.status in ("authorization_changed","physical_thermal_unverified","physical_native_unverified"):
+                    if result.status=="authorization_changed":
+                        return await self._pause_or_stop(result,generation)
+                    if result.status in ("physical_thermal_unverified","physical_native_unverified"):
                         return await self._stop_automatic(result,generation)
                     self._revoke_automatic()
                 return result
