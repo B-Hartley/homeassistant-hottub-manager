@@ -59,15 +59,25 @@ class ControllerOwner:
     def _revoke_control(self):
         if self.automatic_authority is not None:
             self.automatic_authority.revoke()
-        if self.automatic_driver is not None:
-            self.automatic_driver.stop()
         if self.runtime is not None:
             self.runtime.revoke()
+        if self.automatic_driver is not None:
+            self.automatic_driver.stop()
 
     async def _drain_automatic(self):
         task=self.automatic_task
         if task is not None:
-            await asyncio.shield(task)
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                # A retired driver may already have been cancelled by HA.
+                # Do not confuse that with cancellation of this drain caller.
+                if not task.cancelled() or asyncio.current_task().cancelling():
+                    raise
+            except Exception:
+                # The done callback records the terminal driver error. Its
+                # failure cannot prevent closing the underlying runtime.
+                pass
 
     async def status(self):
         async with self.lock:
@@ -205,6 +215,7 @@ class ControllerOwner:
             if runtime is None or authority is None:
                 return {"status":"supervised_test_required"}
             self.automatic_task=None
+            self.automatic_driver=None
             started=False
             try:
                 if not await authority.review(actor):
