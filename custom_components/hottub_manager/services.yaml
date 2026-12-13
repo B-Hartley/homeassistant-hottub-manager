@@ -140,9 +140,9 @@ automatic_control:
       required: true
       selector:
         select:
-          options: [status, start, resume, cancel]
+          options: [status, start, resume, resume_local, cancel]
     confirm:
-      description: Explicitly confirm starting or resuming automatic acceptance.
+      description: Explicitly confirm starting or resuming automatic acceptance. For resume_local, confirm in person that the tub is empty, the lid is closed, and you will remain beside it during reacceptance. Never confirm remotely or by automation.
       default: false
       selector:
         boolean:
