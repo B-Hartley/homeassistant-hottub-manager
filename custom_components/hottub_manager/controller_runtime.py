@@ -443,7 +443,7 @@ class ControllerRuntime:
     def acceptance_proof(self):
         return self.supervised_pass or self.restart_pass
 
-    async def prepare_standby_reacceptance(self,actor):
+    async def prepare_standby_reacceptance(self,actor,*,locally_witnessed=False):
         """Explicit owner path after checking a separate stored review.
 
         The prior physical test is not recreated. Require current supervised
@@ -464,7 +464,14 @@ class ControllerRuntime:
                 record=await self.journal.acknowledged_record()
                 if not standby_acknowledgement(record,source):
                     return False
-                e=await self.evidence(actor)
+                # Local confirmation uses the same narrowly scoped corroboration
+                # as first commissioning. It never changes normal evidence.
+                if type(locally_witnessed) is not bool:
+                    return False
+                reader=self.local_evidence if locally_witnessed else self.evidence
+                if reader is None:
+                    return False
+                e=await reader(actor)
                 if not isinstance(e,SupervisedEvidence) or not e.clear:
                     return False
                 p=await self._program()
