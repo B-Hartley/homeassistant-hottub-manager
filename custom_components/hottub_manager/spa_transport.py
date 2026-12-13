@@ -7,7 +7,7 @@ or last_reported, which may reflect a poll of cached data.
 import asyncio
 from dataclasses import dataclass
 from math import isfinite
-from .actuator import Reading,valid,packet_thermal_ready,PreTransmissionRejected
+from .actuator import Reading,valid,packet_thermal_ready,packet_native_ready,PreTransmissionRejected
 
 @dataclass(frozen=True)
 class Frame:
@@ -53,7 +53,7 @@ class SpaTransport:
     async def read(self):
         return reading(await self.frames(),self.clock(),self.max_age)
 
-    async def set_temperature(self,target,*,expected_before=None,require_thermal=False):
+    async def set_temperature(self,target,*,expected_before=None,require_thermal=False,require_native=False):
         self.sent=None
         try:
             frame=await self.frames()
@@ -65,6 +65,8 @@ class SpaTransport:
                 raise ValueError("Native Ready mode not confirmed")
             if require_thermal and not packet_thermal_ready(current):
                 raise ValueError("Current packet thermal evidence unavailable")
+            if require_native and not packet_native_ready(current):
+                raise ValueError("Current native thermostat evidence unavailable")
             if expected_before is not None and abs(current.target-expected_before)>1e-6:
                 raise ValueError("Physical target changed before transmission")
         except Exception as err:

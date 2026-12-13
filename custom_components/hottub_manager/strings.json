@@ -69,6 +69,7 @@
           "supervised_test_enabled": "Allow explicitly confirmed supervised commissioning tests (does not start automatic control)",
           "automatic_acceptance_enabled": "Allow separately confirmed automatic heating acceptance after successful commissioning (does not start control)",
           "legacy_target_entity": "Existing target-temperature template sensor (read-only comparison)",
+          "control_strategy": "Automatic acceptance strategy: native full booked target or advanced optimized forecast",
           "maintenance_chlorine_source": "Existing chlorine acknowledgement input button (optional)",
           "maintenance_filter_source": "Existing filter-change input button (optional)",
           "maintenance_water_source": "Existing water-change input button (optional)",

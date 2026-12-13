@@ -5,7 +5,7 @@ synchronous; close drains in-flight work before the caller replaces sources.
 """
 import asyncio
 from dataclasses import dataclass
-from .actuator import Result,valid,packet_thermal_ready
+from .actuator import Result,valid,packet_thermal_ready,packet_native_ready
 from .policy import Decision
 from .target_program import TargetProgram,MAX_AGE
 from .observation_cycle import ProgramSnapshot
@@ -21,7 +21,11 @@ class AcknowledgedDemand:
 
 class ControllerRuntime:
     def __init__(self,transport,journal,gate,evidence,clock,*,program_reader=None,program_current=None,
-                 program_status=None,release_evidence=None,release_current=None,automatic_current=None):
+                 program_status=None,release_evidence=None,release_current=None,automatic_current=None,
+                 strategy="optimized"):
+        if strategy not in ("optimized","native"):
+            raise ValueError("Unknown automatic strategy")
+        self.strategy=strategy
         self.gate=gate
         self.closed=False
         self.lock=asyncio.Lock()
@@ -349,7 +353,7 @@ class ControllerRuntime:
             if self._observation_wait_expired(now):
                 return None
             if (isinstance(p,TargetProgram) and p.usable(now)
-                    and p.source==self.gate.source and self._program_current(p)):
+                    and p.source==self.gate.source and p.strategy==self.strategy and self._program_current(p)):
                 if p.before==self.automatic_baseline:
                     self.refresh_deadline=None
                     self.baseline_deadline=None
@@ -381,6 +385,10 @@ class ControllerRuntime:
             return False
         return permission_current and latest==program
 
+    def _arm_reading_ready(self,actual):
+        return (packet_native_ready(actual) if self.strategy=="native"
+                else packet_thermal_ready(actual))
+
     async def arm_automatic(self,actor):
         """Internal acceptance path only; never invoked by HA services yet."""
         async with self.lock:
@@ -405,7 +413,7 @@ class ControllerRuntime:
                         or await self.journal.pending()):
                     return False
                 actual=await asyncio.wait_for(self.transport.read(),15)
-                if not valid(actual,before) or not packet_thermal_ready(actual) or actual.target!=before:
+                if not valid(actual,before) or not self._arm_reading_ready(actual) or actual.target!=before:
                     return False
                 if not await self.gate.arm(actor):
                     return False
@@ -416,7 +424,7 @@ class ControllerRuntime:
                         or not self._authority_current(actor,source)
                         or not p.usable(self.clock()) or not self._program_current(p)
                         or not valid(actual,before)
-                        or not packet_thermal_ready(actual) or actual.target!=before):
+                        or not self._arm_reading_ready(actual) or actual.target!=before):
                     self._revoke_automatic()
                     return False
                 self.automatic_baseline=before
@@ -481,6 +489,8 @@ class ControllerRuntime:
                     return Result("awaiting_observation")
                 if p.requires_thermal and not packet_thermal_ready(actual):
                     return await self._stop_automatic(Result("automatic_source_unverified"),generation)
+                if p.requires_native and not packet_native_ready(actual):
+                    return await self._stop_automatic(Result("automatic_source_unverified"),generation)
                 if self.closed or generation!=self.generation:
                     return Result("authorization_changed")
                 self.automatic_program=p
@@ -488,7 +498,7 @@ class ControllerRuntime:
                 self._program_withdrawn=False
                 result=await self.supervised.actuator.apply(
                     Decision(p.target,p.reason,True),expected_before=p.before,
-                    require_thermal=p.requires_thermal)
+                    require_thermal=p.requires_thermal,require_native=p.requires_native)
                 if result.status in ("acknowledged","already_set"):
                     authorized=not self.closed and generation==self.generation
                     self._record_demand(result.operation,p.target,authorized=authorized,
@@ -500,7 +510,7 @@ class ControllerRuntime:
                         return Result("awaiting_observation",result.operation)
                     if self.supervised.actuator.faulted:
                         self.demand_state="uncertain"
-                    if result.status in ("authorization_changed","physical_thermal_unverified"):
+                    if result.status in ("authorization_changed","physical_thermal_unverified","physical_native_unverified"):
                         return await self._stop_automatic(result,generation)
                     self._revoke_automatic()
                 return result

@@ -32,7 +32,7 @@ from .policy import Context, decide
 from .shadow_control import shadow,ShadowStability
 from .native_schedule import NativeSchedule,legacy_target,compare_legacy
 from hashlib import sha256
-from .target_program import build_program,TargetProgram
+from .target_program import build_program,build_native_program,TargetProgram
 from .observation_cycle import ObservationCycle
 from .economic_blocks import EconomicBlocks
 from .pulse_shadow import PulseShadow
@@ -704,16 +704,25 @@ class Observer(DataUpdateCoordinator):
             self.previously_occupied=True
         elif activity == Activity.POSSIBLY_FINISHED:
             self.previously_occupied=False
-        program,program_status=build_program(hypothetical,physical,
-            source=config["thermostat"],observed=program_observed,now=monotonic(),
+        selected=active or session
+        program_args=dict(source=config["thermostat"],observed=program_observed,now=monotonic(),
             schedule_revision=program_schedule_revision,session_revision=session_state.revision,
-            booking=(active or session).id if active or session else None,
-            active_target=active.target if active else None,advice=advice)
+            booking=selected.id if selected else None)
+        native_program,native_status=build_native_program(native,physical,**program_args,
+            booking_target=selected.target if selected else None)
+        strategy=options.get("control_strategy","optimized")
+        if strategy=="native":
+            program,program_status=native_program,native_status
+        elif strategy=="optimized":
+            program,program_status=build_program(hypothetical,physical,**program_args,
+                active_target=active.target if active else None,advice=advice)
+        else:
+            program,program_status=None,"invalid_strategy"
         self.target_program=program
         if program is not None and not self._target_program_inputs_current(program):
             self.target_program=None
             program_status="configuration_changed"
-        return {**physical,**cooling,**benchmark,**native_timing,"native_schedule_target":native.target,"native_schedule_reason":native.reason,"native_schedule_comparison":native.comparison,"forecast_basis":forecast_basis,"target_program_status":program_status,"scheduled_pulse_shadow":"active" if scheduled_pulse else "inactive","gesture_observation":gesture_status,**self.hysteresis.summary(),**self.validator.summary(),**audit,**commissioning,"integration_version":VERSION,"expected_card_version":VERSION,"shadow_target":hypothetical.target,"shadow_reason":hypothetical.reason,"shadow_comparison":hypothetical.comparison,"forecast_blocking_reason":blocking_reason,"stored_calibration_count":len(self.calibration.episodes),"calibration_profile":profile,"event_feed_status":feed.status,"confirmed_event_count":len(feed.events),"usage_count":usage_summary["count"],"usage_total_minutes":usage_summary["minutes"],"usage_advice":usage.status,"observed_minutes":usage.duration_minutes,"lid_warning":"check_lid" if usage.lid_warning else "none","extension_until":usage.extension_until,"observed_at":now,"session_revision":session_state.revision,"session_status":"paused" if session_state.paused else "active" if active else "scheduled" if session else "idle","cheap_rate":cheap,"standard_rate":standard,"power_down":grid.power_down,"outage":grid.outage,"rate_source":rate_source,"tariff_status":display_advice["status"],"forecast_method":display_advice.get("method"),"forecast_maintenance":display_advice.get("maintenance_forecast"),"forecast_timeline":display_advice.get("timeline",[]),"forecast_cost":display_advice["cost"],"forecast_heat_start":display_advice["heat_start"],"policy_target":decision.target,"policy_reason":decision.reason,"loss":model["loss"],"gain":model["gain"],"cooling_count":model["cooling_count"],"heating_count":model["heating_count"],"activity":activity.value,"usage_profile":observed_profile(signals).value,
+        return {**physical,**cooling,**benchmark,**native_timing,"control_strategy":strategy,"native_program_status":native_status,"native_schedule_target":native.target,"native_schedule_reason":native.reason,"native_schedule_comparison":native.comparison,"forecast_basis":forecast_basis,"target_program_status":program_status,"scheduled_pulse_shadow":"active" if scheduled_pulse else "inactive","gesture_observation":gesture_status,**self.hysteresis.summary(),**self.validator.summary(),**audit,**commissioning,"integration_version":VERSION,"expected_card_version":VERSION,"shadow_target":hypothetical.target,"shadow_reason":hypothetical.reason,"shadow_comparison":hypothetical.comparison,"forecast_blocking_reason":blocking_reason,"stored_calibration_count":len(self.calibration.episodes),"calibration_profile":profile,"event_feed_status":feed.status,"confirmed_event_count":len(feed.events),"usage_count":usage_summary["count"],"usage_total_minutes":usage_summary["minutes"],"usage_advice":usage.status,"observed_minutes":usage.duration_minutes,"lid_warning":"check_lid" if usage.lid_warning else "none","extension_until":usage.extension_until,"observed_at":now,"session_revision":session_state.revision,"session_status":"paused" if session_state.paused else "active" if active else "scheduled" if session else "idle","cheap_rate":cheap,"standard_rate":standard,"power_down":grid.power_down,"outage":grid.outage,"rate_source":rate_source,"tariff_status":display_advice["status"],"forecast_method":display_advice.get("method"),"forecast_maintenance":display_advice.get("maintenance_forecast"),"forecast_timeline":display_advice.get("timeline",[]),"forecast_cost":display_advice["cost"],"forecast_heat_start":display_advice["heat_start"],"policy_target":decision.target,"policy_reason":decision.reason,"loss":model["loss"],"gain":model["gain"],"cooling_count":model["cooling_count"],"heating_count":model["heating_count"],"activity":activity.value,"usage_profile":observed_profile(signals).value,
                 "lid":signals.lid,"water":reported_water,"requested":requested,"outside":ambient,
                 "heating":heating,
                 "next_session":session.start if session else None,

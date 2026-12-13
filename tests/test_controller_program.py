@@ -19,13 +19,15 @@ class Transport:
         self.heating=False
         self.thermal_supported=True
         self.thermal_requirements=[]
+        self.native_requirements=[]
     async def read(self):
         return Reading(self.target,26.5,40,.5,True,True,True,"Off","Off","ready",
                        self.water,self.heating,self.thermal_supported)
-    async def set_temperature(self,target,*,expected_before=None,require_thermal=False):
+    async def set_temperature(self,target,*,expected_before=None,require_thermal=False,require_native=False):
         if expected_before!=self.target:
             raise AssertionError("Expected physical baseline")
         self.thermal_requirements.append(require_thermal)
+        self.native_requirements.append(require_native)
         self.sent.append(target)
         self.target=target
     async def wait_readback(self,operation,target):
@@ -464,3 +466,22 @@ class RuntimeProgramTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.runtime.automatic_baseline)
         self.assertEqual(self.runtime.demand_status()["state"],"review_required")
         self.assertFalse(self.runtime.demand_status()["cleanup_authorized"])
+
+    async def test_native_strategy_can_arm_and_send_without_numeric_water(self):
+        self.runtime.strategy="native"
+        self.program=replace(self.program,strategy="native")
+        self.transport.water=None
+        await self.armed()
+        self.assertEqual((await self.runtime.run_automatic()).status,"acknowledged")
+        self.assertEqual(self.transport.sent,[35.5,38.5])
+        self.assertEqual(self.transport.native_requirements,[False,True])
+        self.assertEqual(self.transport.thermal_requirements,[False,False])
+
+    async def test_native_requires_known_heater_and_matching_strategy(self):
+        await self.supervised()
+        self.runtime.strategy="native"
+        self.assertFalse(await self.runtime.arm_automatic("admin"))
+        self.program=replace(self.program,strategy="native")
+        self.transport.heating=None
+        self.assertFalse(await self.runtime.arm_automatic("admin"))
+        self.assertEqual(self.transport.sent,[35.5])

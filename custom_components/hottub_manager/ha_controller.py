@@ -109,6 +109,7 @@ class ControllerOwner:
                     "automatic_demand":demand,
                     "automatic_controller":{"running":running,"armed":bool(armed),
                         "enabled":self.automatic_enabled(),
+                        "strategy":self.entry.options.get("control_strategy","optimized"),
                         "supervised_pass_available":self.runtime is not None and self.runtime.supervised_pass is not None,
                         "last_outcome":self.automatic_outcome,
                         "last_cycle":getattr(getattr(self.automatic_driver,"last_result",None),"status",None)},
@@ -184,6 +185,7 @@ class ControllerOwner:
                 result=await supervised_evidence(self.hass,self.entry,transport,actor,
                                                  dt_util.now,grid_reader=self._grid_sample)
                 return result if enabled() else None
+            strategy=pinned_options.get("control_strategy","optimized")
             observer=getattr(self.entry,"runtime_data",None)
             program_reader=getattr(observer,"current_target_program",None)
             program_current=getattr(observer,"target_program_is_current",None)
@@ -194,9 +196,19 @@ class ControllerOwner:
                         and getattr(observer,"closed",True) is False)
             def review_ready():
                 data=getattr(observer,"data",None)
-                return (automatic_config_current() and getattr(observer,"last_update_success",False) is True
-                        and isinstance(data,dict) and data.get("commissioning_status")=="review_required"
-                        and callable(program_status) and program_status().status=="ready")
+                if (not automatic_config_current() or getattr(observer,"last_update_success",False) is not True
+                        or not isinstance(data,dict) or not callable(program_status)):
+                    return False
+                snapshot=program_status()
+                if snapshot.status!="ready":
+                    return False
+                if strategy=="native":
+                    program=snapshot.program
+                    # The basic native strategy does not use the advanced
+                    # forecast or thermal coefficients as write authority.
+                    return (program is not None and program.strategy=="native"
+                            and data.get("native_program_status")=="candidate")
+                return strategy=="optimized" and data.get("commissioning_status")=="review_required"
             def now():
                 from homeassistant.util import dt as dt_util
                 return dt_util.now()
@@ -208,7 +220,7 @@ class ControllerOwner:
             self.runtime=ControllerRuntime(transport,self.journal,gate,evidence,monotonic,
                 program_reader=program_reader,program_current=program_current,program_status=program_status,
                 automatic_current=authority.current,release_evidence=authority.release_evidence,
-                release_current=authority.release_current)
+                release_current=authority.release_current,strategy=strategy)
             self.automatic_authority=authority
             return self.runtime
 
