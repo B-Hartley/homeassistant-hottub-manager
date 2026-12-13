@@ -674,7 +674,7 @@ class OwnerTests(unittest.IsolatedAsyncioTestCase):
         fixture.transport.target=28
         fixture.states["climate.spa"].attributes["temperature"]=28
         fixture.program=replace(fixture.program,before=28,target=28,reason="standby",booking=None)
-        fixture.journal.acknowledged_record=AsyncMock(return_value={"source":"a"*64",
+        fixture.journal.acknowledged_record=AsyncMock(return_value={"source":"a"*64,
             "target":28,"operation":"standby"})
         self.owner.restart_review.async_load.return_value=receipt
         sent=list(fixture.transport.sent)
