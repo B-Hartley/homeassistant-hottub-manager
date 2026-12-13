@@ -30,7 +30,7 @@ from .octopus_rates import read_octopus,repeating_rates
 from .event_inputs import read_events,active_down,control_events,Feed
 from .policy import Context, decide
 from .shadow_control import shadow,ShadowStability
-from .native_schedule import NativeSchedule,legacy_target,compare_legacy,timing_water
+from .native_schedule import NativeSchedule,legacy_source,legacy_target,compare_legacy,timing_water
 from .session_readiness import SessionReadiness
 from .evening_comparison import compare_evening
 from hashlib import sha256
@@ -105,7 +105,7 @@ class Observer(DataUpdateCoordinator):
         self.shadow_audit=ShadowAuditStore(hass,entry.entry_id)
         benchmark=entry.options.get("legacy_target_entity")
         self.legacy_audit=(ShadowAuditStore(hass,entry.entry_id,suffix="legacy_comparison.full_target."+sha256(benchmark.encode()).hexdigest()[:16])
-                           if isinstance(benchmark,str) and benchmark.startswith("sensor.") else None)
+                           if legacy_source(benchmark) else None)
         self.shadow_stability=ShadowStability()
         self.economic_blocks=EconomicBlocks()
         self.pulse_shadow=PulseShadow()
