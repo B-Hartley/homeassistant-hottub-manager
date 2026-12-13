@@ -35,6 +35,8 @@ class AutomaticAuthority:
         self._grid=None
         self._grid_at=None
         self._heating_sample=False
+        self._physical_target=None
+        self._physical_at=None
 
     def revoke(self):
         self.generation+=1
@@ -45,6 +47,8 @@ class AutomaticAuthority:
         self._user=self._user_at=None
         self._grid=self._grid_at=None
         self._heating_sample=False
+        self._physical_target=None
+        self._physical_at=None
 
     @staticmethod
     def _admin(user,actor):
@@ -87,7 +91,14 @@ class AutomaticAuthority:
     def current(self,actor,source):
         """Synchronous final heating authority; no HA I/O or cached plan."""
         try:
+            age=self._age(self.clock(),self._physical_at)
+            state=self.hass.states.get(self.entity)
+            target=state.attributes.get("temperature") if state is not None else None
             return (self.release_current(actor,source) and self._heating_sample
+                    and age is not None and age<AUTH_SECONDS
+                    and state is not None and state.state not in ("unknown","unavailable")
+                    and type(target) in (float,int) and isfinite(target)
+                    and target==self._physical_target
                     and not grid_blockers(self.hass.states,self.entry.options,self.now(),
                                           grid_sample=self._aged_grid()))
         except Exception:
@@ -104,10 +115,13 @@ class AutomaticAuthority:
     async def _sample(self,actor,*,heating):
         """Refresh independent evidence, then expose it only if still current."""
         generation=self.generation
+        if actor!=self.actor:
+            return None
         self._clear_sample()
         if not self._base(actor,self.source):
             return None
         physical=None
+        physical_at=None
         grid=None
         grid_at=None
         if heating:
@@ -115,6 +129,7 @@ class AutomaticAuthority:
             raw=await self.grid_reader()
             grid_at=self.clock()
             grid=age_grid_sample(raw,started,grid_at)
+            physical_at=self.clock()
             physical=await self.transport.read()
         started=self.clock()
         user=await self.hass.auth.async_get_user(actor)
@@ -123,8 +138,12 @@ class AutomaticAuthority:
             return None
         self._user,self._user_at=user,started
         self._grid,self._grid_at=grid,grid_at
-        self._heating_sample=heating
         if heating:
+            if not self._agreement(physical):
+                return None
+            self._physical_target=physical.target
+            self._physical_at=physical_at
+            self._heating_sample=True
             return physical if self.current(actor,self.source) else None
         return self.release_current(actor,self.source)
 
