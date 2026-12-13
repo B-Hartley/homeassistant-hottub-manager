@@ -82,3 +82,11 @@ class TelemetryTests(unittest.TestCase):
         self.assertEqual(telemetry(data,True)["native_overnight_finish"],"2026-12-14T05:30:00+00:00")
         self.assertIsNone(telemetry(data,False)["native_overnight_finish"])
         self.assertIsNone(telemetry({"native_overnight_finish":"not a timestamp"},True)["native_overnight_finish"])
+
+    def test_evening_comparison_is_allowlisted_and_invalidated_on_failure(self):
+        data={"evening_comparison_status":"advisory","evening_cutoff":40,
+              "evening_saving":1.24,"evening_tariff_projected":True}
+        for key,value in data.items():
+            self.assertEqual(telemetry(data,True)[key],value)
+            self.assertIsNone(telemetry(data,False)[key])
+        self.assertIsNone(telemetry({"evening_saving":float("nan")},True)["evening_saving"])
