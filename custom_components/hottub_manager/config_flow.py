@@ -8,6 +8,7 @@ from . import DOMAIN
 from .activity_inputs import BINARY_FIELDS
 from .grid_inputs import BINDINGS
 from .source_config import source_config,preferences
+from .native_schedule import legacy_source
 from .writer_inventory import inventory_options
 from .ha_light_commissioning import lighting_options
 from .maintenance import KINDS,DEFAULT_INTERVALS,maintenance_options,options_from_form
@@ -89,7 +90,7 @@ class ScheduleOptions(config_entries.OptionsFlow):
                 except ValueError:
                     errors["base"]="invalid_maintenance"
                 benchmark=user_input.get("legacy_target_entity")
-                if benchmark and (not isinstance(benchmark,str) or not benchmark.startswith("sensor.")
+                if benchmark and (not legacy_source(benchmark)
                         or self.hass.states.get(benchmark) is None):
                     errors["legacy_target_entity"]="invalid_legacy_target"
                 try:
@@ -164,7 +165,7 @@ class ScheduleOptions(config_entries.OptionsFlow):
             vol.Optional("lid", **({"default":entry.options["activity_bindings"]["lid"]} if "lid" in entry.options.get("activity_bindings",{}) else {})):selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor")),
             **{vol.Optional(k,**({"default":entry.options[k]} if entry.options.get(k) else {})):selector.EntitySelector(selector.EntitySelectorConfig(domain=d)) for k,d in BINDINGS.items()},
             vol.Optional("legacy_target_entity",**({"default":entry.options["legacy_target_entity"]} if entry.options.get("legacy_target_entity") else {})):
-                selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor",device_class="temperature")),
+                selector.EntitySelector(selector.EntitySelectorConfig(domain=["sensor","input_number"])),
             vol.Optional("commissioning_writers",default=entry.options.get("commissioning_writers",[])):
                 selector.EntitySelector(selector.EntitySelectorConfig(domain=["automation","script"],multiple=True)),
             # Do not carry a prior attestation forward implicitly on options edits.

@@ -198,11 +198,16 @@ class NativeSchedule:
         }
 
 
+def legacy_source(entity):
+    """Only explicitly mapped sensor or numeric helper; never a thermostat."""
+    return isinstance(entity,str) and entity.startswith(("sensor.","input_number."))
+
+
 def legacy_target(states,entity):
     """Read the optional benchmark as Celsius, never assume it is a measurement."""
     if not entity:
         return None,"not_configured"
-    if not isinstance(entity,str) or not entity.startswith("sensor."):
+    if not legacy_source(entity):
         return None,"invalid_source"
     state=states.get(entity)
     if state is None or state.state in ("unknown","unavailable"):
