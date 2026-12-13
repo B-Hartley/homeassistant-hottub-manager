@@ -26,8 +26,16 @@ class RequestTests(unittest.TestCase):
         validate_automatic_request("start",{},True)
         validate_automatic_request("status",{},False)
         validate_automatic_request("cancel",{},False)
-        for command in ("status","start","cancel"):
+        for command in ("status","start","resume","cancel"):
             with self.assertRaises(ValueError):
                 validate_automatic_request(command,{"target":28},True)
         with self.assertRaises(ValueError):
             validate_automatic_request("prepare",{},True)
+
+    def test_resume_requires_confirmation_and_no_target_override(self):
+        for confirm in (False,None,1,"true"):
+            with self.assertRaises(ValueError):
+                validate_automatic_request("resume",{},confirm)
+        validate_automatic_request("resume",{},True)
+        with self.assertRaises(ValueError):
+            validate_automatic_request("resume",{"target":28},True)
