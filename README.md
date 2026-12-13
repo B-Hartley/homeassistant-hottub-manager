@@ -2,7 +2,7 @@
 
 A Home Assistant custom integration in development for booking hot-tub sessions and managing thermostat demand through **Spa Client**.
 
-**Status: development preview, 13 December 2026.** Normal operation remains observation-only. A separate, disabled-by-default administrator acceptance workflow now connects the automatic controller after an explicitly confirmed downward test, readiness review and verification of competing writers. It never arms on startup or reload. The automatic thermostat controller has not been physically commissioned. Current packaged preview: **0.1.0-dev.48**. See the [latest preview notes](docs/dev48-preview.md).
+**Status: development preview, 13 December 2026.** Normal operation remains observation-only. A separate, disabled-by-default administrator acceptance workflow now connects the automatic controller after an explicitly confirmed downward test, readiness review and verification of competing writers. It never arms on startup or reload. The automatic thermostat controller has not been physically commissioned. Current packaged preview: **0.1.0-dev.49**. See the [latest preview notes](docs/dev49-preview.md).
 
 Start with the [current implementation status](docs/development-status.md), [8 December bug review](docs/design-review-2026-12-08.md) and [first-release scope](docs/design-review-2026-12-05.md). They distinguish connected behavior, test evidence and remaining release blockers. Older preview notes describe intermediate milestones and are not a cumulative list of completed features.
 

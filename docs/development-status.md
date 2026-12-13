@@ -140,3 +140,7 @@ Five-second local cache sampling shares the water qualification and advisory coo
 ## dev.48 native schedule and independent legacy comparison
 
 A read-only native thermostat ramp is evaluated independently of the optimized forecast and optional legacy target sensor. Both raw and rounded legacy targets, signed differences, and a separate source-specific 24-hour comparison audit are available in the card. No new writer is enabled. See [dev.48 preview notes](dev48-preview.md).
+
+## dev.49 native thermostat acceptance
+
+The selectable native strategy now uses full booked targets, conservative timing, booking-scoped commitment, and the shared explicitly commissioned actuator. A confirmed planned Power Down may pause a verified owned target and resume the current booking after clearance; unknown or lost grid evidence does not authorize resume. Native scheduling compares UTC instants across repeated clock hours. The optimized strategy remains the default. See [dev.49 preview notes](dev49-preview.md) for handover and rollback requirements. No automatic startup or physical commissioning is included.
