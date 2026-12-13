@@ -10,7 +10,8 @@ from .policy import Decision
 from .target_program import TargetProgram,MAX_AGE
 from .observation_cycle import ProgramSnapshot
 from .demand_release import ReleaseClaim,ReleaseEvidence,RELEASE_SECONDS
-from .supervised_test import SupervisedTest
+from .supervised_test import SupervisedTest,Evidence as SupervisedEvidence
+from .restart_review import standby_acknowledgement
 
 @dataclass(frozen=True)
 class AcknowledgedDemand:
@@ -56,6 +57,7 @@ class ControllerRuntime:
         self.automatic_actor=None
         self.automatic_program=None
         self.supervised_pass=None
+        self.restart_pass=None
         self.acknowledged_demand=None
         self.demand_state="none"
         self.external_target=None
@@ -68,6 +70,7 @@ class ControllerRuntime:
         self.automatic_baseline=None
         self.automatic_actor=None
         self.supervised_pass=None
+        self.restart_pass=None
         self.refresh_deadline=None
         self.baseline_deadline=None
         self._withhold_demand()
@@ -434,13 +437,61 @@ class ControllerRuntime:
         return (packet_native_ready(actual) if self.strategy=="native"
                 else packet_thermal_ready(actual))
 
-    async def arm_automatic(self,actor):
-        """Internal acceptance path only; never invoked by HA services yet."""
+    @property
+    def acceptance_proof(self):
+        return self.supervised_pass or self.restart_pass
+
+    async def prepare_standby_reacceptance(self,actor):
+        """Explicit owner path after checking a separate stored review.
+
+        The prior physical test is not recreated. Require current supervised
+        safety evidence, fresh native standby, and a matching journal receipt.
+        This method neither sends a command nor arms the controller.
+        """
         async with self.lock:
-            if self.closed or self.supervised_pass is None or self.supervised_pass[0]!=actor:
+            if (self.closed or self.strategy!="native" or self.automatic_epoch is not None
+                    or self.supervised.actuator.faulted or not isinstance(actor,str) or not actor.strip()):
+                return False
+            self._revoke_automatic()
+            generation=self.generation
+            source=self._source_identity()
+            try:
+                await self.supervised.cancel()
+                if await self.journal.pending():
+                    return False
+                record=await self.journal.acknowledged_record()
+                if not standby_acknowledgement(record,source):
+                    return False
+                e=await self.evidence(actor)
+                if not isinstance(e,SupervisedEvidence) or not e.clear:
+                    return False
+                p=await self._program()
+                actual=await asyncio.wait_for(self.transport.read(),15)
+                if (self.closed or generation!=self.generation or source!=self._source_identity()
+                        or p is None or p.before!=28 or not self._program_current(p)
+                        or not p.usable(self.clock()) or not valid(actual,28)
+                        or actual.target!=28 or actual.step!=.5 or not packet_native_ready(actual)
+                        or await self.journal.pending()
+                        or await self.journal.acknowledged_record()!=record
+                        or self.closed or generation!=self.generation
+                        or source!=self._source_identity() or not self._program_current(p)):
+                    return False
+                self.restart_pass=(actor,28,record["operation"])
+                return True
+            except asyncio.CancelledError:
+                self._revoke_automatic()
+                raise
+            except Exception:
+                return False
+
+    async def arm_automatic(self,actor):
+        """Arm only an explicitly reviewed current acceptance proof."""
+        async with self.lock:
+            proof=self.acceptance_proof
+            if self.closed or proof is None or proof[0]!=actor:
                 return False
             generation=self.generation
-            before=self.supervised_pass[1]
+            before=proof[1]
             self.gate.disarm()
             self.automatic_epoch=None
             self.automatic_baseline=None
@@ -465,7 +516,7 @@ class ControllerRuntime:
                 latest=await self._program()
                 actual=await asyncio.wait_for(self.transport.read(),15)
                 if (self.closed or generation!=self.generation or latest!=p
-                        or self.gate.actor!=actor or self._source_identity()!=source
+                        or self.acceptance_proof!=proof or self.gate.actor!=actor or self._source_identity()!=source
                         or not self._authority_current(actor,source)
                         or not p.usable(self.clock()) or not self._program_current(p)
                         or not valid(actual,before)
@@ -477,7 +528,8 @@ class ControllerRuntime:
                 self.automatic_epoch=object()
                 self.release_reason=None
                 self.release_status=None
-                self._record_demand(self.supervised_pass[2],before,authorized=True)
+                self._record_demand(proof[2],before,authorized=True)
+                self.restart_pass=None
                 return True
             except asyncio.CancelledError:
                 self._revoke_automatic()
