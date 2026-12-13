@@ -425,7 +425,13 @@ class HotTubManagerCard extends HTMLElement {
           message="Standby release in progress: one time-limited attempt to return the managed target to 28.0 °C.";
           style="muted";
         }else if(demand.release_status==="acknowledged"&&demand.last_acknowledged_target===28&&demand.state==="standby"){
-          message="Standby release was confirmed at 28.0 °C. Automatic control remains disarmed.";
+          if(controller.state==="automatic_grid_paused"&&automatic?.armed===true&&automatic?.running===true){
+            message="Standby release was confirmed at 28.0 °C. Planned Power Down pause; the current schedule will be rechecked when clearance returns.";
+          }else if(automatic?.armed===true&&automatic?.running===true){
+            message="Standby release was confirmed at 28.0 °C. Automatic schedule remains armed.";
+          }else{
+            message="Standby release was confirmed at 28.0 °C. Automatic control remains disarmed.";
+          }
           style="muted";
         }else if(["authorization_changed","pre_transmission_rejected","physical_target_changed","physical_thermal_unverified","invalid_or_unavailable","read_failed","observation_or_inhibited"].includes(demand.release_status)){
           message="Standby release was withheld. Check the current thermostat before resuming.";
