@@ -175,3 +175,19 @@ class ServiceAuthorizationTests(unittest.IsolatedAsyncioTestCase):
         call.data={"entry_id":"manager","command":"execute_local","token":"permit","confirm":True}
         await self.handlers["supervised_test"](call)
         owner.supervised_action.assert_awaited_once_with("admin","execute_local",token="permit")
+
+    async def test_local_resume_requires_confirmed_exact_request(self):
+        owner=SimpleNamespace(start_automatic=AsyncMock(return_value={"status":"automatic_started"}))
+        self.lookup.return_value=SimpleNamespace(domain="hottub_manager",state="loaded",
+            runtime_data=SimpleNamespace(controller_owner=owner))
+        self.hass.auth.async_get_user.return_value=SimpleNamespace(is_admin=True,is_active=True)
+        handler=self.handlers["automatic_control"]
+        for data in ({"command":"resume_local"},{"command":"resume_local","confirm":False},
+                     {"command":"resume_local","confirm":True,"target":28}):
+            call=SimpleNamespace(context=SimpleNamespace(user_id="admin"),data={"entry_id":"manager",**data})
+            with self.assertRaises(RuntimeError):
+                await handler(call)
+        owner.start_automatic.assert_not_awaited()
+        call.data={"entry_id":"manager","command":"resume_local","confirm":True}
+        self.assertEqual(await handler(call),{"status":"automatic_started"})
+        owner.start_automatic.assert_awaited_once_with("admin",resume=True,locally_witnessed=True)
