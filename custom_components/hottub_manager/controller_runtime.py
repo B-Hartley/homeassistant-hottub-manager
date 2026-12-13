@@ -39,6 +39,7 @@ class ControllerRuntime:
         self.release_current=release_current
         self.automatic_current=automatic_current
         self.automatic_epoch=None
+        self._driver_epoch=None
         self._release_epoch=None
         self.release_claim=None
         self.release_reason=None
@@ -110,6 +111,18 @@ class ControllerRuntime:
         self.release_claim=None
         self.supervised.permit=None
         self._revoke_automatic()
+
+    def claim_automatic_driver(self,epoch):
+        """One driver per runtime, including while an older owner drains."""
+        if (self.closed or epoch is None or epoch is not self.automatic_epoch
+                or self._driver_epoch is not None):
+            return False
+        self._driver_epoch=epoch
+        return True
+
+    def release_automatic_driver(self,epoch):
+        if epoch is not None and self._driver_epoch is epoch:
+            self._driver_epoch=None
 
     def revoke_automatic_epoch(self,epoch):
         """Retire only the scheduler's own arm, including an in-flight release."""
