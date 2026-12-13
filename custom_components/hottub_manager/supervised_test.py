@@ -31,6 +31,7 @@ class Permit:
     before: float
     target: float
     expires: float
+    locally_witnessed: bool=False
 
 def downward_candidate(reading):
     """Describe the one permitted test setpoint; not permission to transmit."""
@@ -45,10 +46,11 @@ def downward_candidate(reading):
     return target
 
 class SupervisedTest:
-    def __init__(self,transport,journal,evidence,clock):
+    def __init__(self,transport,journal,evidence,clock,*,local_evidence=None):
         self.transport=transport
         self.journal=journal
         self.evidence=evidence
+        self.local_evidence=local_evidence
         self.clock=clock
         self.lock=asyncio.Lock()
         self.permit=None
@@ -59,17 +61,21 @@ class SupervisedTest:
         p=self.executing
         if p is None or self.clock()>=p.expires or decision.target!=p.target:
             return False
-        e=await self.evidence(p.actor)
+        reader=self.local_evidence if p.locally_witnessed else self.evidence
+        e=await reader(p.actor) if reader is not None else None
         return isinstance(e,Evidence) and e.clear and self.clock()<p.expires
 
-    async def prepare(self,actor,target):
+    async def prepare(self,actor,target,*,locally_witnessed=False):
         async with self.lock:
             self.permit=None
             if not isinstance(actor,str) or not actor or type(target) not in (int,float) or not isfinite(target):
                 raise ValueError("Explicit actor and target required")
             if self.actuator.faulted or await self.journal.pending():
                 raise ValueError("Unresolved physical operation")
-            e=await self.evidence(actor)
+            if type(locally_witnessed) is not bool:
+                raise ValueError("Invalid supervision mode")
+            reader=self.local_evidence if locally_witnessed else self.evidence
+            e=await reader(actor) if reader is not None else None
             if not isinstance(e,Evidence) or not e.clear:
                 raise ValueError("Safety evidence incomplete")
             r=await asyncio.wait_for(self.transport.read(),15)
@@ -77,15 +83,17 @@ class SupervisedTest:
             candidate=downward_candidate(r)
             if candidate is None or abs(target-candidate)>1e-6:
                 raise ValueError("Test requires a half-degree downward adjustment")
-            self.permit=Permit(token_urlsafe(24),actor,r.target,target,self.clock()+60)
+            self.permit=Permit(token_urlsafe(24),actor,r.target,target,self.clock()+60,locally_witnessed)
             return self.permit
 
-    async def execute(self,actor,token):
+    async def execute(self,actor,token,*,locally_witnessed=False):
         async with self.lock:
             p=self.permit
             if p is None or not isinstance(token,str) or not token.isascii() or actor!=p.actor or not compare_digest(token,p.token):
                 return Result("invalid_permit")
             self.permit=None
+            if type(locally_witnessed) is not bool or locally_witnessed!=p.locally_witnessed:
+                return Result("invalid_permit")
             if self.clock()>=p.expires:
                 return Result("expired_permit")
             self.executing=p
