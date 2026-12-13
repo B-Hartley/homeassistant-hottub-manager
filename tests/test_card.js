@@ -413,7 +413,7 @@ test("estimated forecast is explicitly provisional and uses the lower estimate w
   assert.ok(texts.includes("Unavailable"));
   assert.ok(texts.includes("Estimated water"));
   assert.ok(texts.some(t=>t.includes("not measured")));
-  assert.ok(texts.includes("Forecast uses the lower cooling estimate for planning only; automatic temperature changes remain blocked."));
+  assert.ok(texts.includes("Forecast uses the lower cooling estimate for planning only; it does not authorize heating."));
   assert.ok(texts.includes("Predicted temperature and heating"));
   assert.ok(!texts.some(t=>t.includes("Water-dependent forecasts are withheld.")));
   assert.equal(requests.length,0);
