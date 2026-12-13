@@ -160,3 +160,7 @@ The first downward half-degree test can be prepared with `prepare_local` and exe
 ## dev.51 commissioning readiness
 
 Packages the evening-only advisory comparison and the explicitly witnessed downward native commissioning procedure. A separate read-only local test preview uses the same corroboration checks without claiming physical supervision or authorization. The original timestamped evidence requirements remain in force for automatic occupancy actions and the existing standby restart-resume path. See [dev.51 preview](dev51-preview.md).
+
+## dev.52 booking-start assessment and local standby reacceptance
+
+Adds a read-only latest booking assessment using only qualified physical packet water within five minutes either side of the booked start. The signed sample offset distinguishes a report before or after the booking; actual start temperature and controller attribution remain unproven. No sample is explicitly reported as unverified. Held water, model estimates and thermostat target are not temperature measurements. In-memory assessment resets on restart; ordinary HA sensor history may preserve prior observations. Also packages explicit `resume_local` after commissioned standby, subject to the same independent checks and local human observation. See [dev.52](dev52-preview.md).

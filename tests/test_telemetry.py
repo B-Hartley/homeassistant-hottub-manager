@@ -90,3 +90,17 @@ class TelemetryTests(unittest.TestCase):
             self.assertEqual(telemetry(data,True)[key],value)
             self.assertIsNone(telemetry(data,False)[key])
         self.assertIsNone(telemetry({"evening_saving":float("nan")},True)["evening_saving"])
+
+    def test_booking_assessment_is_qualified_history_not_a_live_temperature(self):
+        data={"session_readiness_status":"sample_after_start",
+              "session_readiness_start":datetime(2026,12,14,6,tzinfo=timezone.utc),
+              "session_readiness_sample_at":datetime(2026,12,14,6,1,tzinfo=timezone.utc),
+              "session_readiness_water":38,"session_readiness_target":38.5,
+              "session_readiness_shortfall":.5,"session_readiness_offset_seconds":60}
+        r=telemetry(data,True)
+        self.assertEqual(r["session_readiness_start"],"2026-12-14T06:00:00+00:00")
+        self.assertEqual(r["session_readiness_sample_at"],"2026-12-14T06:01:00+00:00")
+        self.assertEqual(r["session_readiness_water"],38)
+        self.assertEqual(r["session_readiness_shortfall"],.5)
+        for key in data:
+            self.assertIsNone(telemetry(data,False)[key])
