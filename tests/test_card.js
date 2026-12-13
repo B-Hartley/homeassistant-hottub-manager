@@ -612,3 +612,14 @@ test("local commissioning preview distinguishes witnessed readiness from authori
   assert.ok(texts.some(t=>t.includes("prepare_local and execute_local")));
   assert.equal(requests.length,0);
 });
+
+test("booking readiness distinguishes a later qualified report from readiness at start",()=>{
+  const {card,requests}=createCard({telemetry:{available:true,observed_at:new Date().toISOString(),
+    session_readiness_status:"sample_after_start",session_readiness_start:"2026-12-14T06:00:00+00:00",
+    session_readiness_water:38,session_readiness_target:38.5,
+    session_readiness_offset_seconds:60,session_readiness_shortfall:.5}});
+  const texts=descendants(card.shadowRoot).map(n=>n.textContent);
+  assert.ok(texts.some(t=>t.includes("Qualified water report: 38")&&t.includes("after start")));
+  assert.ok(texts.some(t=>t.includes("not a guarantee of exact start-time temperature")));
+  assert.equal(requests.length,0);
+});
