@@ -256,6 +256,8 @@ class AuthorityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.runtime.run_automatic()).status,"acknowledged")
         self.assertIs(self.runtime.automatic_epoch,epoch)
         self.assertEqual(self.transport.sent,[35.5,38.5,28,38.5])
+        self.assertIsNone(self.runtime.release_status)
+        self.assertIsNone(self.runtime.release_reason)
 
     async def test_cancelled_booking_does_not_resume_old_target(self):
         await self.native_heated()
