@@ -1,5 +1,5 @@
 /* Hot Tub Manager advisory Lovelace card. No physical thermostat calls. */
-const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.50";
+const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.51";
 class HotTubManagerCard extends HTMLElement {
   constructor() {
     super();
@@ -471,6 +471,14 @@ class HotTubManagerCard extends HTMLElement {
       if(preview){
         this.node("small",preview.candidate_available===true&&Number.isFinite(preview.target)&&Number.isFinite(preview.before)?"Possible supervised test: "+fmt(preview.before," °C")+" to "+fmt(preview.target," °C")+" (not authorized)":preview.candidate_reason==="at_standby"?"At 28 °C standby. Wait for a normal heating session to raise the setpoint before the downward test.":"No eligible downward half-degree test setpoint",section,"muted");
         this.node("small","Test prerequisites: "+(preview.evidence_clear===true?"evidence currently clear":"blocked")+" · "+(preview.enabled===true?"option enabled":"option disabled"),section,"muted");
+      }
+      const local=controller.diagnostics?.local_test_preview;
+      if(local?.supported===true){
+        this.node("small","Local commissioning: "+(local.checks_clear_if_witnessed===true?"remaining evidence clear if witnessed in person":"additional checks blocked")+" · "+(local.candidate_available===true?"downward candidate available":"no downward candidate")+" · "+(local.enabled===true?"option enabled":"option disabled"),section,"muted");
+        for(const [key,issues] of Object.entries(local.blockers||{})){
+          if(Array.isArray(issues)&&issues.length)this.node("small","Local test "+key+": "+issues.join("; "),section,"error");
+        }
+        this.node("small","Only while beside the empty tub with the lid closed: use supervised_test prepare_local and execute_local, confirming each action. This preview is not permission to heat.",section,"muted");
       }
       this.node("small","Diagnostic checks do not grant permission to control the spa.",section,"muted");
     }

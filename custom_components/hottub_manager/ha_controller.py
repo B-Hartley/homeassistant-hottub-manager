@@ -148,6 +148,9 @@ class ControllerOwner:
                     report["all_checks_clear"]=False
                     report["test_preview"]["evidence_clear"]=False
                     report["test_preview"]["enabled"]=False
+                    report["local_test_preview"]["checks_clear_if_witnessed"]=False
+                    report["local_test_preview"]["enabled"]=False
+                    report["local_test_preview"]["blockers"]["controller"]=["Controller closed"]
                 return report
             except Exception:
                 return {"checks":{"controller":["Diagnostic evidence unavailable"]},

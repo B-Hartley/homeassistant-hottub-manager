@@ -603,3 +603,12 @@ test("evening comparison distinguishes extra overnight heat from current native 
   assert.ok(texts.some(t=>t.includes("includes projected rates")));
   assert.equal(requests.length,0);
 });
+
+test("local commissioning preview distinguishes witnessed readiness from authority",()=>{
+  const {card,requests}=createCard({controller:{state:"disarmed",diagnostics:{
+    local_test_preview:{supported:true,checks_clear_if_witnessed:true,candidate_available:true,enabled:false,authorization:false}}}});
+  const texts=descendants(card.shadowRoot).map(n=>n.textContent);
+  assert.ok(texts.some(t=>t.includes("remaining evidence clear if witnessed in person")));
+  assert.ok(texts.some(t=>t.includes("prepare_local and execute_local")));
+  assert.equal(requests.length,0);
+});

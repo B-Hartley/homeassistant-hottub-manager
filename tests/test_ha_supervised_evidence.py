@@ -241,3 +241,31 @@ class EvidenceTests(unittest.IsolatedAsyncioTestCase):
         self.transport.read.return_value=replace(self.transport.read.return_value,pump1="Off")
         self.options["control_strategy"]="optimized"
         self.assertFalse((await local()).clear)
+
+    async def test_local_preview_is_advisory_and_keeps_other_checks(self):
+        self.options["control_strategy"]="native"
+        self.options["supervised_test_enabled"]=True
+        for key in ("binary_sensor.people","sensor.lid"):
+            self.states[key].attributes={}
+        physical=self.transport.read.return_value
+        evidence,report=evidence_report(self.states,self.options,"climate.spa",physical,True,self.now)
+        self.assertFalse(evidence.clear)
+        preview=report["local_test_preview"]
+        self.assertTrue(preview["supported"])
+        self.assertTrue(preview["checks_clear_if_witnessed"])
+        self.assertTrue(preview["candidate_available"])
+        self.assertTrue(preview["enabled"])
+        self.assertTrue(preview["requires_local_confirmation"])
+        self.assertFalse(preview["authorization"])
+        self.assertEqual(preview["blockers"],{})
+        self.states["automation.writer"].state="on"
+        _,report=evidence_report(self.states,self.options,"climate.spa",physical,True,self.now)
+        self.assertFalse(report["local_test_preview"]["checks_clear_if_witnessed"])
+        self.assertIn("writers",report["local_test_preview"]["blockers"])
+        self.states["automation.writer"].state="off"
+        self.options["lighting_test_enabled"]=True
+        _,report=evidence_report(self.states,self.options,"climate.spa",physical,True,self.now)
+        self.assertFalse(report["local_test_preview"]["enabled"])
+        self.options["control_strategy"]="optimized"
+        _,report=evidence_report(self.states,self.options,"climate.spa",physical,True,self.now)
+        self.assertFalse(report["local_test_preview"]["supported"])

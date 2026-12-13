@@ -75,6 +75,21 @@ def verified_grid_sample(sample,entity,options):
 def grid_clear(states,options,now):
     return not grid_blockers(states,options,now)
 
+def local_test_evidence(states,options,physical,evidence,sources):
+    """Evaluate corroboration only, not the administrator's local attestation."""
+    if options.get("control_strategy")!="native":
+        return evidence
+    signals=read_signals(states,options.get("activity_bindings",{}))
+    def eligible(key):
+        return (sources[key]["method"]=="source_timestamp"
+                and sources[key]["status"]=="missing_source_timestamp")
+    pumps=(physical is not None and physical.available is True and physical.fresh is True
+           and physical.celsius is True and physical.pump1=="Off" and physical.pump2=="Off")
+    return replace(evidence,
+        unoccupied=evidence.unoccupied or (eligible("people") and signals.people is False and pumps),
+        lid_closed=evidence.lid_closed or (eligible("lid") and signals.lid=="closed"))
+
+
 def evidence_report(states,options,entity,physical,admin,now,*,grid_sample=None):
     """Shared read-only explanation of the same conditions used for authorization."""
     bindings=options.get("activity_bindings",{})
@@ -117,7 +132,18 @@ def evidence_report(states,options,entity,physical,admin,now,*,grid_sample=None)
     target=downward_candidate(physical) if agreement else None
     test_reason=("available" if target is not None else "at_standby" if agreement
                  and physical.native_mode=="ready" and physical.target==28 else "unavailable")
+    local=local_test_evidence(states,options,physical,evidence,sources)
+    native=options.get("control_strategy")=="native"
+    local_blockers={key:issues for key,issues,clear in zip(checks,checks.values(),
+        (local.administrator,local.writers_suspended,local.grid_clear,
+         local.unoccupied,local.lid_closed,local.physical_agreement)) if not clear}
+    local_preview={"supported":native,"checks_clear_if_witnessed":native and local.clear,
+        "candidate_available":native and target is not None,
+        "enabled":options.get("supervised_test_enabled") is True and options.get("lighting_test_enabled") is not True,
+        "blockers":local_blockers if native else {},
+        "requires_local_confirmation":True,"authorization":False}
     return evidence,{"checks":checks,"all_checks_clear":evidence.clear,
+                     "local_test_preview":local_preview,
                      "physical_commands_enabled":False,"sources":sources,
                      "writer_inventory":inventory,
                      "test_preview":{"before":physical.target if target is not None else None,
@@ -148,20 +174,6 @@ async def supervised_evidence(hass,entry,transport,actor,now,*,grid_reader=None,
         physical=await transport.read()
         grid_sample=age_grid_sample(grid_sample,grid_started,monotonic())
         evidence,report=evidence_report(hass.states,entry.options,entity,physical,admin,now(),grid_sample=grid_sample)
-        # A local administrator can attest only the missing source-time
-        # evidence for a downward physical test. Require ordinary sensor
-        # agreement, both physical pumps off, and every other normal check.
-        # Never synthesize timestamps or replace bad configured atomic feeds.
-        if locally_witnessed is True and entry.options.get("control_strategy")=="native":
-            signals=read_signals(hass.states,entry.options.get("activity_bindings",{}))
-            sources=report["sources"]
-            eligible=lambda key: (sources[key]["method"]=="source_timestamp"
-                                 and sources[key]["status"]=="missing_source_timestamp")
-            pumps=(physical is not None and physical.available is True and physical.fresh is True
-                   and physical.celsius is True and physical.pump1=="Off" and physical.pump2=="Off")
-            evidence=replace(evidence,
-                unoccupied=evidence.unoccupied or (eligible("people") and signals.people is False and pumps),
-                lid_closed=evidence.lid_closed or (eligible("lid") and signals.lid=="closed"))
-        return evidence
+        return local_test_evidence(hass.states,entry.options,physical,evidence,report["sources"]) if locally_witnessed is True else evidence
     except Exception:
         return Evidence(False,False,False,False,False,False)
