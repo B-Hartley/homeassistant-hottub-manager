@@ -52,7 +52,8 @@ class WaterSampling:
                     return result(old_status,old_uncertain)
                 self.reset()
                 return result("inconsistent_packet",numeric)
-            if not 0<stamp-old_stamp<=MAX_GAP_SECONDS or seq<=old_seq or signature[3]!=old_signature[3]:
+            if (not 0<stamp-old_stamp<=MAX_GAP_SECONDS or seq<=old_seq
+                    or signature[3]!=old_signature[3] or signature[-1]!=old_signature[-1]):
                 self.reset()
                 previous=None
         previous_flow=previous is not None and previous[2][0]
@@ -75,6 +76,9 @@ class WaterSampling:
                 status,uncertain="flow_water_unknown",False
         else:
             self.flow_since=None
+            if not idle:
+                # Do not carry flow qualification across an unknown off state.
+                self.last_flow=None
             if not numeric:
                 status,uncertain="water_unknown",False
             elif (idle and not self.post_flow_used and self.last_flow is not None

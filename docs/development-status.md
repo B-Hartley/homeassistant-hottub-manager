@@ -1,6 +1,6 @@
 # Current implementation status
 
-Updated **13 December 2026** for the dev.46 explicitly opted-in automatic acceptance workflow. Current packaged preview: **0.1.0-dev.46**. The earlier [first-release scope](design-review-2026-12-05.md) remains the product boundary; its baseline findings are not a current feature inventory.
+Updated **13 December 2026** for the dev.46 explicitly opted-in automatic acceptance workflow. Current packaged preview: **0.1.0-dev.47**. The earlier [first-release scope](design-review-2026-12-05.md) remains the product boundary; its baseline findings are not a current feature inventory.
 
 **Normal operation remains observation-only with editable planning state. The administrator-only supervised test options and automatic thermostat acceptance opt-in are disabled by default. The optional Telegram planner replies only to explicitly authorized requests and is disabled by default. There is no automatic lighting writer.** An accepted booking, a feasible forecast or a passing diagnostic checklist does not authorize a physical command. Existing heating automations remain responsible for operation.
 
@@ -132,3 +132,7 @@ Queued thermostat and lighting requests now capture their owner's cancellation g
 ## dev.46 explicit automatic acceptance
 
 The HA owner now connects the independent authority adapter and epoch-bound scheduler behind a separate default-off opt-in and an administrator-only, explicitly confirmed start. Status is read-only. The same-runtime downward test, complete competing-writer review, current readiness and final-boundary physical/grid checks are still mandatory. Cancel revokes permission and drains without issuing a new thermostat target; it is not a request for standby. Nothing arms on reload. See [dev.46 preview notes](dev46-preview.md). This is not a completed physical handover. Prior sections describe historical milestones rather than the current interface.
+
+## dev.47 passive sampling
+
+Five-second local cache sampling shares the water qualification and advisory cooling estimator with the 30-second observation cycle. A settled natural circulation burst can supply one delayed changed numeric report. Idle repeated reports remain unqualified. A changed target, mode, missing source, unsettled new burst or unknown off-state breaks qualification. The higher cadence does not perform physical writes, authorize heating, promote switching candidates or persist extra training observations. See [dev.47 preview notes](dev47-preview.md).

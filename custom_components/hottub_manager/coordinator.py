@@ -84,6 +84,8 @@ class Observer(DataUpdateCoordinator):
         self._passive_unsubscribe=None
         self._passive_busy=False
         self._passive_polls=0
+        self._passive_model=None
+        self._passive_model_episodes=None
         self.telegram_planner=None
         self.telegram_setup_status="disabled"
         self.loaded_runtime_options=runtime_options(entry.options)
@@ -177,7 +179,11 @@ class Observer(DataUpdateCoordinator):
                 physical=observe(frame,packet_now,target)
                 signals=read_signals(self.hass.states,self.entry.options.get('activity_bindings',{}))
                 ambient=outside_temperature(self.hass.states,config.get('outside'))
-                self._water_evidence(frame,physical,packet_now,signals,ambient,self.calibration.model())
+                # Calibration replaces the episode list after a completed save.
+                if self._passive_model_episodes is not self.calibration.episodes:
+                    self._passive_model=self.calibration.model()
+                    self._passive_model_episodes=self.calibration.episodes
+                self._water_evidence(frame,physical,packet_now,signals,ambient,self._passive_model)
                 self._passive_polls+=1
         except Exception:
             # Optional read-only sampling must not interrupt the main observer.
@@ -395,6 +401,8 @@ class Observer(DataUpdateCoordinator):
         # timer tick must never make this refresh process an older frame twice.
         signals=read_signals(self.hass.states,self.entry.options.get("activity_bindings",{}))
         prior_model=self.calibration.model()
+        self._passive_model=prior_model
+        self._passive_model_episodes=self.calibration.episodes
         cooling=self._water_evidence(frame,physical,packet_now,signals,ambient,prior_model)
         physical['spa_passive_polls']=self._passive_polls
         now=dt_util.now()

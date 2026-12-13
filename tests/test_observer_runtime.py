@@ -933,3 +933,15 @@ class ObserverRuntimeTests(unittest.IsolatedAsyncioTestCase):
         await self.observer._sample_passively(None)
         self.assertEqual(self.observer._passive_polls,0)
         self.hass.services.async_call.assert_not_awaited()
+
+    async def test_passive_sampler_does_not_refit_unchanged_episode_list(self):
+        original=self.observer.calibration.model
+        from unittest.mock import Mock
+        self.observer.calibration.model=Mock(side_effect=original)
+        await self.observer._sample_passively(None)
+        await self.observer._sample_passively(None)
+        self.observer.calibration.model.assert_called_once()
+        self.observer.calibration.episodes=list(self.observer.calibration.episodes)
+        await self.observer._sample_passively(None)
+        self.assertEqual(self.observer.calibration.model.call_count,2)
+        self.hass.services.async_call.assert_not_awaited()
