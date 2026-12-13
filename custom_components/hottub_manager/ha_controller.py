@@ -100,8 +100,10 @@ class ControllerOwner:
                    and self.automatic_authority is not None and self.automatic_authority.reviewed)
             releasing=(running and not faulted and self.automatic_enabled() and demand is not None
                        and demand["release_in_progress"] is True)
+            last_cycle=getattr(getattr(self.automatic_driver,"last_result",None),"status",None)
             state=("recovery_required" if faulted or (pending and not running)
-                   else "automatic_releasing" if releasing else "automatic_armed" if armed
+                   else "automatic_releasing" if releasing else "automatic_grid_paused" if armed and last_cycle=="grid_paused"
+                   else "automatic_armed" if armed
                    else "automatic_draining" if running else "disarmed")
             return {"state":state,
                     "physical_commands_enabled":bool(armed or releasing),
@@ -112,7 +114,7 @@ class ControllerOwner:
                         "strategy":self.entry.options.get("control_strategy","optimized"),
                         "supervised_pass_available":self.runtime is not None and self.runtime.supervised_pass is not None,
                         "last_outcome":self.automatic_outcome,
-                        "last_cycle":getattr(getattr(self.automatic_driver,"last_result",None),"status",None)},
+                        "last_cycle":last_cycle},
                     "supervised_test_enabled":self.test_enabled()}
 
     async def diagnostics(self,actor,now):
@@ -214,13 +216,15 @@ class ControllerOwner:
                 return dt_util.now()
             authority=AutomaticAuthority(self.hass,self.entry,transport,entity,monotonic,now,self._grid_sample,
                 configuration_current=automatic_config_current,review_ready=review_ready,
-                proof_reader=lambda:self.runtime.supervised_pass if self.runtime is not None else None)
+                proof_reader=lambda:self.runtime.supervised_pass if self.runtime is not None else None,
+                allow_planned_pause=strategy=="native")
             gate=CommissioningGate(Store(self.hass,1,
                 f"hottub_manager.{self.entry.entry_id}.commissioning"),entity,monotonic,authority.evidence)
             self.runtime=ControllerRuntime(transport,self.journal,gate,evidence,monotonic,
                 program_reader=program_reader,program_current=program_current,program_status=program_status,
                 automatic_current=authority.current,release_evidence=authority.release_evidence,
-                release_current=authority.release_current,strategy=strategy)
+                release_current=authority.release_current,strategy=strategy,
+                planned_pause_current=authority.pause_current)
             self.automatic_authority=authority
             return self.runtime
 

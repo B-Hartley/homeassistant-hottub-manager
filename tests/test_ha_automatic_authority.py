@@ -231,3 +231,82 @@ class AuthorityTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(await self.authority.review("admin"))
                 self.assertFalse(self.authority.release_current("admin",self.source))
                 self.assertEqual(self.transport.sent,[35.5])
+
+    async def native_heated(self):
+        self.runtime.strategy="native"
+        self.authority.allow_planned_pause=True
+        self.runtime.planned_pause_current=self.authority.pause_current
+        self.program=replace(self.program,strategy="native")
+        await self.heated()
+
+    async def test_known_power_down_pauses_once_and_resumes_current_full_target(self):
+        await self.native_heated()
+        epoch=self.runtime.automatic_epoch
+        self.states["binary_sensor.down"].state="on"
+        self.assertEqual((await self.runtime.run_automatic()).status,"grid_paused")
+        self.assertIs(self.runtime.automatic_epoch,epoch)
+        self.assertEqual(self.runtime.automatic_baseline,28)
+        self.assertEqual(self.transport.sent,[35.5,38.5,28])
+        self.assertEqual((await self.runtime.run_automatic()).status,"grid_paused")
+        self.assertFalse(self.authority.current("admin",self.source))
+        self.assertTrue(self.authority.pause_current("admin",self.source))
+        self.assertEqual(self.transport.sent,[35.5,38.5,28])
+        self.program=replace(self.program,before=28)
+        self.states["binary_sensor.down"].state="off"
+        self.assertEqual((await self.runtime.run_automatic()).status,"acknowledged")
+        self.assertIs(self.runtime.automatic_epoch,epoch)
+        self.assertEqual(self.transport.sent,[35.5,38.5,28,38.5])
+
+    async def test_cancelled_booking_does_not_resume_old_target(self):
+        await self.native_heated()
+        self.states["binary_sensor.down"].state="on"
+        self.assertEqual((await self.runtime.run_automatic()).status,"grid_paused")
+        self.program=replace(self.program,before=28,target=28,reason="standby",booking=None)
+        self.states["binary_sensor.down"].state="off"
+        self.assertEqual((await self.runtime.run_automatic()).status,"already_set")
+        self.assertEqual(self.transport.sent,[35.5,38.5,28])
+
+    async def test_unknown_or_outage_while_paused_disarms_without_resume(self):
+        for key,value in (("binary_sensor.down","unavailable"),("binary_sensor.outage","on")):
+            with self.subTest(key=key):
+                self.setUp()
+                await self.native_heated()
+                self.states["binary_sensor.down"].state="on"
+                self.assertEqual((await self.runtime.run_automatic()).status,"grid_paused")
+                self.states[key].state=value
+                self.assertEqual((await self.runtime.run_automatic()).status,"authorization_changed")
+                self.assertIsNone(self.runtime.automatic_epoch)
+                self.states["binary_sensor.down"].state=self.states["binary_sensor.outage"].state="off"
+                self.assertEqual((await self.runtime.run_automatic()).status,"automatic_disarmed")
+                self.assertEqual(self.transport.sent,[35.5,38.5,28])
+
+    async def test_planned_pause_detects_external_override_and_never_rewrites(self):
+        await self.native_heated()
+        self.states["binary_sensor.down"].state="on"
+        self.assertEqual((await self.runtime.run_automatic()).status,"grid_paused")
+        self.transport.target=37
+        self.states["climate.spa"].attributes["temperature"]=37
+        self.assertEqual((await self.runtime.run_automatic()).status,"external_target_changed")
+        self.assertIsNone(self.runtime.automatic_epoch)
+        self.assertEqual(self.transport.sent,[35.5,38.5,28])
+
+    async def test_planned_pause_failed_release_disarms_and_is_not_retried(self):
+        await self.native_heated()
+        self.states["binary_sensor.down"].state="on"
+        send=self.transport.set_temperature
+        async def revoked(target,**kwargs):
+            self.user.is_admin=False
+            await send(target,**kwargs)
+        self.transport.set_temperature=revoked
+        self.assertEqual((await self.runtime.run_automatic()).status,"demand_release_withheld")
+        self.assertIsNone(self.runtime.automatic_epoch)
+        self.assertEqual((await self.runtime.run_automatic()).status,"automatic_disarmed")
+        self.assertEqual(self.transport.sent,[35.5,38.5])
+
+    async def test_grid_pause_cannot_grant_initial_review(self):
+        self.authority.allow_planned_pause=True
+        await self.supervised()
+        self.states["binary_sensor.down"].state="on"
+        self.assertFalse(await self.authority.review("admin"))
+        self.assertFalse(self.authority.pause_current("admin",self.source))
+        self.assertFalse(await self.runtime.arm_automatic("admin"))

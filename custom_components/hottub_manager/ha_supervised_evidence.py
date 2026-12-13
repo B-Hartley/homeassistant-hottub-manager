@@ -21,7 +21,7 @@ def writer_blockers(states,options):
 def writers_suspended(states,options):
     return not writer_blockers(states,options)
 
-def grid_blockers(states,options,now,*,grid_sample=None):
+def grid_blockers(states,options,now,*,grid_sample=None,allow_planned_down=False):
     grid=read_grid(states,options)
     feed=read_events(states,options,now)
     blockers=[]
@@ -36,11 +36,21 @@ def grid_blockers(states,options,now,*,grid_sample=None):
             if reason!="fresh" and not (key=="outage_entity" and verified_grid_sample(grid_sample,entity,options)):
                 blockers.append(entity+": "+reason.replace("_"," "))
     if not (grid.power_down=="clear" or
+            (allow_planned_down and grid.power_down=="active") or
             (grid.power_down=="not_configured" and options.get("octopus_power_down_events") and feed.status=="fresh")):
         blockers.append("Power Down clearance not confirmed")
-    if active_down(Feed(control_events(feed.events),feed.status),now):
+    if not allow_planned_down and active_down(Feed(control_events(feed.events),feed.status),now):
         blockers.append("Power Down active or starting within five minutes")
     return blockers
+
+def planned_power_down(states,options,now,*,grid_sample=None):
+    """Known planned restraint, never an outage or an unknown grid/feed state."""
+    if grid_blockers(states,options,now,grid_sample=grid_sample,allow_planned_down=True):
+        return False
+    grid=read_grid(states,options)
+    feed=read_events(states,options,now)
+    return (grid.power_down=="active" or
+            active_down(Feed(control_events(feed.events),feed.status),now))
 
 def age_grid_sample(sample,started,finished):
     """Conservatively include all time since the direct query began."""

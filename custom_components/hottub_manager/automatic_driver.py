@@ -9,7 +9,7 @@ from math import isfinite
 
 from .actuator import Result
 
-CONTINUE=frozenset(("acknowledged","already_set","awaiting_observation"))
+CONTINUE=frozenset(("acknowledged","already_set","awaiting_observation","grid_paused"))
 POLL_SECONDS=5
 CYCLE_TIMEOUT=60
 
