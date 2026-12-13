@@ -2,11 +2,12 @@ import unittest
 from datetime import datetime,timedelta,timezone
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
-from custom_components.hottub_manager.native_schedule import NativeSchedule,native_proposal,legacy_target,compare_legacy,timing_water,heat_due
+from custom_components.hottub_manager.native_schedule import NativeSchedule,native_proposal,legacy_target,compare_legacy,timing_water,heat_due,schedule_due
 from custom_components.hottub_manager.schedule import Occurrence
 from custom_components.hottub_manager.grid_inputs import GridInputs
 from custom_components.hottub_manager.event_inputs import Feed
 from custom_components.hottub_manager.tariff_windows import Event
+from custom_components.hottub_manager.octopus_rates import Rate
 
 class NativeScheduleTests(unittest.TestCase):
     def setUp(self):
@@ -205,3 +206,64 @@ class NativeScheduleTests(unittest.TestCase):
         p,detail=planner.update(now,cooling={},**(self.args|{"physical":warm,"net_rate":2,"events":(down,)}))
         self.assertEqual(p.target,28)
         self.assertEqual(detail["native_schedule_start"],start-timedelta(hours=3,minutes=15))
+
+    def morning_case(self):
+        start=datetime(2026,12,14,6,tzinfo=timezone.utc)
+        session=Occurrence("morning",start,start+timedelta(minutes=30),38.5)
+        cutoff=start-timedelta(minutes=30)
+        begin=cutoff-timedelta(hours=6)
+        rates=tuple(Rate(begin+timedelta(minutes=30*i),begin+timedelta(minutes=30*(i+1)),.066 if i<12 else .35)
+                    for i in range(15))
+        return session,cutoff,rates
+
+    def test_morning_preheat_advances_to_verified_low_rate_end(self):
+        session,cutoff,rates=self.morning_case()
+        ordinary=heat_due(session,2,36.5)
+        due,finish=schedule_due(session,2,36.5,(),"Europe/London",.066,rates)
+        self.assertEqual(due,ordinary-timedelta(minutes=30))
+        self.assertEqual(finish,cutoff)
+        self.assertEqual(self.proposal(due,session=session,net_rate=2,timing=36.5,cheap_rate=.066,rates=rates).target,38.5)
+        self.assertEqual(self.proposal(due-timedelta(seconds=1),session=session,net_rate=2,timing=36.5,cheap_rate=.066,rates=rates).target,28)
+
+    def test_overnight_requires_coverage_and_dearer_booking_rate(self):
+        session,cutoff,rates=self.morning_case()
+        ordinary=heat_due(session,2,36.5)
+        for candidate_rates in ((),rates[:10]+rates[11:],rates[:12],
+                tuple(Rate(r.start,r.end,.066) for r in rates),
+                tuple(Rate(r.start,r.end,.35) if r.end==cutoff else r for r in rates)):
+            self.assertEqual(schedule_due(session,2,36.5,(),"Europe/London",.066,candidate_rates),(ordinary,None))
+        self.assertEqual(schedule_due(session,2,36.5,(),"Europe/London",None,rates),(ordinary,None))
+
+    def test_overnight_does_not_advance_evening_or_insufficient_night(self):
+        session,cutoff,rates=self.morning_case()
+        evening=Occurrence("evening",session.start+timedelta(hours=13),session.end+timedelta(hours=13),38.5)
+        self.assertEqual(schedule_due(evening,2,36.5,(),"Europe/London",.066,rates),
+                         (heat_due(evening,2,36.5),None))
+        self.assertEqual(schedule_due(session,1.5,28,(),"Europe/London",.066,rates),
+                         (heat_due(session,1.5,28),None))
+        self.assertEqual(schedule_due(session,2,39,(),"Europe/London",.066,rates),
+                         (heat_due(session,2,39),None))
+
+    def test_overnight_respects_confirmed_power_down_and_current_grid(self):
+        session,cutoff,rates=self.morning_case()
+        down=Event(cutoff-timedelta(hours=1),cutoff-timedelta(minutes=30),"down",True)
+        due,finish=schedule_due(session,2,36.5,(down,),"Europe/London",.066,rates)
+        self.assertEqual(due,cutoff-timedelta(hours=1,minutes=45))
+        self.assertEqual(finish,cutoff)
+        self.assertEqual(self.proposal(due,session=session,net_rate=2,timing=36.5,cheap_rate=.066,rates=rates,
+                                       events=(down,),event_down=True).target,28)
+
+    def test_overnight_deadline_is_latched_with_booking_commitment(self):
+        session,cutoff,rates=self.morning_case()
+        warm=self.physical|{"spa_physical_water":37,"spa_water_sampling":"flow_sample","spa_water_report_may_be_held":False}
+        planner=NativeSchedule()
+        args=self.args|{"session":session,"physical":warm,"net_rate":2,"cheap_rate":.066,"rates":rates}
+        due=cutoff-timedelta(hours=1,minutes=15)
+        p,detail=planner.update(due,cooling={},**args)
+        self.assertEqual(p.target,38.5)
+        self.assertEqual(detail["native_overnight_finish"],cutoff)
+        p,detail=planner.update(due+timedelta(minutes=1),cooling={},**(args|{"rates":()}))
+        self.assertEqual(p.target,38.5)
+        self.assertEqual(detail["native_overnight_finish"],cutoff)
+        p,detail=planner.update(due+timedelta(minutes=2),cooling={},**(args|{"paused":True}))
+        self.assertIsNone(detail["native_overnight_finish"])
