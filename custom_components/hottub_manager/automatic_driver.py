@@ -1,4 +1,4 @@
-"""Single, epoch-bound automatic loop; not registered or started by HA.
+"""Single, epoch-bound automatic loop owned by explicit HA acceptance.
 
 The driver owns timing, never authorization or device commands. Runtime
 remains the sole command path. A caller must explicitly arm and then run

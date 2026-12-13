@@ -1,7 +1,7 @@
 """HA ownership of explicitly opted-in single-command commissioning.
 
 Observation setup is independent of physical control availability. Automatic
-acceptance is internal only; no startup, service or diagnostics path starts it.
+acceptance requires a separate opt-in and explicit administrator start.
 """
 import asyncio
 from time import monotonic
@@ -40,6 +40,10 @@ class ControllerOwner:
     def test_enabled(self):
         return (not self.closed and self.entry.options.get("supervised_test_enabled") is True
                 and self.entry.options.get("lighting_test_enabled") is not True)
+
+    def automatic_enabled(self):
+        return (self.test_enabled()
+                and self.entry.options.get("automatic_acceptance_enabled") is True)
 
     async def _grid_sample(self):
         if self.entry.options.get("outage_inverted") is not True:
@@ -90,11 +94,22 @@ class ControllerOwner:
                 return {"state":"journal_unavailable","physical_commands_enabled":False}
             faulted=self.runtime is not None and self.runtime.supervised.actuator.faulted
             demand=self.runtime.demand_status() if self.runtime is not None else None
-            return {"state":"recovery_required" if pending or faulted else "disarmed",
-                    "physical_commands_enabled":False,
+            running=self._automatic_running()
+            armed=(running and not faulted and self.automatic_enabled() and self.runtime is not None
+                   and self.runtime.automatic_epoch is not None
+                   and self.automatic_authority is not None and self.automatic_authority.reviewed)
+            releasing=(running and not faulted and self.automatic_enabled() and demand is not None
+                       and demand["release_in_progress"] is True)
+            state=("recovery_required" if faulted or (pending and not running)
+                   else "automatic_releasing" if releasing else "automatic_armed" if armed
+                   else "automatic_draining" if running else "disarmed")
+            return {"state":state,
+                    "physical_commands_enabled":bool(armed or releasing),
                     "last_acknowledged_command":acknowledged,
                     "automatic_demand":demand,
-                    "automatic_controller":{"running":self._automatic_running(),
+                    "automatic_controller":{"running":running,"armed":bool(armed),
+                        "enabled":self.automatic_enabled(),
+                        "supervised_pass_available":self.runtime is not None and self.runtime.supervised_pass is not None,
                         "last_outcome":self.automatic_outcome,
                         "last_cycle":getattr(getattr(self.automatic_driver,"last_result",None),"status",None)},
                     "supervised_test_enabled":self.test_enabled()}
@@ -174,7 +189,7 @@ class ControllerOwner:
             program_current=getattr(observer,"target_program_is_current",None)
             program_status=getattr(observer,"target_program_snapshot",None)
             def automatic_config_current():
-                return (enabled() and observer is not None
+                return (enabled() and self.automatic_enabled() and observer is not None
                         and getattr(self.entry,"runtime_data",None) is observer
                         and getattr(observer,"closed",True) is False)
             def review_ready():
@@ -198,16 +213,18 @@ class ControllerOwner:
             return self.runtime
 
     async def start_automatic(self,actor):
-        """Internal acceptance only. Requires a new same-runtime supervised pass.
+        """Explicit acceptance only. Requires a same-runtime supervised pass.
 
-        Not registered as a HA service. Never called during setup or reload.
+        Never called during setup, reload or read-only diagnostics.
         """
         generation=self.generation
         async with self.action_lock:
             if not await administrator(self.hass,actor):
                 raise PermissionError("Active administrator required")
-            if self.closed or generation!=self.generation or not self.test_enabled():
+            if self.closed or generation!=self.generation:
                 return {"status":"automatic_disarmed"}
+            if not self.automatic_enabled():
+                return {"status":"automatic_disabled"}
             if self._automatic_running():
                 return {"status":"driver_already_running"}
             runtime=self.runtime

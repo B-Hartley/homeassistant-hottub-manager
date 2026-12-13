@@ -121,3 +121,7 @@ Install the component with its matching bundled card, restart Home Assistant and
 ## dev.45 standby-release acceptance and cancellation
 
 Install the component with its matching bundled card, restart Home Assistant and verify **0.1.0-dev.45**. Spa Client **3.7.1.dev4** remains compatible; existing schedules, sessions, calibration and journal format do not need migration. This release adds a simulated/internal one-attempt standby release with independent permission, alongside read-only release diagnostics. The installed owner still denies automatic arming and provides no release callbacks or scheduler. Cancellation now also invalidates queued or initializing thermostat and lighting requests; thermostat shutdown drains even after lighting cleanup failure. Existing controllers remain responsible for operation. See [dev.45 preview notes](dev45-preview.md).
+
+## dev.46 explicit acceptance workflow
+
+Install the component with its matching bundled card, restart Home Assistant and verify **0.1.0-dev.46**. Spa Client **3.7.1.dev7** is the tested live communication baseline; no new Spa Client build is needed. Existing stores require no migration. Leave automatic acceptance and supervised tests disabled during normal observation. A read-only status action and a separately confirmed, gated automatic start are available for commissioning, not ordinary operation yet. Existing controllers remain responsible. See [dev.46 preview notes](dev46-preview.md) before attempting physical commissioning.

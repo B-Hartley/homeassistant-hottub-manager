@@ -196,7 +196,7 @@ class EvidenceTests(unittest.IsolatedAsyncioTestCase):
         physical=self.transport.read.return_value
         _,report=evidence_report(self.states,self.options,"climate.spa",physical,True,self.now)
         self.assertEqual(report["test_preview"],{"before":36,"target":35.5,
-            "candidate_available":True,"evidence_clear":True,"enabled":False,"authorization":False})
+            "candidate_available":True,"candidate_reason":"available","evidence_clear":True,"enabled":False,"authorization":False})
         self.assertEqual(len(report["writer_inventory"]["writers"]),2)
         self.options["supervised_test_enabled"]=True
         self.states["automation.writer"].state="on"
@@ -209,3 +209,4 @@ class EvidenceTests(unittest.IsolatedAsyncioTestCase):
         _,report=evidence_report(self.states,self.options,"climate.spa",replace(physical,target=28),True,self.now)
         self.assertIsNone(report["test_preview"]["target"])
         self.assertFalse(report["test_preview"]["candidate_available"])
+        self.assertEqual(report["test_preview"]["candidate_reason"],"at_standby")

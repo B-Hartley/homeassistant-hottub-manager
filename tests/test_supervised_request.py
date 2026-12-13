@@ -1,5 +1,5 @@
 import unittest
-from custom_components.hottub_manager.supervised_request import validate_request
+from custom_components.hottub_manager.supervised_request import validate_request,validate_automatic_request
 
 class RequestTests(unittest.TestCase):
     def test_confirmation_required_for_execution_and_recovery(self):
@@ -18,3 +18,16 @@ class RequestTests(unittest.TestCase):
         validate_request("prepare",{"target":35.5},False)
         validate_request("cancel",{},False)
         validate_request("inspect_recovery",{},False)
+
+    def test_automatic_start_requires_exact_explicit_confirmation(self):
+        for confirm in (False,None,1,"true"):
+            with self.assertRaises(ValueError):
+                validate_automatic_request("start",{},confirm)
+        validate_automatic_request("start",{},True)
+        validate_automatic_request("status",{},False)
+        validate_automatic_request("cancel",{},False)
+        for command in ("status","start","cancel"):
+            with self.assertRaises(ValueError):
+                validate_automatic_request(command,{"target":28},True)
+        with self.assertRaises(ValueError):
+            validate_automatic_request("prepare",{},True)

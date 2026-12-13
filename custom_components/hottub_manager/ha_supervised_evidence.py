@@ -103,12 +103,15 @@ def evidence_report(states,options,entity,physical,admin,now,*,grid_sample=None)
     }
     evidence=Evidence(*(not checks[k] for k in ("administrator","writers","grid","occupancy","lid","physical")))
     target=downward_candidate(physical) if agreement else None
+    test_reason=("available" if target is not None else "at_standby" if agreement
+                 and physical.native_mode=="ready" and physical.target==28 else "unavailable")
     return evidence,{"checks":checks,"all_checks_clear":evidence.clear,
                      "physical_commands_enabled":False,"sources":sources,
                      "writer_inventory":inventory,
                      "test_preview":{"before":physical.target if target is not None else None,
                                      "target":target,
                                      "candidate_available":target is not None,
+                                     "candidate_reason":test_reason,
                                      "evidence_clear":evidence.clear,
                                      "enabled":options.get("supervised_test_enabled") is True,
                                      "authorization":False}}

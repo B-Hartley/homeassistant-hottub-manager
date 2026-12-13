@@ -1,5 +1,5 @@
 /* Hot Tub Manager advisory Lovelace card. No physical thermostat calls. */
-const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.45";
+const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.46";
 class HotTubManagerCard extends HTMLElement {
   constructor() {
     super();
@@ -251,7 +251,8 @@ class HotTubManagerCard extends HTMLElement {
     style.textContent+=" ha-card{padding:12px} .telemetry{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin:8px 0} .metric{padding:6px 8px}.metric strong{font-size:1rem}.disclosure{margin:10px 0;border-top:1px solid var(--divider-color);padding-top:8px}.disclosure summary{cursor:pointer;font-weight:600}.actions{gap:5px;margin:8px 0}button{padding:6px 9px} th,td{padding:6px 3px} .field{flex-wrap:wrap} @media(min-width:600px){.telemetry{grid-template-columns:repeat(4,minmax(0,1fr))}}";
     const card=this.node("ha-card",null,r);
     this.node("h2",this.config.title||"Hot Tub Manager",card);
-    this.node("div","Observation mode — no automatic physical control",card,"muted");
+    const activeControl=this.plan?.controller?.physical_commands_enabled===true;
+    this.node("div",activeControl?"Automatic acceptance — each command requires current evidence":"Observation mode — no automatic physical control",card,"muted");
     if(this.error)this.node("p",this.error,card,"error").setAttribute("role","alert");
     if(!this.plan){this.button(this.busy?"Loading…":"Load planner",card,()=>this.refresh());return;}
     const p=this.plan;
@@ -300,7 +301,7 @@ class HotTubManagerCard extends HTMLElement {
         this.node("p","Estimated water "+fmt(t.estimated_water," °C")+" · provisional planning range "+fmt(t.estimated_water_low," °C")+" to "+fmt(t.estimated_water_high," °C")+" (not measured).",card,"muted");
         this.node("small","Circulation-associated anchor "+Math.round(t.estimated_water_age/60)+" min before last update · "+(t.cooling_estimate_source==="packet_circulation"?"physical circulation packet":"mapped circulation entity"),card,"muted");
       }
-      if(t.forecast_basis==="estimated_cooling_lower")this.node("p","Forecast uses the lower cooling estimate for planning only; automatic temperature changes remain blocked.",card,"muted");
+      if(t.forecast_basis==="estimated_cooling_lower")this.node("p","Forecast uses the lower cooling estimate for planning only; it does not authorize heating.",card,"muted");
       if(t.spa_water_report_may_be_held===true){
         this.node("p","The spa's numeric water report could be a held reading or unsettled; wait for circulation to verify it.",card,"muted");
       }
@@ -377,7 +378,14 @@ class HotTubManagerCard extends HTMLElement {
     const controller=p.controller;
     if(controller){
       const section=this.disclosure(card,"controller","Controller commissioning (read-only)");
-      this.node("small","Controller: "+(controller.state||"Unknown")+" · automatic physical commands disabled",section);
+      this.node("small","Controller: "+(controller.state||"Unknown")+" · "+(controller.physical_commands_enabled===true?"automatic acceptance active (each write requires current evidence)":"automatic physical commands disabled"),section);
+      const automatic=controller.automatic_controller;
+      if(automatic){
+        this.node("small","Automatic acceptance: "+(automatic.enabled===true?"opt-in enabled; explicit start required":"opt-in disabled"),section,"muted");
+        this.node("small","Same-runtime supervised test: "+(automatic.supervised_pass_available===true?"pass recorded":"pass required"),section,"muted");
+        if(automatic.running===true)this.node("small","Scheduler running · "+(automatic.last_cycle||"starting"),section,"muted");
+        if(automatic.last_outcome)this.node("small","Last automatic outcome: "+automatic.last_outcome,section,"muted");
+      }
       this.node("small","Supervised testing: "+(controller.supervised_test_enabled===true?"enabled, explicit action only":"disabled"),section,"muted");
       const acknowledged=controller.last_acknowledged_command;
       if(acknowledged&&Number.isFinite(acknowledged.target)){
@@ -439,7 +447,7 @@ class HotTubManagerCard extends HTMLElement {
       }
       const preview=controller.diagnostics?.test_preview;
       if(preview){
-        this.node("small",preview.candidate_available===true&&Number.isFinite(preview.target)&&Number.isFinite(preview.before)?"Possible supervised test: "+fmt(preview.before," °C")+" to "+fmt(preview.target," °C")+" (not authorized)":"No eligible downward half-degree test setpoint",section,"muted");
+        this.node("small",preview.candidate_available===true&&Number.isFinite(preview.target)&&Number.isFinite(preview.before)?"Possible supervised test: "+fmt(preview.before," °C")+" to "+fmt(preview.target," °C")+" (not authorized)":preview.candidate_reason==="at_standby"?"At 28 °C standby. Wait for a normal heating session to raise the setpoint before the downward test.":"No eligible downward half-degree test setpoint",section,"muted");
         this.node("small","Test prerequisites: "+(preview.evidence_clear===true?"evidence currently clear":"blocked")+" · "+(preview.enabled===true?"option enabled":"option disabled"),section,"muted");
       }
       this.node("small","Diagnostic checks do not grant permission to control the spa.",section,"muted");

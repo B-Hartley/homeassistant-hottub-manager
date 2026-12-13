@@ -62,6 +62,37 @@ def register(hass):
             vol.Optional("confirm",default=False):bool}),
         supports_response=SupportsResponse.ONLY)
 
+    async def automatic_control(call):
+        actor=call.context.user_id
+        if not await administrator(hass,actor):
+            raise Unauthorized()
+        data=dict(call.data)
+        entry=hass.config_entries.async_get_entry(data.pop("entry_id"))
+        observer=loaded_observer(entry)
+        owner=getattr(observer,"controller_owner",None)
+        if owner is None:
+            raise HomeAssistantError("Controller unavailable")
+        command=data.pop("command")
+        confirmed=data.pop("confirm",False)
+        from .supervised_request import validate_automatic_request
+        try:
+            validate_automatic_request(command,data,confirmed)
+            if command=="status":
+                return await owner.status()
+            if command=="start":
+                return await owner.start_automatic(actor)
+            result=await owner.supervised_action(actor,"cancel")
+            return {**result,"message":"Control cancelled without a new thermostat command. Check the physical target before handing control back."}
+        except PermissionError as err:
+            raise Unauthorized() from err
+        except (ValueError,RuntimeError,KeyError) as err:
+            raise HomeAssistantError(str(err)) from err
+    hass.services.async_register(DOMAIN,"automatic_control",automatic_control,
+        schema=vol.Schema({vol.Required("entry_id"):cv.string,
+            vol.Required("command"):vol.In(("status","start","cancel")),
+            vol.Optional("confirm",default=False):bool}),
+        supports_response=SupportsResponse.ONLY)
+
     async def lighting_test(call):
         actor=call.context.user_id
         if not await administrator(hass,actor):
@@ -181,7 +212,7 @@ def register(hass):
             result["maintenance"]={"status":"unavailable","logging_enabled":False}
         telegram=getattr(observer,"telegram_planner",None)
         result["telegram_planner"]={"status":telegram.status if telegram is not None else getattr(observer,"telegram_setup_status","disabled")}
-        result["mode"]="observe_only"
+        result["mode"]="automatic_acceptance" if result["controller"]["physical_commands_enabled"] is True else "observe_only"
         return result
     hass.services.async_register(DOMAIN,"planner_snapshot",planner_snapshot,
         schema=vol.Schema({vol.Optional("entry_id"):cv.string}),

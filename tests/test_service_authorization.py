@@ -49,7 +49,7 @@ class ServiceAuthorizationTests(unittest.IsolatedAsyncioTestCase):
             module.register(self.hass)
 
     async def test_all_service_handlers_reject_inactive_or_unauthenticated_contexts(self):
-        self.assertEqual(set(self.handlers),{"supervised_test","lighting_test","maintenance_command","history_import",
+        self.assertEqual(set(self.handlers),{"supervised_test","automatic_control","lighting_test","maintenance_command","history_import",
             "schedule_edit","planner_snapshot","session_command"})
         for actor,user in ((None,None),("admin",None),
                            ("admin",SimpleNamespace(is_admin=True,is_active=False)),
@@ -122,3 +122,33 @@ class ServiceAuthorizationTests(unittest.IsolatedAsyncioTestCase):
         call.data={"entry_id":"manager","command":"execute","token":"permit","confirm":True}
         await self.handlers["lighting_test"](call)
         owner.lighting_action.assert_awaited_once_with("admin","execute",token="permit")
+
+    async def test_automatic_control_requires_exact_confirmed_request(self):
+        owner=SimpleNamespace(status=AsyncMock(return_value={"state":"disarmed"}),
+            start_automatic=AsyncMock(return_value={"status":"automatic_started"}),
+            supervised_action=AsyncMock(return_value={"status":"cancelled"}))
+        self.lookup.return_value=SimpleNamespace(domain="hottub_manager",state="loaded",
+            runtime_data=SimpleNamespace(controller_owner=owner))
+        self.hass.auth.async_get_user.return_value=SimpleNamespace(is_admin=True,is_active=True)
+        call=SimpleNamespace(context=SimpleNamespace(user_id="admin"),data={})
+        handler=self.handlers["automatic_control"]
+        for data in ({"command":"start"},{"command":"start","confirm":False},
+                     {"command":"start","confirm":True,"target":40},
+                     {"command":"start","confirm":True,"actor":"other"},
+                     {"command":"status","target":28},{"command":"unknown","confirm":True}):
+            call.data={"entry_id":"manager",**data}
+            with self.assertRaises(RuntimeError):
+                await handler(call)
+        owner.start_automatic.assert_not_awaited()
+        owner.supervised_action.assert_not_awaited()
+        call.data={"entry_id":"manager","command":"status"}
+        self.assertEqual(await handler(call),{"state":"disarmed"})
+        owner.status.assert_awaited_once()
+        call.data={"entry_id":"manager","command":"start","confirm":True}
+        self.assertEqual(await handler(call),{"status":"automatic_started"})
+        owner.start_automatic.assert_awaited_once_with("admin")
+        call.data={"entry_id":"manager","command":"cancel"}
+        result=await handler(call)
+        self.assertEqual(result["status"],"cancelled")
+        self.assertIn("without a new thermostat command",result["message"])
+        owner.supervised_action.assert_awaited_once_with("admin","cancel")

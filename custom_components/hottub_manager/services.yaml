@@ -128,6 +128,25 @@ supervised_test:
       selector:
         boolean:
 
+automatic_control:
+  name: Automatic controller commissioning
+  description: Explicit administrator acceptance only. Start requires a separate opt-in, a reviewed writer inventory, a same-runtime supervised test and current readiness. Cancellation revokes permission without sending a new target; check the physical thermostat before handing control back.
+  fields:
+    entry_id:
+      required: true
+      selector:
+        text:
+    command:
+      required: true
+      selector:
+        select:
+          options: [status, start, cancel]
+    confirm:
+      description: Explicitly confirm starting automatic acceptance.
+      default: false
+      selector:
+        boolean:
+
 maintenance_command:
   name: Maintenance records
   description: Import existing acknowledgements or record completed maintenance in the local log. Never operates equipment or changes chemical dosing.

@@ -553,6 +553,7 @@ class OwnerTests(unittest.IsolatedAsyncioTestCase):
         self.owner.automatic_authority=fixture.authority
         self.owner.hass=fixture.hass
         self.owner.entry.options["supervised_test_enabled"]=True
+        self.owner.entry.options["automatic_acceptance_enabled"]=True
         self.owner.hass.async_create_background_task=lambda work,name:asyncio.create_task(work,name=name)
         self.addAsyncCleanup(self.owner.close)
         return fixture
@@ -560,8 +561,10 @@ class OwnerTests(unittest.IsolatedAsyncioTestCase):
     async def test_owner_start_requires_supervised_pass_and_never_builds_transport(self):
         self.owner.hass=SimpleNamespace(auth=SimpleNamespace(
             async_get_user=AsyncMock(return_value=SimpleNamespace(is_admin=True,is_active=True))))
-        self.assertEqual((await self.owner.start_automatic("admin"))["status"],"automatic_disarmed")
+        self.assertEqual((await self.owner.start_automatic("admin"))["status"],"automatic_disabled")
         self.owner.entry.options["supervised_test_enabled"]=True
+        self.assertEqual((await self.owner.start_automatic("admin"))["status"],"automatic_disabled")
+        self.owner.entry.options["automatic_acceptance_enabled"]=True
         self.assertEqual((await self.owner.start_automatic("admin"))["status"],"supervised_test_required")
         self.transport_factory.assert_not_called()
         self.assertIsNone(self.owner.automatic_task)
@@ -617,3 +620,28 @@ class OwnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(fixture.runtime.closed)
         self.assertFalse(fixture.authority.reviewed)
         self.assertEqual(fixture.transport.sent,[35.5])
+
+    async def test_automatic_opt_in_and_status_are_separate_from_supervised_testing(self):
+        self.owner.entry.options["supervised_test_enabled"]=True
+        report=await self.owner.status()
+        self.assertFalse(report["automatic_controller"]["enabled"])
+        self.assertFalse(report["physical_commands_enabled"])
+        self.owner.entry.options["automatic_acceptance_enabled"]=True
+        report=await self.owner.status()
+        self.assertTrue(report["automatic_controller"]["enabled"])
+        self.assertFalse(report["physical_commands_enabled"])
+        self.assertFalse(report["automatic_controller"]["supervised_pass_available"])
+        self.transport_factory.assert_not_called()
+
+    async def test_status_distinguishes_armed_scheduler_from_cancelled_control(self):
+        fixture=await self._automatic_fixture()
+        self.assertEqual((await self.owner.start_automatic("admin"))["status"],"automatic_started")
+        report=await self.owner.status()
+        self.assertEqual(report["state"],"automatic_armed")
+        self.assertTrue(report["physical_commands_enabled"])
+        self.assertTrue(report["automatic_controller"]["armed"])
+        await self.owner.supervised_action("admin","cancel")
+        report=await self.owner.status()
+        self.assertEqual(report["state"],"disarmed")
+        self.assertFalse(report["physical_commands_enabled"])
+        self.assertFalse(report["automatic_controller"]["armed"])

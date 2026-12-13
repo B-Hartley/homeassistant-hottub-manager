@@ -413,7 +413,7 @@ test("estimated forecast is explicitly provisional and uses the lower estimate w
   assert.ok(texts.includes("Unavailable"));
   assert.ok(texts.includes("Estimated water"));
   assert.ok(texts.some(t=>t.includes("not measured")));
-  assert.ok(texts.includes("Forecast uses the lower cooling estimate for planning only; automatic temperature changes remain blocked."));
+  assert.ok(texts.includes("Forecast uses the lower cooling estimate for planning only; it does not authorize heating."));
   assert.ok(texts.includes("Predicted temperature and heating"));
   assert.ok(!texts.some(t=>t.includes("Water-dependent forecasts are withheld.")));
   assert.equal(requests.length,0);
@@ -535,5 +535,28 @@ test("physical light observation labels unknown and never implies ownership",()=
   const texts=descendants(card.shadowRoot).map(n=>n.textContent);
   assert.ok(texts.includes("Physical spa light channels: 1 Off / 2 Unknown"));
   assert.ok(texts.includes("Mapped spa light: Sample differs from entity · channel 1 · physical Off / HA On (observation only)"));
+  assert.equal(requests.length,0);
+});
+
+test("automatic acceptance status is read-only and distinguishes opt-in from arming",()=>{
+  const disarmed=createCard({controller:{state:"disarmed",physical_commands_enabled:false,
+    automatic_controller:{enabled:true,running:false,supervised_pass_available:false}}});
+  const texts=descendants(disarmed.card.shadowRoot).map(n=>n.textContent);
+  assert.ok(texts.includes("Automatic acceptance: opt-in enabled; explicit start required"));
+  assert.ok(texts.includes("Same-runtime supervised test: pass required"));
+  assert.ok(texts.some(t=>t.includes("physical commands disabled")));
+  const armed=createCard({controller:{state:"automatic_armed",physical_commands_enabled:true,
+    automatic_controller:{enabled:true,running:true,supervised_pass_available:true,last_cycle:"already_set"}}});
+  const active=descendants(armed.card.shadowRoot).map(n=>n.textContent);
+  assert.ok(active.some(t=>t.includes("each write requires current evidence")));
+  assert.ok(active.includes("Scheduler running · already_set"));
+  assert.equal(disarmed.requests.length+armed.requests.length,0);
+});
+
+test("standby commissioning preview never suggests raising the temperature for a test",()=>{
+  const {card,requests}=createCard({controller:{state:"disarmed",diagnostics:{
+    test_preview:{candidate_available:false,candidate_reason:"at_standby",enabled:true}}}});
+  const texts=descendants(card.shadowRoot).map(n=>n.textContent);
+  assert.ok(texts.some(t=>t.includes("Wait for a normal heating session")));
   assert.equal(requests.length,0);
 });

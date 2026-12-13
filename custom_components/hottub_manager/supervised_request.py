@@ -16,3 +16,11 @@ def validate_request(command,data,confirm):
     for key in ("token","operation"):
         if key in data and (not isinstance(data[key],str) or not 1<=len(data[key])<=128 or not data[key].isascii()):
             raise ValueError("Invalid "+key)
+
+
+def validate_automatic_request(command,data,confirm):
+    """An activation request cannot carry a target, token, actor or override."""
+    if command not in ("status","start","cancel") or data:
+        raise ValueError("Incorrect automatic control arguments")
+    if command=="start" and confirm is not True:
+        raise ValueError("Explicit automatic control confirmation required")
