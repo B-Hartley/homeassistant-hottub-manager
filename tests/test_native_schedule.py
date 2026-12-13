@@ -1,7 +1,7 @@
 import unittest
 from datetime import datetime,timedelta,timezone
 from types import SimpleNamespace
-from custom_components.hottub_manager.native_schedule import native_proposal,legacy_target,compare_legacy
+from custom_components.hottub_manager.native_schedule import NativeSchedule,native_proposal,legacy_target,compare_legacy,timing_water,heat_due
 from custom_components.hottub_manager.schedule import Occurrence
 from custom_components.hottub_manager.grid_inputs import GridInputs
 from custom_components.hottub_manager.event_inputs import Feed
@@ -21,18 +21,18 @@ class NativeScheduleTests(unittest.TestCase):
     def proposal(self,now=None,**kw):
         return native_proposal(now or self.now,**(self.args|kw))
 
-    def test_legacy_like_ramp_independent_of_held_or_absent_water(self):
+    def test_full_target_independent_of_held_or_absent_water(self):
         p=self.proposal()
-        self.assertEqual((p.target,p.reason),(34,"planned_preheat"))
+        self.assertEqual((p.target,p.reason),(38.5,"planned_preheat"))
         for water in (None,28,40):
             self.assertEqual(self.proposal(physical=self.physical|{"spa_physical_water":water}),p)
 
-    def test_monotonic_bounded_ramp_then_standby(self):
+    def test_single_full_target_transition_then_standby(self):
         values=[self.proposal(self.session.start-timedelta(minutes=m)).target for m in range(600,-1,-5)]
         self.assertEqual(values,sorted(values))
         self.assertEqual(values[0],28)
         self.assertEqual(values[-1],38.5)
-        self.assertTrue(all(28<=v<=38.5 and v*2==round(v*2) for v in values))
+        self.assertEqual(set(values),{28,38.5})
         self.assertEqual(self.proposal(self.session.end).target,28)
 
     def test_no_booking_pause_and_power_down(self):
@@ -73,12 +73,12 @@ class NativeScheduleTests(unittest.TestCase):
         raw,status=legacy_target(states,"sensor.old")
         self.assertEqual((raw,status),(33.9,"reported"))
         compared,data=compare_legacy(self.proposal(),raw,status)
-        self.assertEqual((compared.comparison,data["native_legacy_difference"]),("match",0))
+        self.assertEqual((compared.comparison,data["native_legacy_difference"]),("would_change",4.5))
         states["sensor.old"].state="36.0"
         raw,status=legacy_target(states,"sensor.old")
         compared,data=compare_legacy(self.proposal(),raw,status)
-        self.assertEqual(data["native_legacy_difference"],-2)
-        self.assertEqual(self.proposal().target,34)
+        self.assertEqual(data["native_legacy_difference"],2.5)
+        self.assertEqual(self.proposal().target,38.5)
 
     def test_missing_wrong_unit_or_invalid_benchmark_never_changes_proposal(self):
         for value,unit in (("unknown","°C"),("nan","°C"),("41","°C"),("95","°F")):
@@ -87,4 +87,47 @@ class NativeScheduleTests(unittest.TestCase):
             compared,data=compare_legacy(self.proposal(),raw,status)
             self.assertEqual(compared.comparison,"withheld")
             self.assertIsNone(data["native_legacy_difference"])
-            self.assertEqual(self.proposal().target,34)
+            self.assertEqual(self.proposal().target,38.5)
+
+    def test_timing_uses_qualified_measurement_or_lower_estimate_not_held_value(self):
+        p=self.physical|{"spa_physical_water":39,"spa_water_sampling":"flow_sample"}
+        self.assertEqual(timing_water(p,{}),(28,"standby_assumption"))
+        p["spa_water_report_may_be_held"]=False
+        self.assertEqual(timing_water(p,{}),(38.5,"qualified_water_with_allowance"))
+        p["spa_water_sampling"]="idle_report_unverified"
+        lower={"cooling_estimate_status":"estimated","estimated_water_low":35.5,"estimated_water_age":600}
+        self.assertEqual(timing_water(p,lower),(35.5,"provisional_cooling_lower"))
+        self.assertEqual(timing_water(p,lower|{"estimated_water_age":9001}),(28,"standby_assumption"))
+        self.assertEqual(timing_water(p|{"spa_status":"stale_packet"},lower),(28,"standby_assumption"))
+        self.assertGreater(heat_due(self.session,1.8,35.5),heat_due(self.session,1.8,28))
+
+    def test_commitment_survives_changing_estimates_and_grid_pause_not_booking_end(self):
+        planner=NativeSchedule()
+        def update(now,**kw):
+            return planner.update(now,cooling={},**(self.args|kw))
+        first,detail=update(self.now)
+        self.assertEqual(first.target,38.5)
+        self.assertTrue(detail["native_schedule_committed"])
+        warmer=self.physical|{"spa_physical_water":39,"spa_water_sampling":"flow_sample","spa_water_report_may_be_held":False}
+        self.assertEqual(update(self.now+timedelta(minutes=1),physical=warmer)[0].target,38.5)
+        blocked,detail=update(self.now+timedelta(minutes=2),physical=warmer,event_down=True)
+        self.assertEqual(blocked.target,28)
+        self.assertTrue(detail["native_schedule_committed"])
+        self.assertIsNone(update(self.now+timedelta(minutes=3),physical=warmer|{"spa_status":"stale_packet"})[0].target)
+        self.assertEqual(update(self.now+timedelta(minutes=4),physical=warmer)[0].target,38.5)
+        stopped,detail=update(self.session.end)
+        self.assertEqual(stopped.target,28)
+        self.assertFalse(detail["native_schedule_committed"])
+
+    def test_changed_target_or_pause_resets_commitment(self):
+        planner=NativeSchedule()
+        planner.update(self.now,cooling={},**self.args)
+        warm=self.physical|{"spa_physical_water":39,"spa_water_sampling":"flow_sample","spa_water_report_may_be_held":False}
+        changed=Occurrence("booking",self.session.start,self.session.end,39)
+        p,detail=planner.update(self.now,cooling={},**(self.args|{"session":changed,"physical":warm}))
+        self.assertEqual(p.target,28)
+        self.assertFalse(detail["native_schedule_committed"])
+        planner.update(self.now,cooling={},**self.args)
+        p,detail=planner.update(self.now,cooling={},**(self.args|{"paused":True}))
+        self.assertEqual(p.target,28)
+        self.assertFalse(detail["native_schedule_committed"])
