@@ -1,6 +1,7 @@
 import unittest
 from datetime import datetime,timedelta,timezone
 from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 from custom_components.hottub_manager.native_schedule import NativeSchedule,native_proposal,legacy_target,compare_legacy,timing_water,heat_due
 from custom_components.hottub_manager.schedule import Occurrence
 from custom_components.hottub_manager.grid_inputs import GridInputs
@@ -129,5 +130,27 @@ class NativeScheduleTests(unittest.TestCase):
         self.assertFalse(detail["native_schedule_committed"])
         planner.update(self.now,cooling={},**self.args)
         p,detail=planner.update(self.now,cooling={},**(self.args|{"paused":True}))
+        self.assertEqual(p.target,28)
+        self.assertFalse(detail["native_schedule_committed"])
+
+    def test_autumn_repeated_hour_uses_real_booking_boundaries(self):
+        london=ZoneInfo("Europe/London")
+        first=datetime(2026,10,25,1,30,tzinfo=london,fold=0)
+        second=first.replace(fold=1)
+        late=Occurrence("late",second.replace(minute=15),second.replace(minute=45),38.5)
+        self.assertEqual(self.proposal(first,session=late,timing=38.5).target,28)
+        self.assertEqual(self.proposal(second,session=late,timing=38.5).reason,"authorized_session")
+        early=Occurrence("early",first.replace(minute=15),first.replace(minute=45),38.5)
+        self.assertEqual(self.proposal(second,session=early,timing=38.5).target,28)
+
+    def test_autumn_booking_commitment_is_not_shared_between_folds(self):
+        london=ZoneInfo("Europe/London")
+        now=datetime(2026,10,25,1,30,tzinfo=london,fold=0)
+        early=Occurrence("booking",now.replace(minute=35),now.replace(minute=45),38.5)
+        late=Occurrence("booking",early.start.replace(fold=1),early.end.replace(fold=1),38.5)
+        planner=NativeSchedule()
+        self.assertTrue(planner.update(now,cooling={},**(self.args|{"session":early}))[1]["native_schedule_committed"])
+        warm=self.physical|{"spa_physical_water":39,"spa_water_sampling":"flow_sample","spa_water_report_may_be_held":False}
+        p,detail=planner.update(now,cooling={},**(self.args|{"session":late,"physical":warm}))
         self.assertEqual(p.target,28)
         self.assertFalse(detail["native_schedule_committed"])
