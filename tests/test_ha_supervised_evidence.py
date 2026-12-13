@@ -210,3 +210,34 @@ class EvidenceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(report["test_preview"]["target"])
         self.assertFalse(report["test_preview"]["candidate_available"])
         self.assertEqual(report["test_preview"]["candidate_reason"],"at_standby")
+
+    async def test_local_witness_substitutes_only_missing_source_timestamp(self):
+        self.options["control_strategy"]="native"
+        for key in ("binary_sensor.people","sensor.lid"):
+            self.states[key].attributes={}
+        async def local():
+            return await supervised_evidence(self.hass,self.entry,self.transport,"admin",
+                lambda:self.now,locally_witnessed=True)
+        self.assertFalse((await self.evidence()).clear)
+        self.assertTrue((await local()).clear)
+        self.states["binary_sensor.people"].state="on"
+        self.assertFalse((await local()).clear)
+        self.states["binary_sensor.people"].state="off"
+        self.states["sensor.lid"].state="Open"
+        self.assertFalse((await local()).clear)
+        self.states["sensor.lid"].state="Closed"
+        self.states["automation.writer"].state="on"
+        self.assertFalse((await local()).clear)
+        self.states["automation.writer"].state="off"
+        self.states["sensor.lid"].attributes={"source_updated_at":(self.now-timedelta(seconds=120)).isoformat()}
+        self.assertFalse((await local()).clear)
+        self.states["sensor.lid"].attributes={}
+        self.options["activity_evidence_bindings"]={"lid":"sensor.lid_frame"}
+        self.assertFalse((await local()).clear)
+        del self.options["activity_evidence_bindings"]
+        from dataclasses import replace
+        self.transport.read.return_value=replace(self.transport.read.return_value,pump1="High")
+        self.assertFalse((await local()).clear)
+        self.transport.read.return_value=replace(self.transport.read.return_value,pump1="Off")
+        self.options["control_strategy"]="optimized"
+        self.assertFalse((await local()).clear)
