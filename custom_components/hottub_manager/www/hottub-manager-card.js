@@ -322,6 +322,14 @@ class HotTubManagerCard extends HTMLElement {
       this.node("small","Selected control strategy: "+(t.control_strategy||"optimized")+" · native program "+(t.native_program_status||"unavailable"),diagnostics,"muted");
       this.node("small","Native timing: "+(t.native_schedule_basis||"Unknown")+(t.native_schedule_committed===true?" · full booked target committed":""),diagnostics,"muted");
       if(t.native_overnight_finish)this.node("small","Native preheat aims to finish before the verified overnight tariff ends (not a readiness guarantee).",diagnostics,"muted");
+      if(t.evening_comparison_status==="advisory"){
+        const unit=t.currency?" "+t.currency:"";
+        this.node("small","Evening-only heating comparison (advisory; no automatic change)",diagnostics);
+        this.node("small","Late heating: "+fmt(t.evening_no_overnight_cost,unit)+" · "+fmt(t.evening_no_overnight_kwh," kWh"),diagnostics,"muted");
+        this.node("small","Lowest modelled cost: "+fmt(t.evening_best_cost,unit)+" · "+fmt(t.evening_best_kwh," kWh")+" · overnight cutoff "+(Number.isFinite(t.evening_cutoff)?fmt(t.evening_cutoff," °C"):"no extra heat"),diagnostics,"muted");
+        this.node("small","Modelled saving: "+fmt(t.evening_saving,unit)+" · booked temperature overnight "+fmt(t.evening_booked_cost,unit)+" · 40 °C overnight "+fmt(t.evening_max_cost,unit),diagnostics,"muted");
+        this.node("small","Constant ambient and closed lid assumed; "+(t.evening_tariff_projected===true?"includes projected rates.":"uses known rate intervals."),diagnostics,"muted");
+      }
       this.node("small","Legacy calculated target: "+fmt(t.legacy_target," °C")+" · "+(t.legacy_target_status||"not configured"),diagnostics);
       if(Number.isFinite(t.native_legacy_difference))this.node("small","Native minus rounded legacy target: "+fmt(t.native_legacy_difference," °C"),diagnostics);
       if(Number.isFinite(t.native_legacy_compared_minutes))this.node("small","Legacy comparison (up to 24h): "+t.native_legacy_compared_minutes+" min · mean absolute difference "+fmt(t.native_legacy_mean_difference," °C"),diagnostics,"muted");

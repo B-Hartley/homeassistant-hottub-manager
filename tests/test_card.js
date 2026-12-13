@@ -591,3 +591,15 @@ test("overnight completion aim is advisory and requires telemetry",()=>{
   assert.ok(texts.includes("Native preheat aims to finish before the verified overnight tariff ends (not a readiness guarantee)."));
   assert.equal(requests.length,0);
 });
+
+test("evening comparison distinguishes extra overnight heat from current native control",()=>{
+  const {card,requests}=createCard({telemetry:{available:true,observed_at:new Date().toISOString(),
+    currency:"GBP",evening_comparison_status:"advisory",evening_cutoff:40,
+    evening_no_overnight_cost:2.66,evening_best_cost:1.42,evening_no_overnight_kwh:7.42,
+    evening_best_kwh:8.04,evening_saving:1.24,evening_tariff_projected:true}});
+  const texts=descendants(card.shadowRoot).map(n=>n.textContent);
+  assert.ok(texts.includes("Evening-only heating comparison (advisory; no automatic change)"));
+  assert.ok(texts.some(t=>t.includes("overnight cutoff 40")));
+  assert.ok(texts.some(t=>t.includes("includes projected rates")));
+  assert.equal(requests.length,0);
+});

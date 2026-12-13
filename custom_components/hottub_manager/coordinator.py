@@ -30,7 +30,8 @@ from .octopus_rates import read_octopus,repeating_rates
 from .event_inputs import read_events,active_down,control_events,Feed
 from .policy import Context, decide
 from .shadow_control import shadow,ShadowStability
-from .native_schedule import NativeSchedule,legacy_target,compare_legacy
+from .native_schedule import NativeSchedule,legacy_target,compare_legacy,timing_water
+from .evening_comparison import compare_evening
 from hashlib import sha256
 from .target_program import build_program,build_native_program,TargetProgram
 from .observation_cycle import ObservationCycle
@@ -630,6 +631,16 @@ class Observer(DataUpdateCoordinator):
             zone=self.hass.config.time_zone,events=planning_events,
             cheap_rate=cheap,rates=native_rates,
             native_down_configured=bool(options.get("octopus_power_down_events")))
+        # Comparison only: never feed these candidates into the native program.
+        evening_water,evening_basis=timing_water(physical,cooling)
+        evening=compare_evening(now,session,zone=self.hass.config.time_zone,
+            water=evening_water,water_basis=evening_basis,ambient=ambient,
+            model=model,power=power,cheap=cheap,standard=standard,rates=native_rates,
+            events=planning_events,eligible=not planning_blocked and not session_state.paused
+            and signals.people is False and signals.jets is False and signals.lid=="closed"
+            and physical.get("spa_physical_target")==28 and physical.get("spa_physical_heating") is False
+            and physical.get("spa_physical_pump1")=="Off" and physical.get("spa_physical_pump2")=="Off"
+            and grid.outage=="clear" and feed.status in ("fresh","not_configured"))
         legacy,legacy_status=legacy_target(self.hass.states,options.get("legacy_target_entity"))
         compared,benchmark=compare_legacy(native,legacy,legacy_status)
         if self.legacy_audit is not None:
@@ -723,7 +734,7 @@ class Observer(DataUpdateCoordinator):
         if program is not None and not self._target_program_inputs_current(program):
             self.target_program=None
             program_status="configuration_changed"
-        return {**physical,**cooling,**benchmark,**native_timing,"control_strategy":strategy,"native_program_status":native_status,"native_schedule_target":native.target,"native_schedule_reason":native.reason,"native_schedule_comparison":native.comparison,"forecast_basis":forecast_basis,"target_program_status":program_status,"scheduled_pulse_shadow":"active" if scheduled_pulse else "inactive","gesture_observation":gesture_status,**self.hysteresis.summary(),**self.validator.summary(),**audit,**commissioning,"integration_version":VERSION,"expected_card_version":VERSION,"shadow_target":hypothetical.target,"shadow_reason":hypothetical.reason,"shadow_comparison":hypothetical.comparison,"forecast_blocking_reason":blocking_reason,"stored_calibration_count":len(self.calibration.episodes),"calibration_profile":profile,"event_feed_status":feed.status,"confirmed_event_count":len(feed.events),"usage_count":usage_summary["count"],"usage_total_minutes":usage_summary["minutes"],"usage_advice":usage.status,"observed_minutes":usage.duration_minutes,"lid_warning":"check_lid" if usage.lid_warning else "none","extension_until":usage.extension_until,"observed_at":now,"session_revision":session_state.revision,"session_status":"paused" if session_state.paused else "active" if active else "scheduled" if session else "idle","cheap_rate":cheap,"standard_rate":standard,"power_down":grid.power_down,"outage":grid.outage,"rate_source":rate_source,"tariff_status":display_advice["status"],"forecast_method":display_advice.get("method"),"forecast_maintenance":display_advice.get("maintenance_forecast"),"forecast_timeline":display_advice.get("timeline",[]),"forecast_cost":display_advice["cost"],"forecast_heat_start":display_advice["heat_start"],"policy_target":decision.target,"policy_reason":decision.reason,"loss":model["loss"],"gain":model["gain"],"cooling_count":model["cooling_count"],"heating_count":model["heating_count"],"activity":activity.value,"usage_profile":observed_profile(signals).value,
+        return {**physical,**cooling,**benchmark,**native_timing,**evening,"control_strategy":strategy,"native_program_status":native_status,"native_schedule_target":native.target,"native_schedule_reason":native.reason,"native_schedule_comparison":native.comparison,"forecast_basis":forecast_basis,"target_program_status":program_status,"scheduled_pulse_shadow":"active" if scheduled_pulse else "inactive","gesture_observation":gesture_status,**self.hysteresis.summary(),**self.validator.summary(),**audit,**commissioning,"integration_version":VERSION,"expected_card_version":VERSION,"shadow_target":hypothetical.target,"shadow_reason":hypothetical.reason,"shadow_comparison":hypothetical.comparison,"forecast_blocking_reason":blocking_reason,"stored_calibration_count":len(self.calibration.episodes),"calibration_profile":profile,"event_feed_status":feed.status,"confirmed_event_count":len(feed.events),"usage_count":usage_summary["count"],"usage_total_minutes":usage_summary["minutes"],"usage_advice":usage.status,"observed_minutes":usage.duration_minutes,"lid_warning":"check_lid" if usage.lid_warning else "none","extension_until":usage.extension_until,"observed_at":now,"session_revision":session_state.revision,"session_status":"paused" if session_state.paused else "active" if active else "scheduled" if session else "idle","cheap_rate":cheap,"standard_rate":standard,"power_down":grid.power_down,"outage":grid.outage,"rate_source":rate_source,"tariff_status":display_advice["status"],"forecast_method":display_advice.get("method"),"forecast_maintenance":display_advice.get("maintenance_forecast"),"forecast_timeline":display_advice.get("timeline",[]),"forecast_cost":display_advice["cost"],"forecast_heat_start":display_advice["heat_start"],"policy_target":decision.target,"policy_reason":decision.reason,"loss":model["loss"],"gain":model["gain"],"cooling_count":model["cooling_count"],"heating_count":model["heating_count"],"activity":activity.value,"usage_profile":observed_profile(signals).value,
                 "lid":signals.lid,"water":reported_water,"requested":requested,"outside":ambient,
                 "heating":heating,
                 "next_session":session.start if session else None,
