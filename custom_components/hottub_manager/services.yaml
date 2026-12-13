@@ -105,7 +105,7 @@ supervised_test:
       required: true
       selector:
         select:
-          options: [prepare, execute, cancel, inspect_recovery, review_recovery]
+          options: [prepare, execute, prepare_local, execute_local, cancel, inspect_recovery, review_recovery]
     target:
       description: Requested test target or observed recovery target.
       selector:
@@ -123,7 +123,7 @@ supervised_test:
       selector:
         text:
     confirm:
-      description: Explicitly confirm execution or recovery review.
+      description: Confirm execution or recovery review. For prepare_local and execute_local, confirm in person that the tub is empty, the lid is closed, and you will stay beside it throughout the downward test. Never confirm remotely or via automation.
       default: false
       selector:
         boolean:
