@@ -129,3 +129,7 @@ Install the component with its matching bundled card, restart Home Assistant and
 ## dev.47 passive water observation
 
 Install the component and bundled card, restart Home Assistant and verify **0.1.0-dev.47**. Spa Client **3.7.1.dev7** remains compatible. No store migration or change to legacy automations. The five-second sampling callback reads the local packet cache only, while the planner remains on its existing interval. New sampling and natural-switching diagnostic sensors can be exposed to Assist for inspection. Automatic acceptance remains opt-in and requires the existing physical readiness and supervised checks.
+
+## dev.48 comparison preview
+
+Install the complete component and matching bundled card; verify **0.1.0-dev.48** after restart. In Manager options select the existing calculated temperature sensor for **Existing target-temperature template sensor (read-only comparison)**. Leave the automatic acceptance option off and existing heating controller in charge while comparing. Keep the same planned session dates and targets in both planners. No changes to Spa Client or prior learned data are required. See [dev.48 preview notes](dev48-preview.md).

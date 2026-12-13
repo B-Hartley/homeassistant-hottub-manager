@@ -1,6 +1,6 @@
 # Current implementation status
 
-Updated **13 December 2026** for the dev.46 explicitly opted-in automatic acceptance workflow. Current packaged preview: **0.1.0-dev.47**. The earlier [first-release scope](design-review-2026-12-05.md) remains the product boundary; its baseline findings are not a current feature inventory.
+Updated **13 December 2026** for the dev.46 explicitly opted-in automatic acceptance workflow. Current packaged preview: **0.1.0-dev.48**. The earlier [first-release scope](design-review-2026-12-05.md) remains the product boundary; its baseline findings are not a current feature inventory.
 
 **Normal operation remains observation-only with editable planning state. The administrator-only supervised test options and automatic thermostat acceptance opt-in are disabled by default. The optional Telegram planner replies only to explicitly authorized requests and is disabled by default. There is no automatic lighting writer.** An accepted booking, a feasible forecast or a passing diagnostic checklist does not authorize a physical command. Existing heating automations remain responsible for operation.
 
@@ -136,3 +136,7 @@ The HA owner now connects the independent authority adapter and epoch-bound sche
 ## dev.47 passive sampling
 
 Five-second local cache sampling shares the water qualification and advisory cooling estimator with the 30-second observation cycle. A settled natural circulation burst can supply one delayed changed numeric report. Idle repeated reports remain unqualified. A changed target, mode, missing source, unsettled new burst or unknown off-state breaks qualification. The higher cadence does not perform physical writes, authorize heating, promote switching candidates or persist extra training observations. See [dev.47 preview notes](dev47-preview.md).
+
+## dev.48 native schedule and independent legacy comparison
+
+A read-only native thermostat ramp is evaluated independently of the optimized forecast and optional legacy target sensor. Both raw and rounded legacy targets, signed differences, and a separate source-specific 24-hour comparison audit are available in the card. No new writer is enabled. See [dev.48 preview notes](dev48-preview.md).
