@@ -40,15 +40,42 @@ def valid_booking(session):
             and isinstance(session.id,str) and bool(session.id))
 
 
-def heat_due(session,net_rate,water):
+def heat_due(session,net_rate,water,events=()):
+    """Latest bounded start allowing for confirmed unavailable heating time.
+
+    This is a timing allowance, not a guarantee of thermal readiness. Work
+    backwards through the actual UTC intervals, consuming available time
+    once even if event feeds contain overlapping or duplicate events.
+    """
     if (not valid_booking(session) or not number(net_rate,.1,10)
             or not number(water,28,40)):
         return None
     hours=max(0,session.target-water)/net_rate+PREPARATION_HOURS
     if hours>MAX_PREHEAT_HOURS:
         return None
-    # UTC arithmetic so the duration is a real interval across DST changes.
-    return session.start.astimezone(ZoneInfo("UTC"))-timedelta(hours=hours)
+    finish=session.start.astimezone(ZoneInfo("UTC"))
+    earliest=finish-timedelta(hours=MAX_PREHEAT_HOURS)
+    remaining=timedelta(hours=hours)
+    cursor=finish
+    blocked=sorted(
+        ((max(earliest,e.start.astimezone(ZoneInfo("UTC"))),
+          min(finish,e.end.astimezone(ZoneInfo("UTC"))))
+         for e in events if e.confirmed is True and e.kind=="down"
+         and e.start.timestamp()<finish.timestamp()
+         and e.end.timestamp()>earliest.timestamp()),
+        key=lambda interval: interval[1],reverse=True)
+    for start,end in blocked:
+        if start>=cursor:
+            continue
+        if end<cursor:
+            gap=cursor-end
+            if remaining<=gap:
+                return cursor-remaining
+            remaining-=gap
+        cursor=start
+    # If the event leaves insufficient time, make best use of the bounded
+    # window rather than withholding all available preheat.
+    return max(earliest,cursor-remaining)
 
 
 def native_proposal(now,*,session,physical,grid,feed,event_down,paused,net_rate,
@@ -72,7 +99,7 @@ def native_proposal(now,*,session,physical,grid,feed,event_down,paused,net_rate,
         if start_ts<=now_ts<session.end.timestamp():
             active_target=session.target
         elif now_ts<start_ts:
-            due=heat_due(session,net_rate,timing)
+            due=heat_due(session,net_rate,timing,events)
             if due is None and committed is not True:
                 return withheld("native_preheat_unavailable")
             remaining=(start_ts-now_ts)/3600
@@ -112,7 +139,7 @@ class NativeSchedule:
             self.started=False
             self.start_time=self.basis=None
         water,basis=timing_water(kwargs["physical"],cooling)
-        due=heat_due(session,kwargs["net_rate"],water) if valid else None
+        due=heat_due(session,kwargs["net_rate"],water,kwargs.get("events",())) if valid else None
         proposal=native_proposal(now,timing=water,committed=self.started,**kwargs)
         if valid and proposal.reason in ("planned_preheat","authorized_session"):
             if not self.started:
