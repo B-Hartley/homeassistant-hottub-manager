@@ -169,8 +169,8 @@ class ControllerRuntime:
     def _source_identity(self):
         return getattr(self.transport,"source_identity",self.gate.source)
 
-    def _release_current(self):
-        """Final synchronous release guard, after the transport's last read."""
+    def _release_claim_current(self):
+        """Check local ownership before sampling independent release evidence."""
         claim=self.release_claim
         record=self.acknowledged_demand
         try:
@@ -179,7 +179,6 @@ class ControllerRuntime:
                     and claim.usable(self.clock())
                     and self.gate.source==claim.entity and self._source_identity()==claim.source
                     and self.release_current is not None
-                    and self.release_current(claim.actor,claim.source) is True
                     and (record.operation,record.target,record.source)==
                         (claim.operation,claim.before,claim.source)
                     and self.demand_state not in ("external_override","uncertain")
@@ -187,9 +186,19 @@ class ControllerRuntime:
         except Exception:
             return False
 
+    def _release_current(self):
+        """Final synchronous release guard, after the transport's last read."""
+        try:
+            return (self._release_claim_current()
+                    and self.release_current(self.release_claim.actor,self.release_claim.source) is True)
+        except Exception:
+            return False
+
     async def _authorize_release(self,decision):
         claim=self.release_claim
-        if (not self._release_current() or self.release_evidence is None
+        # A failed heating sample can leave no fresh administrator evidence.
+        # Obtain independent release evidence before checking its freshness.
+        if (not self._release_claim_current() or self.release_evidence is None
                 or decision.target!=28 or decision.reason!="owned_demand_release"):
             return False
         evidence=await self.release_evidence(claim.actor)

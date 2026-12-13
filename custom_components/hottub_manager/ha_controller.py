@@ -1,22 +1,22 @@
 """HA ownership of explicitly opted-in single-command commissioning.
 
-Observation setup is independent of physical control availability. No
-background writer or automatic controller is connected.
+Observation setup is independent of physical control availability. Automatic
+acceptance is internal only; no startup, service or diagnostics path starts it.
 """
 import asyncio
 from time import monotonic
+from copy import deepcopy
 from homeassistant.helpers.storage import Store
 from .actuator_journal import Journal
 from .commissioning_gate import CommissioningGate
 from .controller_runtime import ControllerRuntime
+from .automatic_driver import AutomaticDriver
+from .ha_automatic_authority import AutomaticAuthority
 from .ha_spa_frames import create_frame_provider
 from .ha_spa_transport import create_transport
 from .source_config import source_config,runtime_options
 from .ha_supervised_evidence import administrator,evidence_report,supervised_evidence,age_grid_sample
 from .spa_transport import reading
-
-async def deny(_actor):
-    return None
 
 class ControllerOwner:
     def __init__(self,hass,entry):
@@ -30,6 +30,10 @@ class ControllerOwner:
         self.generation=0
         self.light_generation=0
         self.runtime=None
+        self.automatic_authority=None
+        self.automatic_driver=None
+        self.automatic_task=None
+        self.automatic_outcome=None
         self.diagnostic_frames=None
         self.powerwall_evidence=None
 
@@ -49,6 +53,32 @@ class ControllerOwner:
         except Exception:
             return None
 
+    def _automatic_running(self):
+        return self.automatic_task is not None and not self.automatic_task.done()
+
+    def _revoke_control(self):
+        if self.automatic_authority is not None:
+            self.automatic_authority.revoke()
+        if self.runtime is not None:
+            self.runtime.revoke()
+        if self.automatic_driver is not None:
+            self.automatic_driver.stop()
+
+    async def _drain_automatic(self):
+        task=self.automatic_task
+        if task is not None:
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                # A retired driver may already have been cancelled by HA.
+                # Do not confuse that with cancellation of this drain caller.
+                if not task.cancelled() or asyncio.current_task().cancelling():
+                    raise
+            except Exception:
+                # The done callback records the terminal driver error. Its
+                # failure cannot prevent closing the underlying runtime.
+                pass
+
     async def status(self):
         async with self.lock:
             if self.closed:
@@ -64,6 +94,9 @@ class ControllerOwner:
                     "physical_commands_enabled":False,
                     "last_acknowledged_command":acknowledged,
                     "automatic_demand":demand,
+                    "automatic_controller":{"running":self._automatic_running(),
+                        "last_outcome":self.automatic_outcome,
+                        "last_cycle":getattr(getattr(self.automatic_driver,"last_result",None),"status",None)},
                     "supervised_test_enabled":self.test_enabled()}
 
     async def diagnostics(self,actor,now):
@@ -108,9 +141,11 @@ class ControllerOwner:
             if self.runtime is not None:
                 return self.runtime
             pinned_options=runtime_options(self.entry.options)
+            pinned_data=deepcopy(self.entry.data)
             entity=source_config(self.entry)["thermostat"]
             def enabled():
-                return self.test_enabled() and runtime_options(self.entry.options)==pinned_options
+                return (self.test_enabled() and self.entry.data==pinned_data
+                        and runtime_options(self.entry.options)==pinned_options)
             def write_guard():
                 return (enabled() and self.runtime is not None
                         and self.runtime.transmission_current())
@@ -120,12 +155,11 @@ class ControllerOwner:
             initial=await transport.read()
             if not initial.available or not initial.fresh or not initial.celsius:
                 raise ValueError("Physical source not verified")
-            gate=CommissioningGate(Store(self.hass,1,
-                f"hottub_manager.{self.entry.entry_id}.commissioning"),entity,monotonic,deny)
             if self.closed:
                 raise RuntimeError("Controller owner closed")
             await self.journal.pending()
-            if self.closed or runtime_options(self.entry.options)!=pinned_options:
+            if (self.closed or self.entry.data!=pinned_data
+                    or runtime_options(self.entry.options)!=pinned_options):
                 raise RuntimeError("Controller configuration changed")
             self.journal.bind_source(transport.source_identity)
             async def evidence(actor):
@@ -139,9 +173,90 @@ class ControllerOwner:
             program_reader=getattr(observer,"current_target_program",None)
             program_current=getattr(observer,"target_program_is_current",None)
             program_status=getattr(observer,"target_program_snapshot",None)
+            def automatic_config_current():
+                return (enabled() and observer is not None
+                        and getattr(self.entry,"runtime_data",None) is observer
+                        and getattr(observer,"closed",True) is False)
+            def review_ready():
+                data=getattr(observer,"data",None)
+                return (automatic_config_current() and getattr(observer,"last_update_success",False) is True
+                        and isinstance(data,dict) and data.get("commissioning_status")=="review_required"
+                        and callable(program_status) and program_status().status=="ready")
+            def now():
+                from homeassistant.util import dt as dt_util
+                return dt_util.now()
+            authority=AutomaticAuthority(self.hass,self.entry,transport,entity,monotonic,now,self._grid_sample,
+                configuration_current=automatic_config_current,review_ready=review_ready,
+                proof_reader=lambda:self.runtime.supervised_pass if self.runtime is not None else None)
+            gate=CommissioningGate(Store(self.hass,1,
+                f"hottub_manager.{self.entry.entry_id}.commissioning"),entity,monotonic,authority.evidence)
             self.runtime=ControllerRuntime(transport,self.journal,gate,evidence,monotonic,
-                program_reader=program_reader,program_current=program_current,program_status=program_status)
+                program_reader=program_reader,program_current=program_current,program_status=program_status,
+                automatic_current=authority.current,release_evidence=authority.release_evidence,
+                release_current=authority.release_current)
+            self.automatic_authority=authority
             return self.runtime
+
+    async def start_automatic(self,actor):
+        """Internal acceptance only. Requires a new same-runtime supervised pass.
+
+        Not registered as a HA service. Never called during setup or reload.
+        """
+        generation=self.generation
+        async with self.action_lock:
+            if not await administrator(self.hass,actor):
+                raise PermissionError("Active administrator required")
+            if self.closed or generation!=self.generation or not self.test_enabled():
+                return {"status":"automatic_disarmed"}
+            if self._automatic_running():
+                return {"status":"driver_already_running"}
+            runtime=self.runtime
+            authority=self.automatic_authority
+            if runtime is None or authority is None:
+                return {"status":"supervised_test_required"}
+            self.automatic_task=None
+            self.automatic_driver=None
+            started=False
+            try:
+                if not await authority.review(actor):
+                    return {"status":"review_required"}
+                if self.closed or generation!=self.generation or not await runtime.arm_automatic(actor):
+                    return {"status":"automatic_disarmed"}
+                if self.closed or generation!=self.generation:
+                    return {"status":"automatic_disarmed"}
+                epoch=runtime.automatic_epoch
+                if epoch is None:
+                    return {"status":"automatic_disarmed"}
+                driver=AutomaticDriver(runtime)
+                work=driver.run(epoch)
+                try:
+                    task=self.hass.async_create_background_task(work,"hottub_manager automatic controller")
+                except BaseException:
+                    work.close()
+                    raise
+                self.automatic_driver=driver
+                self.automatic_task=task
+                self.automatic_outcome=None
+                def retired(completed):
+                    runtime.revoke_automatic_epoch(epoch)
+                    if self.automatic_task is completed:
+                        authority.revoke()
+                        if completed.cancelled():
+                            self.automatic_outcome="driver_cancelled"
+                        elif completed.exception() is not None:
+                            self.automatic_outcome="driver_error"
+                        else:
+                            self.automatic_outcome=completed.result().status
+                task.add_done_callback(retired)
+                started=True
+                return {"status":"automatic_started"}
+            finally:
+                if not started:
+                    authority.revoke()
+                    # A failed review may be retried while the supervised proof
+                    # remains valid. Never leave a successful but unowned arm.
+                    if runtime.automatic_epoch is not None:
+                        runtime.revoke()
 
     async def supervised_action(self,actor,command,**data):
         """Serialize thermostat and light commissioning actions on this entry."""
@@ -153,8 +268,7 @@ class ControllerOwner:
             # constructed its runtime yet, even if this caller stops waiting.
             self.generation+=1
             generation=self.generation
-            if self.runtime is not None:
-                self.runtime.revoke()
+            self._revoke_control()
         async with self.action_lock:
             return await self._supervised_action(actor,command,generation,**data)
 
@@ -169,9 +283,14 @@ class ControllerOwner:
         if command in ("prepare","execute") and not self.test_enabled():
             raise ValueError("Supervised test is disabled in integration options")
         if command=="cancel":
+            await self._drain_automatic()
             if self.runtime is not None:
                 await self.runtime.cancel()
             return {"status":"cancelled"}
+        if self._automatic_running():
+            raise RuntimeError("Stop automatic control before supervised testing")
+        if self.automatic_authority is not None:
+            self.automatic_authority.revoke()
         if command=="execute":
             # A permit cannot survive an entry reload or restart.
             if self.runtime is None:
@@ -232,6 +351,8 @@ class ControllerOwner:
                 raise PermissionError("Active administrator required")
             if generation!=self.light_generation:
                 raise RuntimeError("Lighting request cancelled")
+            if self._automatic_running() and command!="cancel":
+                raise RuntimeError("Stop automatic control before lighting testing")
             owner=self.lighting()
             if command=="prepare":
                 result=await owner.prepare(actor)
@@ -253,14 +374,16 @@ class ControllerOwner:
         self.closed=True
         self.generation+=1
         self.light_generation+=1
-        if self.runtime is not None:
-            self.runtime.revoke()
+        self._revoke_control()
         if self.light_owner is not None:
             self.light_owner.revoke()
         async with self.action_lock:
             try:
-                if self.light_owner is not None:
-                    await self.light_owner.close()
+                try:
+                    await self._drain_automatic()
+                finally:
+                    if self.light_owner is not None:
+                        await self.light_owner.close()
             finally:
                 # A failed or cancelled optional light drain must not leave
                 # the thermostat owner alive during entry retirement.

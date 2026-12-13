@@ -543,3 +543,77 @@ class OwnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(guard())
         runtime.revoke()
         self.assertFalse(guard())
+
+    async def _automatic_fixture(self):
+        import test_ha_automatic_authority as fixtures
+        fixture=fixtures.AuthorityTests()
+        fixture.setUp()
+        await fixture.supervised()
+        self.owner.runtime=fixture.runtime
+        self.owner.automatic_authority=fixture.authority
+        self.owner.hass=fixture.hass
+        self.owner.entry.options["supervised_test_enabled"]=True
+        self.owner.hass.async_create_background_task=lambda work,name:asyncio.create_task(work,name=name)
+        self.addAsyncCleanup(self.owner.close)
+        return fixture
+
+    async def test_owner_start_requires_supervised_pass_and_never_builds_transport(self):
+        self.owner.hass=SimpleNamespace(auth=SimpleNamespace(
+            async_get_user=AsyncMock(return_value=SimpleNamespace(is_admin=True,is_active=True))))
+        self.assertEqual((await self.owner.start_automatic("admin"))["status"],"automatic_disarmed")
+        self.owner.entry.options["supervised_test_enabled"]=True
+        self.assertEqual((await self.owner.start_automatic("admin"))["status"],"supervised_test_required")
+        self.transport_factory.assert_not_called()
+        self.assertIsNone(self.owner.automatic_task)
+
+    async def test_owner_automatic_start_serializes_and_cancel_drains(self):
+        fixture=await self._automatic_fixture()
+        entered,resume=asyncio.Event(),asyncio.Event()
+        async def save():
+            entered.set()
+            await resume.wait()
+        fixture.journal.after_begin=save
+        self.assertEqual((await self.owner.start_automatic("admin"))["status"],"automatic_started")
+        await asyncio.wait_for(entered.wait(),1)
+        self.assertEqual((await self.owner.start_automatic("admin"))["status"],"driver_already_running")
+        with self.assertRaisesRegex(RuntimeError,"Stop automatic"):
+            await self.owner.supervised_action("admin","prepare",target=35)
+        task=asyncio.create_task(self.owner.supervised_action("admin","cancel"))
+        await asyncio.sleep(0)
+        self.assertFalse(fixture.authority.reviewed)
+        self.assertIsNone(fixture.runtime.automatic_epoch)
+        resume.set()
+        self.assertEqual((await asyncio.wait_for(task,1))["status"],"cancelled")
+        self.assertTrue(self.owner.automatic_task.done())
+        self.assertEqual(fixture.transport.sent,[35.5])
+        self.assertEqual(fixture.journal.completed,["acknowledged","not_sent"])
+
+    async def test_owner_close_revokes_an_automatic_task_before_first_tick(self):
+        fixture=await self._automatic_fixture()
+        self.assertEqual((await self.owner.start_automatic("admin"))["status"],"automatic_started")
+        await self.owner.close()
+        self.assertTrue(self.owner.automatic_task.done())
+        self.assertTrue(fixture.runtime.closed)
+        self.assertFalse(fixture.authority.reviewed)
+        self.assertEqual(fixture.transport.sent,[35.5])
+
+    async def test_scheduler_creation_failure_disarms(self):
+        fixture=await self._automatic_fixture()
+        def failed(work,name):
+            raise RuntimeError("Task creation failed")
+        self.owner.hass.async_create_background_task=failed
+        with self.assertRaisesRegex(RuntimeError,"Task creation failed"):
+            await self.owner.start_automatic("admin")
+        self.assertFalse(fixture.authority.reviewed)
+        self.assertIsNone(fixture.runtime.automatic_epoch)
+        self.assertEqual(fixture.transport.sent,[35.5])
+
+    async def test_cancelled_background_task_does_not_prevent_owner_close(self):
+        fixture=await self._automatic_fixture()
+        self.assertEqual((await self.owner.start_automatic("admin"))["status"],"automatic_started")
+        self.owner.automatic_task.cancel()
+        await asyncio.gather(self.owner.automatic_task,return_exceptions=True)
+        await self.owner.close()
+        self.assertTrue(fixture.runtime.closed)
+        self.assertFalse(fixture.authority.reviewed)
+        self.assertEqual(fixture.transport.sent,[35.5])
