@@ -170,7 +170,7 @@ class ControllerOwner:
             if self.runtime is not None:
                 return self.runtime
             pinned_options=runtime_options(self.entry.options)
-            pinned_data=deepcopy(self.entry.data)
+            pinned_data=deepcopy(dict(self.entry.data))
             entity=source_config(self.entry)["thermostat"]
             def enabled():
                 return (self.test_enabled() and self.entry.data==pinned_data
