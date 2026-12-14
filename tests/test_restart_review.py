@@ -34,3 +34,7 @@ class RestartReviewTests(unittest.TestCase):
         self.assertTrue(standby_acknowledgement(record,self.source))
         for change in ({"source":"b"*64},{"operation":""},{"target":38.5},{"target":"28"},{"target":True}):
             self.assertFalse(standby_acknowledgement(record|change,self.source))
+
+    def test_read_only_ha_config_mappings_match_plain_dict(self):
+        from types import MappingProxyType
+        self.assertEqual(review_record(self.actor,self.source,MappingProxyType(self.data),MappingProxyType(self.options)),self.record)
