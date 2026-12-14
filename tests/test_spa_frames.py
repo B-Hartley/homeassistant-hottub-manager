@@ -106,3 +106,20 @@ class FrameTests(unittest.IsolatedAsyncioTestCase):
             self.assertIs(f.light2,expected)
         c.raw.pop("light1")
         self.assertIsNone(decode_frame(c.raw).light1)
+
+    async def test_pinned_reader_reports_replaced_client_without_following_it(self):
+        clients=[Client()]
+        frames=provider(lambda:clients[0])
+        self.assertFalse(frames.source_replaced())
+        self.assertIsNotNone(await frames())
+        self.assertFalse(frames.source_replaced())
+        clients[0]=None
+        self.assertFalse(frames.source_replaced())
+        self.assertIsNone(await frames())
+        clients[0]=Client()
+        self.assertTrue(frames.source_replaced())
+        self.assertIsNone(await frames())
+        self.assertTrue(frames.source_replaced())
+        fresh=provider(lambda:clients[0])
+        self.assertIsNotNone(await fresh())
+        self.assertFalse(fresh.source_replaced())
