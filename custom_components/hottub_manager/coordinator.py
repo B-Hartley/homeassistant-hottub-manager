@@ -581,6 +581,7 @@ class Observer(DataUpdateCoordinator):
         # Update both sampling trackers before the first subsequent await; a
         # timer tick must never make this refresh process an older frame twice.
         signals = read_signals(self.hass.states, self.entry.options.get("activity_bindings", {}))
+        inference = self.door_lid_usage.update(monotonic(),signals) if self.door_lid_usage is not None else None
         prior_model = self.calibration.model()
         self._passive_model = prior_model
         self._passive_model_episodes = self.calibration.episodes
@@ -597,7 +598,6 @@ class Observer(DataUpdateCoordinator):
         upcoming = () if session_state.paused else occurrences(session_state, self.recurring(now), now)
         session = upcoming[0] if upcoming else None
         activity = classify(signals, self.previously_occupied)
-        inference = self.door_lid_usage.update(monotonic(),signals) if self.door_lid_usage is not None else None
         held_water = cooling["spa_water_report_may_be_held"] or physical["spa_sampling_uncertain"]
         cooling["spa_water_report_may_be_held"] = held_water
         physical["spa_water_report_may_be_held"] = held_water
@@ -889,6 +889,8 @@ class Observer(DataUpdateCoordinator):
             "heating_count": model["heating_count"],
             "activity": inference.activity if inference is not None else activity.value,
             "usage_confidence": inference.confidence if inference is not None else None,
+            "usage_support": ", ".join(key for key in ("people","lights","jets","patio_motion")
+                if getattr(signals,key) is True) or None,
             "usage_profile": observed_profile(replace(signals,lid=inference.lid) if inference is not None else signals).value,
             "lid": inference.lid if inference is not None else signals.lid,
             "raw_lid": signals.lid,
