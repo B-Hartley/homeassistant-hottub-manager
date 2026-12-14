@@ -147,3 +147,71 @@ class CoolingEstimateTests(unittest.TestCase):
         r=self.step(130,True,37,spa_water_sampling="flow_settling")
         self.assertEqual(r["cooling_estimate_status"],"waiting_for_circulation_sample")
         self.assertIsNone(self.step(160,False,37.5,spa_water_sampling="idle_report_unverified")["estimated_water"])
+
+    def test_startup_waiting_and_reset_without_anchor_do_not_count_a_loss(self):
+        r=self.step(100,False)
+        self.assertEqual(r["cooling_last_reset_reason"],"startup")
+        self.assertIsNone(r["cooling_last_anchor_loss_reason"])
+        self.assertEqual(r["cooling_anchor_loss_count"],0)
+        r=self.step(130,False,spa_status="stale_packet")
+        self.assertEqual(r["cooling_last_reset_reason"],"physical_packet_unavailable")
+        self.assertEqual(r["cooling_anchor_loss_count"],0)
+        r=self.step(160,False)
+        self.assertEqual(r["cooling_estimate_status"],"waiting_for_circulation_sample")
+        self.assertEqual(r["cooling_last_reset_reason"],"physical_packet_unavailable")
+
+    def test_anchor_loss_reason_survives_waiting_and_repeated_reset(self):
+        self.anchor()
+        self.step(160,False)
+        r=self.step(190,False,spa_status="stale_packet")
+        self.assertEqual(r["cooling_last_anchor_loss_reason"],"physical_packet_unavailable")
+        self.assertEqual(r["cooling_anchor_loss_count"],1)
+        self.assertIsNone(r["estimated_water"])
+        self.signals.lid=None
+        r=self.step(220,False)
+        self.assertEqual(r["cooling_last_reset_reason"],"lid_not_confirmed_closed")
+        self.assertEqual(r["cooling_last_anchor_loss_reason"],"physical_packet_unavailable")
+        self.assertEqual(r["cooling_anchor_loss_count"],1)
+        self.signals.lid="closed"
+        r=self.step(250,False)
+        self.assertEqual(r["cooling_estimate_status"],"waiting_for_circulation_sample")
+        self.assertEqual(r["cooling_last_reset_reason"],"lid_not_confirmed_closed")
+        self.step(280,True)
+        r=self.step(310,True)
+        self.assertEqual(r["cooling_estimate_status"],"circulation_sample")
+        self.assertEqual(r["cooling_anchor_loss_count"],1)
+        r=self.step(340,False,spa_physical_target=28.5)
+        self.assertEqual(r["cooling_anchor_loss_count"],2)
+        self.assertEqual(r["cooling_last_anchor_loss_reason"],"setpoint_changed")
+        self.assertIsNone(r["estimated_water"])
+
+    def test_diagnostic_reasons_for_occupancy_heater_gap_and_model(self):
+        for reason,changes,signal,gap,model in (
+            ("occupancy_not_confirmed_clear",{},("people",None),30,False),
+            ("heater_not_confirmed_off",{"spa_physical_heating":True},None,30,False),
+            ("jets_not_confirmed_off",{"spa_physical_pump1":"Low"},None,30,False),
+            ("packet_continuity_lost",{},None,120,False),
+            ("ambient_or_model_unavailable",{},None,30,True)):
+            with self.subTest(reason=reason):
+                self.setUp()
+                self.anchor()
+                if signal: setattr(self.signals,*signal)
+                if model: self.model["cooling_count"]=0
+                r=self.step(130+gap,False,**changes)
+                self.assertEqual(r["cooling_last_anchor_loss_reason"],reason)
+                self.assertEqual(r["cooling_anchor_loss_count"],1)
+                self.assertIsNone(r["estimated_water"])
+
+    def test_expiry_and_unexpected_change_are_counted_once(self):
+        self.anchor()
+        for t in range(160,9191,30):
+            r=self.step(t,False,None)
+        self.assertEqual(r["cooling_last_anchor_loss_reason"],"anchor_expired")
+        self.assertEqual(r["cooling_anchor_loss_count"],1)
+        self.setUp()
+        self.anchor()
+        r=self.step(160,False,33)
+        self.assertEqual(r["cooling_last_anchor_loss_reason"],"unexpected_temperature_change")
+        self.assertEqual(r["cooling_anchor_loss_count"],1)
+        r=self.step(190,False,33)
+        self.assertEqual(r["cooling_anchor_loss_count"],1)
