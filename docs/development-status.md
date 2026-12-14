@@ -188,3 +188,7 @@ Before preheat, preview a five-to-two-minute measurement window only when the ti
 ## dev.55 bounded measurement opportunities and settled trial evidence
 
 Packages the advisory measurement-window preview from PR #79 and a stricter measurement experiment observation. A numeric packet during early circulation no longer completes the trial; require at least 55 seconds between observed flowing packets in one cycle, plus the existing qualified sample rules. The longest observed span is advisory, not an exact flow duration. No change to ordinary water sampling, learned model or native control. See [dev.55 preview](dev55-preview.md).
+
+## Cooling-anchor diagnostics
+
+Track the most recent cooling-evidence reset reason, the most recent actual lost-anchor reason, and the number of anchors lost since integration load. These are diagnostic history, not measurements or control inputs. Startup and repeated resets without an anchor do not count as lost anchors. Distinguish missing packet/target/mode evidence, usage and heater changes, model availability, continuity gaps, expiry and unexpected temperatures. Preserve the reason while waiting for the next qualified circulation sample. Existing estimation and qualification rules are unchanged. No persistent anchor restoration or relaxation of evidence requirements.
