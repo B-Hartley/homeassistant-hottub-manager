@@ -496,6 +496,11 @@ class HotTubManagerCard extends HTMLElement {
         }
         this.node("small","Only while beside the empty tub with the lid closed: use supervised_test prepare_local and execute_local, confirming each action. This preview is not permission to heat.",section,"muted");
       }
+      const probe=controller.diagnostics?.measurement_probe_preview;
+      if(probe?.supported===true){
+        this.node("small","Same-target measurement experiment: "+(probe.candidate_available===true?fmt(probe.target," °C")+" unchanged target available":"requires idle Ready spa")+" · "+(probe.enabled===true&&probe.checks_clear_if_witnessed===true?"local checks available":"not ready for local test"),section,"muted");
+        this.node("small","Only a locally witnessed prepare_probe / execute_probe experiment. An unchanged setpoint is not proof of circulation or a fresh temperature.",section,"muted");
+      }
       this.node("small","Diagnostic checks do not grant permission to control the spa.",section,"muted");
     }
     const telegram=p.telegram_planner;
