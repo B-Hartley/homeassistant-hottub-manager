@@ -126,8 +126,9 @@ class TelemetryTests(unittest.TestCase):
               "measurement_observation_at":stamp,
               "measurement_observation_target":28,
               "measurement_observation_flow_seconds":5,
+              "measurement_observation_flow_span_seconds":55,
               "measurement_observation_water":38,
-              "measurement_observation_sample_seconds":30,
+              "measurement_observation_sample_seconds":60,
               "measurement_observation_heating_seen":False}
         r=telemetry(data,True)
         for k,v in data.items():
