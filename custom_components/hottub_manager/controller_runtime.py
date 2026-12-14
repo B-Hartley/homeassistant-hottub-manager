@@ -663,7 +663,7 @@ class ControllerRuntime:
             self.active_generation=generation
             try:
                 permit=await self.supervised.prepare(actor,target,locally_witnessed=locally_witnessed,
-                    measurement_probe=measurement_probe)
+                    **({"measurement_probe":True} if measurement_probe is True else {}))
                 if self.closed or generation!=self.generation:
                     await self.supervised.cancel()
                     raise RuntimeError("Controller revoked")
@@ -680,8 +680,8 @@ class ControllerRuntime:
             permit=self.supervised.permit
             try:
                 result=await self.supervised.execute(actor,token,locally_witnessed=locally_witnessed,
-                    measurement_probe=measurement_probe)
-                if (result.status=="acknowledged" and permit is not None and not permit.measurement_probe
+                    **({"measurement_probe":True} if measurement_probe is True else {}))
+                if (result.status=="acknowledged" and permit is not None and not getattr(permit,"measurement_probe",False)
                         and not self.closed and self.active_generation==self.generation):
                     self.supervised_pass=(actor,permit.target,result.operation)
                 return result
