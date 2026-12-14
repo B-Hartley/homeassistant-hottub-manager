@@ -91,7 +91,10 @@ class MeasurementOpportunityTests(unittest.TestCase):
     def test_dst_fold_preview_uses_absolute_time(self):
         london=ZoneInfo("Europe/London")
         start=datetime(2026,10,25,1,2,tzinfo=london,fold=1)
-        booking=replace(self.booking,start=start,end=start+timedelta(minutes=30))
+        # Arithmetic on a fold=1 wall time resets fold to zero. Construct the
+        # end from an elapsed UTC interval, not the earlier occurrence.
+        end=(start.astimezone(timezone.utc)+timedelta(minutes=30)).astimezone(london)
+        booking=replace(self.booking,start=start,end=end)
         now=start.astimezone(timezone.utc)-timedelta(minutes=3)
         r=self.check(now.astimezone(london),session=booking,
                      timing=self.timing|{"native_schedule_committed":True})
