@@ -95,7 +95,7 @@ history_import:
 
 supervised_test:
   name: Supervised commissioning test
-  description: Explicit administrator-only downward half-degree test; disabled by default. Never enables automatic control.
+  description: Explicit administrator-only downward half-degree test or locally witnessed same-target measurement experiment; disabled by default. Never enables automatic control.
   fields:
     entry_id:
       required: true
@@ -105,7 +105,7 @@ supervised_test:
       required: true
       selector:
         select:
-          options: [prepare, execute, prepare_local, execute_local, cancel, inspect_recovery, review_recovery]
+          options: [prepare, execute, prepare_local, execute_local, prepare_probe, execute_probe, cancel, inspect_recovery, review_recovery]
     target:
       description: Requested test target or observed recovery target.
       selector:
@@ -123,7 +123,7 @@ supervised_test:
       selector:
         text:
     confirm:
-      description: Confirm execution or recovery review. For prepare_local and execute_local, confirm in person that the tub is empty, the lid is closed, and you will stay beside it throughout the downward test. Never confirm remotely or via automation.
+      description: Confirm execution or recovery review. For prepare_local, execute_local, prepare_probe and execute_probe, confirm in person that the tub is empty, the lid is closed, and you will stay beside it throughout the test. Never confirm remotely or via automation.
       default: false
       selector:
         boolean:
