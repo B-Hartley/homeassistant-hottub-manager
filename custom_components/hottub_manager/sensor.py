@@ -48,6 +48,7 @@ SENSORS = (
     ("lid", "Observed lid", None),
     ("raw_lid", "Raw lid classification", None),
     ("usage_confidence", "Usage confidence", None),
+    ("usage_support", "Usage supporting signals", None),
     ("usage_inferred_count", "Inferred usage count", None),
     ("loss", "Learned closed cover loss coefficient", None),
     ("gain", "Learned gross heating rate", None),
