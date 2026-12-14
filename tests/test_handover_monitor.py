@@ -25,7 +25,7 @@ class HandoverMonitorTests(unittest.TestCase):
         for report in (inventory("on"),inventory("unavailable",None),
                        inventory(current=1),inventory(script_clear=False)):
             self.assertEqual(handover_issue("active",report),"possible_conflict")
-        self.assertEqual(handover_issue("unavailable",inventory("unavailable",None)),"unverified")
+        self.assertEqual(handover_issue("unavailable",inventory("unavailable",None)),"ownership_unverified")
 
     def test_warning_requires_continuous_two_minute_evidence_and_delivery(self):
         m=HandoverMonitor()
@@ -64,3 +64,31 @@ class HandoverMonitorTests(unittest.TestCase):
         for time in (31,61,91):
             self.assertIsNone(m.update(time,"unavailable",inventory()))
         self.assertEqual(m.update(121,"unavailable",inventory()),"no_owner")
+
+    def test_mixed_unavailable_or_unverified_execution_needs_attention(self):
+        mixed=inventory("off")
+        mixed["writers"].append({"kind":"automation","state":"on","current":0,"clear":False})
+        for report in (mixed,inventory("unavailable",None),inventory("off",None),
+                       inventory("off",1)):
+            with self.subTest(report=report):
+                self.assertEqual(handover_issue("observation_only",report),"ownership_unverified")
+                self.assertEqual(handover_issue("active",report),"possible_conflict")
+
+    def test_uncertain_ownership_is_debounced_and_never_clears_a_warning(self):
+        m=HandoverMonitor()
+        m.delivered_action("no_owner")
+        report=inventory("unavailable",None)
+        for time in (0,30,60,90):
+            self.assertIsNone(m.update(time,"unavailable",report))
+            self.assertEqual(m.delivered,"no_owner")
+        self.assertEqual(m.update(120,"unavailable",report),"ownership_unverified")
+        m.delivered_action("ownership_unverified")
+        self.assertIsNone(m.update(150,"unavailable",report))
+        self.assertIsNone(m.update(180,"observation_only",inventory(reviewed=False)))
+        self.assertEqual(m.delivered,"ownership_unverified")
+        self.assertEqual(m.update(210,"observation_only",inventory("on")),"clear")
+
+    def test_unknown_review_and_empty_inventory_are_not_ownership_assessments(self):
+        for report in (None,inventory(reviewed=False),{"reviewed":True,"valid":False},
+                       {"reviewed":True,"valid":True,"writers":[]}):
+            self.assertEqual(handover_issue("unavailable",report),"unverified")
