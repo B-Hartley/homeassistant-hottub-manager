@@ -1,13 +1,13 @@
 """Strict argument contract for the administrator-only commissioning action."""
 from math import isfinite
 
-FIELDS={"prepare":{"target"},"execute":{"token"},"prepare_local":{"target"},"execute_local":{"token"},"cancel":set(),
+FIELDS={"prepare":{"target"},"execute":{"token"},"prepare_local":{"target"},"execute_local":{"token"},"prepare_probe":{"target"},"execute_probe":{"token"},"cancel":set(),
         "inspect_recovery":set(),"review_recovery":{"operation","target"}}
 
 def validate_request(command,data,confirm):
     if command not in FIELDS or set(data)!=FIELDS[command]:
         raise ValueError("Incorrect supervised command arguments")
-    if command in ("execute","prepare_local","execute_local","review_recovery") and confirm is not True:
+    if command in ("execute","prepare_local","execute_local","prepare_probe","execute_probe","review_recovery") and confirm is not True:
         raise ValueError("Explicit confirmation required")
     if "target" in data:
         target=data["target"]
