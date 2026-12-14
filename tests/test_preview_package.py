@@ -20,7 +20,8 @@ class PackageTests(unittest.TestCase):
         (c/"www").mkdir()
         (c/"www"/"hottub-manager-card.js").write_bytes((root/"www"/"hottub-manager-card.js").read_bytes())
         (root/"docs").mkdir()
-        (root/"docs"/"observer-install.md").write_text("")
+        for name in ("observer-install.md", "actions.md", "supervised-command.md", "quality-review.md"):
+            (root/"docs"/name).write_text("")
         return c
     def test_archive(self):
         with tempfile.TemporaryDirectory() as d:
@@ -29,6 +30,9 @@ class PackageTests(unittest.TestCase):
             p=build(root)
             with ZipFile(p) as z:
                 self.assertIn("custom_components/hottub_manager/manifest.json",z.namelist())
+                self.assertIn("docs/actions.md", z.namelist())
+                self.assertIn("docs/supervised-command.md", z.namelist())
+                self.assertIn("docs/quality-review.md", z.namelist())
                 self.assertIn("custom_components/hottub_manager/version.py",z.namelist())
                 self.assertIn("www/hottub-manager-card.js",z.namelist())
                 self.assertIn("custom_components/hottub_manager/www/hottub-manager-card.js",z.namelist())

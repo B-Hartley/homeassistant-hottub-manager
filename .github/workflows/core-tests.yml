@@ -29,3 +29,17 @@ jobs:
           name: hottub-manager-observer-preview
           path: dist/hottub-manager-observer-preview.zip
           if-no-files-found: error
+  home-assistant:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+          cache: pip
+          cache-dependency-path: tests/ha/requirements.txt
+      - run: python -m pip install -r tests/ha/requirements.txt
+      - run: >-
+          python -m pytest --asyncio-mode=auto tests/ha
+          --cov=custom_components.hottub_manager.config_flow
+          --cov-branch --cov-report=term-missing --cov-fail-under=100

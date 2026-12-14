@@ -1,23 +1,296 @@
-"""Select a thermostat and locally configured temperature preferences."""
-from homeassistant.core import callback
-from .schedule_settings import default_settings, validate_settings
+"""Set up a spa observer and edit its local planning preferences."""
+
+from typing import Any
+
 import voluptuous as vol
 from homeassistant import config_entries
+from homeassistant.config_entries import ConfigFlowResult
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import selector
+from homeassistant.util import dt as dt_util
+
 from . import DOMAIN
 from .activity_inputs import BINARY_FIELDS
 from .grid_inputs import BINDINGS
-from .source_config import source_config,preferences
-from .native_schedule import legacy_source
-from .writer_inventory import inventory_options
 from .ha_light_commissioning import lighting_options
-from .maintenance import KINDS,DEFAULT_INTERVALS,maintenance_options,options_from_form
-from .telegram_adapter import normalize_options as telegram_options
+from .ha_source import thermostat_error
+from .maintenance import (
+    DEFAULT_INTERVALS,
+    KINDS,
+    maintenance_options,
+    options_from_form,
+)
+from .native_schedule import legacy_source
 from .schedule_edit import validate_live
-from homeassistant.util import dt as dt_util
-from homeassistant.helpers import entity_registry as er
+from .schedule_settings import validate_settings
+from .source_config import outside_temperature, preferences, source_config
+from .telegram_adapter import normalize_options as telegram_options
+from .writer_inventory import inventory_options
+
+ACTIVITY_DOMAINS = {
+    **{key: ["binary_sensor", "switch", "light"] for key in BINARY_FIELDS},
+    "jets_second": ["binary_sensor", "switch"],
+    "lid": "sensor",
+}
+FLAGS = (
+    "octopus_repeating",
+    "outage_inverted",
+    "auto_extend",
+    "auto_finish",
+    "fixed_rates_confirmed",
+)
+RATES = {"cheap_rate": 10, "standard_rate": 10, "heater_power": 20}
+# Never carry an earlier review or opt-in forward on an options edit.
+OPT_INS = (
+    "commissioning_inventory_reviewed",
+    "supervised_test_enabled",
+    "automatic_acceptance_enabled",
+    "lighting_inventory_reviewed",
+    "lighting_test_enabled",
+    "telegram_planner_enabled",
+)
+
+
+def _entity(domain, **filters):
+    return selector.EntitySelector(selector.EntitySelectorConfig(domain=domain, **filters))
+
+
+def _optional(key, value):
+    # Defaults would silently restore a mapping that the user explicitly cleared.
+    return vol.Optional(key, description={"suggested_value": value} if value else {})
+
+
+def _source_fields(current):
+    return {
+        vol.Required(
+            "thermostat", **({"default": current["thermostat"]} if current else {})
+        ): _entity("climate", integration="spaclient"),
+        _optional("outside", current.get("outside")): _entity("sensor", device_class="temperature"),
+        vol.Required("normal_target", default=current.get("normal_target", 38.0)): vol.Coerce(
+            float
+        ),
+        vol.Required("finish_threshold", default=current.get("finish_threshold", 35.5)): vol.Coerce(
+            float
+        ),
+        vol.Required("net_rate", default=current.get("net_rate", 1.8)): vol.All(
+            vol.Coerce(float), vol.Range(min=0.1, max=10)
+        ),
+        vol.Required("learn_from_mode", default=current.get("learn_from_mode", False)): bool,
+    }
+
+
+def _maintenance_fields(options):
+    try:
+        sources, days, enabled = maintenance_options(options)
+    except ValueError:
+        sources, days, enabled = {}, DEFAULT_INTERVALS, False
+    return {
+        **{
+            _optional(f"maintenance_{kind}_source", sources.get(kind)): _entity("input_button")
+            for kind in KINDS
+        },
+        **{
+            vol.Required(f"maintenance_{kind}_days", default=days[kind]): vol.All(
+                vol.Coerce(int), vol.Range(min=0, max=730)
+            )
+            for kind in KINDS
+        },
+        vol.Required("maintenance_logging_enabled", default=enabled): bool,
+    }
+
+
+def _options_schema(entry):
+    options = entry.options
+    activity = options.get("activity_bindings", {})
+    evidence = options.get("activity_evidence_bindings", {})
+    return vol.Schema(
+        {
+            **_source_fields(source_config(entry)),
+            **{
+                _optional(key, activity.get(key)): _entity(domain)
+                for key, domain in ACTIVITY_DOMAINS.items()
+            },
+            **{
+                _optional(key, options.get(key)): _entity(domain)
+                for key, domain in BINDINGS.items()
+            },
+            _optional("legacy_target_entity", options.get("legacy_target_entity")): _entity(
+                ["sensor", "input_number"]
+            ),
+            **{
+                _optional(key, options.get(key)): _entity(["automation", "script"], multiple=True)
+                for key in ("commissioning_writers", "lighting_writers")
+            },
+            **{vol.Required(key, default=False): bool for key in OPT_INS},
+            vol.Required(
+                "control_strategy", default=options.get("control_strategy", "optimized")
+            ): vol.In(["optimized", "native"]),
+            **{
+                _optional(f"verified_{key}_source", evidence.get(key)): _entity(
+                    "sensor", integration="mqtt"
+                )
+                for key in ("people", "lid")
+            },
+            _optional("telegram_source", options.get("telegram_source")): _entity(
+                ["event", "notify"], integration="telegram_bot"
+            ),
+            _optional(
+                "telegram_allowed_pairs", options.get("telegram_allowed_pairs")
+            ): selector.TextSelector(selector.TextSelectorConfig(multiline=True)),
+            **_maintenance_fields(options),
+            **{vol.Required(key, default=options.get(key, False)): bool for key in FLAGS},
+            vol.Required("currency", default=options.get("currency", "GBP")): vol.In(
+                ["GBP", "EUR", "USD"]
+            ),
+            **{
+                vol.Required(key, default=options.get(key, 0)): vol.All(
+                    vol.Coerce(float), vol.Range(min=0, max=limit)
+                )
+                for key, limit in RATES.items()
+            },
+        }
+    )
+
+
+def _source_errors(hass: HomeAssistant, data, expected_id=None) -> dict[str, str]:
+    errors = {}
+    problem = thermostat_error(hass, data["thermostat"], expected_id)
+    if problem:
+        errors["thermostat"] = problem
+    outside = data.get("outside")
+    if outside and (
+        not outside.startswith("sensor.") or outside_temperature(hass.states, outside) is None
+    ):
+        errors["outside"] = "invalid_outside"
+    return errors
+
+
+class InvalidOption(ValueError):
+    """A fixed translation key that can safely be shown in the options flow."""
+
+
+def _frame_bindings(registry, data):
+    bindings = {}
+    for key in ("people", "lid"):
+        if not (entity := data.get(f"verified_{key}_source")):
+            continue
+        source = registry.async_get(entity)
+        if (
+            not data.get(key)
+            or entity == data[key]
+            or entity in bindings.values()
+            or not entity.startswith("sensor.")
+            or source is None
+            or source.platform != "mqtt"
+        ):
+            raise InvalidOption("invalid_frame_evidence")
+        bindings[key] = entity
+    return bindings
+
+
+def _telegram_settings(registry, data):
+    settings = {
+        "telegram_planner_enabled": data["telegram_planner_enabled"],
+        "telegram_source": data.get("telegram_source"),
+        "telegram_allowed_pairs": data.get("telegram_allowed_pairs", ""),
+    }
+    try:
+        _, entity, _ = telegram_options(settings)
+    except ValueError as err:
+        raise InvalidOption("invalid_telegram") from err
+    if entity and (
+        (source := registry.async_get(entity)) is None or source.platform != "telegram_bot"
+    ):
+        raise InvalidOption("invalid_telegram")
+    return settings
+
+
+def _maintenance_settings(states, data):
+    try:
+        settings = options_from_form(data)
+    except ValueError as err:
+        raise InvalidOption("invalid_maintenance") from err
+    if any(states.get(entity) is None for entity in settings["maintenance_sources"].values()):
+        raise InvalidOption("invalid_maintenance")
+    return settings
+
+
+def _writer_settings(states, data, errors):
+    result = {}
+    try:
+        inventory = inventory_options(
+            data.get("commissioning_writers", []), data["commissioning_inventory_reviewed"]
+        )
+        if any(states.get(e) is None for e in inventory["commissioning_writers"]):
+            raise ValueError
+        result.update(inventory)
+    except ValueError:
+        errors["commissioning_writers"] = "invalid_inventory"
+
+    if data["automatic_acceptance_enabled"] and not (
+        data["supervised_test_enabled"] and data["commissioning_inventory_reviewed"]
+    ):
+        errors["automatic_acceptance_enabled"] = "automatic_requires_review"
+
+    try:
+        lighting = lighting_options(
+            data.get("lighting_writers", []),
+            data["lighting_inventory_reviewed"],
+            data["lighting_test_enabled"],
+        )
+        if any(states.get(e) is None for e in lighting["lighting_writers"]):
+            raise ValueError
+        if lighting["lighting_test_enabled"] and (
+            data["supervised_test_enabled"] or not data.get("lights", "").startswith("light.")
+        ):
+            raise ValueError
+        result.update(lighting)
+    except ValueError:
+        errors["lighting_writers"] = "invalid_lighting_inventory"
+    return result
+
+
+def _validated_options(hass, entry, data, errors):
+    registry = er.async_get(hass)
+    benchmark = data.get("legacy_target_entity")
+    if benchmark and (not legacy_source(benchmark) or hass.states.get(benchmark) is None):
+        errors["legacy_target_entity"] = "invalid_legacy_target"
+    return {
+        **entry.options,
+        **preferences(data),
+        **_writer_settings(hass.states, data, errors),
+        **_telegram_settings(registry, data),
+        **_maintenance_settings(hass.states, data),
+        "activity_evidence_bindings": _frame_bindings(registry, data),
+        "activity_bindings": {key: data[key] for key in ACTIVITY_DOMAINS if data.get(key)},
+        "legacy_target_entity": benchmark,
+        **{key: data.get(key) for key in BINDINGS},
+        **{
+            key: data[key]
+            for key in (
+                *FLAGS,
+                *RATES,
+                "supervised_test_enabled",
+                "automatic_acceptance_enabled",
+                "control_strategy",
+                "currency",
+            )
+        },
+    }
+
+
+def _validate_bookings(settings, state, zone, minimum):
+    validate_settings(settings, minimum, 40, zone)
+    now = dt_util.now()
+    validate_live(settings, state, now, zone, minimum, 40)
+    if any(b.end > now.timestamp() and b.target < minimum for b in state.bookings):
+        raise ValueError("Existing booking below new minimum")
+
 
 class HotTubManagerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
+    """Create a single manager for each registered spa thermostat."""
+
     VERSION = 1
 
     @staticmethod
@@ -25,177 +298,62 @@ class HotTubManagerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     def async_get_options_flow(config_entry):
         return ScheduleOptions()
 
-    async def async_step_user(self, user_input=None):
+    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors = {}
         if user_input is not None:
-            climate = user_input["thermostat"]
-            state = self.hass.states.get(climate)
+            errors = _source_errors(self.hass, user_input)
             try:
                 updated = preferences(user_input)
-            except (ValueError, TypeError, KeyError):
+            except ValueError:
                 errors["base"] = "invalid_temperature"
-            if not state or state.state in ("unknown", "unavailable"):
-                errors["thermostat"] = "unavailable"
-            elif state.attributes.get("temperature_unit", self.hass.config.units.temperature_unit) != "°C":
-                errors["thermostat"] = "celsius_required"
             if not errors:
-                from homeassistant.helpers import entity_registry as er
-                registry = er.async_get(self.hass)
-                source = registry.async_get(climate)
-                identity = source.id if source else climate
-                await self.async_set_unique_id(identity)
+                entity = updated.pop("thermostat")
+                source = er.async_get(self.hass).async_get(entity)
+                await self.async_set_unique_id(source.id)
                 self._abort_if_unique_id_configured()
-                return self.async_create_entry(title="Hot Tub Manager", data=updated)
-        schema = vol.Schema({
-            vol.Required("thermostat"): selector.EntitySelector(selector.EntitySelectorConfig(domain="climate")),
-            vol.Optional("outside"): selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor", device_class="temperature")),
-            vol.Required("normal_target", default=38.0): vol.Coerce(float),
-            vol.Required("finish_threshold", default=35.5): vol.Coerce(float),
-            vol.Required("learn_from_mode",default=False): bool,
-            vol.Required("net_rate", default=1.8): vol.All(vol.Coerce(float), vol.Range(min=0.1,max=10)),
-        })
-        return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
+                # Older entries could use the entity name before it was registered.
+                if entity in self._async_current_ids():
+                    return self.async_abort(reason="already_configured")
+                return self.async_create_entry(
+                    title="Hot Tub Manager", data={"thermostat": entity}, options=updated
+                )
+        return self.async_show_form(
+            step_id="user", data_schema=vol.Schema(_source_fields({})), errors=errors
+        )
 
 
 class ScheduleOptions(config_entries.OptionsFlow):
-    """Temporary administrator JSON editor until the planner card is ready."""
-    async def async_step_init(self,user_input=None):
-        entry=self.config_entry
-        errors={}
-        current=source_config(entry)
-        if user_input is not None:
-            try:
-                updated=preferences(user_input)
-                atomic={key:user_input['verified_'+key+'_source'] for key in ('people','lid') if user_input.get('verified_'+key+'_source')}
-                if len(set(atomic.values()))!=len(atomic) or any(
-                    not isinstance(e,str) or not e.startswith('sensor.') or not user_input.get(key)
-                    or e==user_input.get(key) or (source:=er.async_get(self.hass).async_get(e)) is None or source.platform!='mqtt'
-                    for key,e in atomic.items()):
-                    errors['base']='invalid_frame_evidence'
-                try:
-                    telegram={"telegram_planner_enabled":user_input.get("telegram_planner_enabled",False),
-                        "telegram_source":user_input.get("telegram_source"),
-                        "telegram_allowed_pairs":user_input.get("telegram_allowed_pairs","")}
-                    enabled,entity,_=telegram_options(telegram)
-                    if entity:
-                        selected=er.async_get(self.hass).async_get(entity)
-                        if selected is None or selected.platform!="telegram_bot":
-                            raise ValueError("Invalid Telegram source")
-                except ValueError:
-                    errors["base"]="invalid_telegram"
-                try:
-                    maintenance=options_from_form(user_input)
-                    if any(self.hass.states.get(e) is None for e in maintenance["maintenance_sources"].values()):
-                        raise ValueError("Unknown maintenance source")
-                except ValueError:
-                    errors["base"]="invalid_maintenance"
-                benchmark=user_input.get("legacy_target_entity")
-                if benchmark and (not legacy_source(benchmark)
-                        or self.hass.states.get(benchmark) is None):
-                    errors["legacy_target_entity"]="invalid_legacy_target"
-                try:
-                    inventory=inventory_options(user_input.get("commissioning_writers",[]),
-                        user_input.get("commissioning_inventory_reviewed",False))
-                    if any(self.hass.states.get(e) is None for e in inventory["commissioning_writers"]):
-                        raise ValueError("Unknown writer")
-                except ValueError:
-                    errors["commissioning_writers"]="invalid_inventory"
-                if user_input.get("automatic_acceptance_enabled") is True and (
-                        user_input.get("supervised_test_enabled") is not True
-                        or user_input.get("commissioning_inventory_reviewed") is not True):
-                    errors["automatic_acceptance_enabled"]="automatic_requires_review"
-                try:
-                    lighting=lighting_options(user_input.get("lighting_writers",[]),
-                        user_input.get("lighting_inventory_reviewed",False),
-                        user_input.get("lighting_test_enabled",False))
-                    if any(self.hass.states.get(e) is None for e in lighting["lighting_writers"]):
-                        raise ValueError("Unknown light writer")
-                    if lighting["lighting_test_enabled"] and (user_input.get("supervised_test_enabled") is True
-                            or not str(user_input.get("lights","")).startswith("light.")):
-                        raise ValueError("Lighting test needs a mapped light and exclusive test mode")
-                except ValueError:
-                    errors["lighting_writers"]="invalid_lighting_inventory"
-                # An entry's identity and learned history belong to one physical spa.
-                registry=er.async_get(self.hass)
-                selected=registry.async_get(updated["thermostat"])
-                if updated["thermostat"]!=current["thermostat"] and (selected is None or selected.id!=entry.unique_id):
-                    errors["thermostat"]="different_spa"
-                state=self.hass.states.get(updated["thermostat"])
-                if state is None or state.state in ("unknown","unavailable"):
-                    errors["thermostat"]="unavailable"
-                elif state.attributes.get("temperature_unit",self.hass.config.units.temperature_unit)!="°C":
-                    errors["thermostat"]="celsius_required"
-                outside=updated["outside"]
-                if outside:
-                    sensor=self.hass.states.get(outside)
-                    if sensor is None or sensor.state in ("unknown","unavailable") or sensor.attributes.get("unit_of_measurement")!="°C":
-                        errors["outside"]="invalid_outside"
-                observer=entry.runtime_data
-                async with observer.mutation_lock:
-                    settings=entry.options.get("schedule",default_settings(current["normal_target"]))
-                    minimum=updated["finish_threshold"]
-                    zone=self.hass.config.time_zone
-                    validate_settings(settings,minimum,40,zone)
-                    now=dt_util.now()
-                    validate_live(settings,observer.session_store.state,now,zone,minimum,40)
-                    if any(b.end>now.timestamp() and b.target<minimum for b in observer.session_store.state.bookings):
-                        raise ValueError("Existing booking below new minimum")
-                    if not errors:
-                        return self._save(entry,user_input,updated,settings,inventory,maintenance,telegram,atomic,lighting)
-            except (ValueError,TypeError,KeyError):
-                errors["base"]="invalid_preferences"
-        return self._form(entry,current,errors)
+    """Validate options against the same live session state used by the planner."""
 
-    def _save(self,entry,user_input,updated,settings,inventory,maintenance,telegram,atomic,lighting):
-            return self.async_create_entry(title="",data={**entry.options,**updated,**inventory,**maintenance,**telegram,**lighting,"activity_evidence_bindings":atomic,"schedule":settings,"supervised_test_enabled":user_input.get("supervised_test_enabled") is True,"automatic_acceptance_enabled":user_input.get("automatic_acceptance_enabled") is True,"legacy_target_entity":user_input.get("legacy_target_entity"),"control_strategy":user_input.get("control_strategy","optimized"),"octopus_repeating":user_input["octopus_repeating"],"outage_inverted":user_input["outage_inverted"],"auto_extend":user_input["auto_extend"],"auto_finish":user_input["auto_finish"],"fixed_rates_confirmed":user_input["fixed_rates_confirmed"],"currency":user_input["currency"],**{k:user_input.get(k) for k in BINDINGS},"cheap_rate":user_input["cheap_rate"],"standard_rate":user_input["standard_rate"],"heater_power":user_input["heater_power"],"activity_bindings":{key:user_input[key] for key in (*BINARY_FIELDS,"lid","jets_second") if user_input.get(key)}})
-    def _form(self,entry,current,errors):
-        try:
-            maintenance_sources,maintenance_days,maintenance_enabled=maintenance_options(entry.options)
-        except ValueError:
-            maintenance_sources,maintenance_days,maintenance_enabled={},DEFAULT_INTERVALS,False
-        return self.async_show_form(step_id="init",data_schema=vol.Schema({
-            vol.Required("thermostat",default=current["thermostat"]):selector.EntitySelector(selector.EntitySelectorConfig(domain="climate")),
-            vol.Optional("outside",**({"default":current["outside"]} if current.get("outside") else {})):selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor",device_class="temperature")),
-            vol.Required("normal_target",default=current["normal_target"]):vol.Coerce(float),
-            vol.Required("finish_threshold",default=current["finish_threshold"]):vol.Coerce(float),
-            vol.Required("net_rate",default=current["net_rate"]):vol.All(vol.Coerce(float),vol.Range(min=.1,max=10)),
-            vol.Required("learn_from_mode",default=current.get("learn_from_mode",False)):bool,
-            **{vol.Optional(key, **({"default":entry.options["activity_bindings"][key]} if key in entry.options.get("activity_bindings",{}) else {})):selector.EntitySelector(selector.EntitySelectorConfig(domain=["binary_sensor","switch","light"])) for key in BINARY_FIELDS},
-            vol.Optional("jets_second", **({"default":entry.options["activity_bindings"]["jets_second"]} if "jets_second" in entry.options.get("activity_bindings",{}) else {})):selector.EntitySelector(selector.EntitySelectorConfig(domain=["binary_sensor","switch"])),
-            vol.Optional("lid", **({"default":entry.options["activity_bindings"]["lid"]} if "lid" in entry.options.get("activity_bindings",{}) else {})):selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor")),
-            **{vol.Optional(k,**({"default":entry.options[k]} if entry.options.get(k) else {})):selector.EntitySelector(selector.EntitySelectorConfig(domain=d)) for k,d in BINDINGS.items()},
-            vol.Optional("legacy_target_entity",**({"default":entry.options["legacy_target_entity"]} if entry.options.get("legacy_target_entity") else {})):
-                selector.EntitySelector(selector.EntitySelectorConfig(domain=["sensor","input_number"])),
-            vol.Optional("commissioning_writers",default=entry.options.get("commissioning_writers",[])):
-                selector.EntitySelector(selector.EntitySelectorConfig(domain=["automation","script"],multiple=True)),
-            # Do not carry a prior attestation forward implicitly on options edits.
-            vol.Required("commissioning_inventory_reviewed",default=False):bool,
-            vol.Required("supervised_test_enabled",default=False):bool,
-            vol.Required("automatic_acceptance_enabled",default=False):bool,
-            vol.Required("control_strategy",default=entry.options.get("control_strategy","optimized")):vol.In(["optimized","native"]),
-            vol.Optional("lighting_writers",default=entry.options.get("lighting_writers",[])):
-                selector.EntitySelector(selector.EntitySelectorConfig(domain=["automation","script"],multiple=True)),
-            vol.Required("lighting_inventory_reviewed",default=False):bool,
-            vol.Required("lighting_test_enabled",default=False):bool,
-            **{vol.Optional("verified_"+k+"_source",**({"default":entry.options["activity_evidence_bindings"][k]} if k in entry.options.get("activity_evidence_bindings",{}) else {})):
-                selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor",integration="mqtt")) for k in ("people","lid")},
-            vol.Required("telegram_planner_enabled",default=False):bool,
-            vol.Optional("telegram_source",**({"default":entry.options["telegram_source"]} if entry.options.get("telegram_source") else {})):
-                selector.EntitySelector(selector.EntitySelectorConfig(domain=["event","notify"],integration="telegram_bot")),
-            vol.Optional("telegram_allowed_pairs",default=entry.options.get("telegram_allowed_pairs","")):
-                selector.TextSelector(selector.TextSelectorConfig(multiline=True)),
-            **{vol.Optional("maintenance_"+k+"_source",**({"default":maintenance_sources[k]} if k in maintenance_sources else {})):
-                selector.EntitySelector(selector.EntitySelectorConfig(domain="input_button")) for k in KINDS},
-            **{vol.Required("maintenance_"+k+"_days",default=maintenance_days[k]):
-                vol.All(vol.Coerce(int),vol.Range(min=0,max=730)) for k in KINDS},
-            vol.Required("maintenance_logging_enabled",default=maintenance_enabled):bool,
-            vol.Required("octopus_repeating",default=entry.options.get("octopus_repeating",False)):bool,
-            vol.Required("outage_inverted",default=entry.options.get("outage_inverted",False)):bool,
-            vol.Required("auto_extend",default=entry.options.get("auto_extend",False)):bool,
-            vol.Required("auto_finish",default=entry.options.get("auto_finish",False)):bool,
-            vol.Required("currency",default=entry.options.get("currency","GBP")):vol.In(["GBP","EUR","USD"]),
-            vol.Required("fixed_rates_confirmed",default=entry.options.get("fixed_rates_confirmed",False)):bool,
-            vol.Required("cheap_rate",default=entry.options.get("cheap_rate",0)):vol.All(vol.Coerce(float),vol.Range(min=0,max=10)),
-            vol.Required("standard_rate",default=entry.options.get("standard_rate",0)):vol.All(vol.Coerce(float),vol.Range(min=0,max=10)),
-            vol.Required("heater_power",default=entry.options.get("heater_power",0)):vol.All(vol.Coerce(float),vol.Range(min=0,max=20)),
-        }),errors=errors)
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        entry = self.config_entry
+        observer = getattr(entry, "runtime_data", None)
+        if observer is None or observer.closed:
+            return self.async_abort(reason="not_loaded")
+        errors = {}
+        if user_input is not None:
+            async with observer.mutation_lock:
+                if observer.closed or getattr(entry, "runtime_data", None) is not observer:
+                    return self.async_abort(reason="not_loaded")
+                errors = _source_errors(self.hass, user_input, entry.unique_id)
+                try:
+                    options = _validated_options(self.hass, entry, user_input, errors)
+                    options["schedule"] = observer.settings
+                    _validate_bookings(
+                        observer.settings,
+                        observer.session_store.state,
+                        self.hass.config.time_zone,
+                        options["finish_threshold"],
+                    )
+                except InvalidOption as err:
+                    errors["base"] = str(err)
+                except ValueError:
+                    errors["base"] = "invalid_preferences"
+                if not errors:
+                    # Retain an override only for a verified legacy thermostat rename.
+                    if options["thermostat"] == entry.data["thermostat"]:
+                        del options["thermostat"]
+                    return self.async_create_entry(title="", data=options)
+        return self.async_show_form(
+            step_id="init", data_schema=_options_schema(entry), errors=errors
+        )

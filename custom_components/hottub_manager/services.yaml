@@ -5,7 +5,8 @@ session_command:
     entry_id:
       required: true
       selector:
-        text:
+        config_entry:
+          integration: hottub_manager
     command:
       required: true
       selector:
@@ -59,11 +60,50 @@ planner_snapshot:
       required: false
       description: Optional when exactly one manager is loaded.
       selector:
-        text:
+        config_entry:
+          integration: hottub_manager
 
 schedule_edit:
   name: Edit planner slot
-  description: Revision-checked recurring or dated slot edit (administrator only).
+  description: Edit one weekly or dated slot using the current schedule revision (administrator only).
+  fields:
+    entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: hottub_manager
+    scope:
+      required: true
+      selector:
+        select:
+          options: [week, date]
+    day:
+      required: true
+      description: Weekday from 0 (Monday) to 6 (Sunday) for week, or YYYY-MM-DD for date.
+      selector:
+        text:
+    index:
+      required: true
+      description: First slot (0) or second slot (1).
+      selector:
+        number:
+          min: 0
+          max: 1
+          step: 1
+          mode: box
+    revision:
+      required: true
+      description: Current schedule_revision from planner_snapshot.
+      selector:
+        number:
+          min: 0
+          max: 1000000000
+          mode: box
+    patch:
+      required: true
+      description: Changed fields only. Send null via YAML or the API to clear a dated override.
+      selector:
+        object:
 
 history_import:
   name: Import thermal history
@@ -84,7 +124,8 @@ history_import:
     entry_id:
       required: true
       selector:
-        text:
+        config_entry:
+          integration: hottub_manager
     days:
       default: 3
       selector:
@@ -100,7 +141,8 @@ supervised_test:
     entry_id:
       required: true
       selector:
-        text:
+        config_entry:
+          integration: hottub_manager
     command:
       required: true
       selector:
@@ -135,7 +177,8 @@ automatic_control:
     entry_id:
       required: true
       selector:
-        text:
+        config_entry:
+          integration: hottub_manager
     command:
       required: true
       selector:
@@ -154,7 +197,8 @@ maintenance_command:
     entry_id:
       required: true
       selector:
-        text:
+        config_entry:
+          integration: hottub_manager
     command:
       required: true
       selector:
@@ -184,7 +228,8 @@ lighting_test:
     entry_id:
       required: true
       selector:
-        text:
+        config_entry:
+          integration: hottub_manager
     command:
       required: true
       selector:

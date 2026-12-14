@@ -20,8 +20,11 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
         coordinator=ModuleType("custom_components.hottub_manager.coordinator")
         coordinator.Observer=lambda hass,entry:self.observer
         controller=ModuleType("custom_components.hottub_manager.ha_controller")
-        controller.ControllerOwner=lambda hass,entry:self.owner
-        self.modules=patch.dict(sys.modules,{coordinator.__name__:coordinator,controller.__name__:controller})
+        controller.ControllerOwner=lambda hass,entry,*,source_current:self.owner
+        source=ModuleType("custom_components.hottub_manager.ha_source")
+        source.validate_entry_source=unittest.mock.Mock()
+        source.control_source_current=unittest.mock.Mock(return_value=True)
+        self.modules=patch.dict(sys.modules,{coordinator.__name__:coordinator,controller.__name__:controller,source.__name__:source})
         self.modules.start()
         self.addCleanup(self.modules.stop)
 
@@ -134,7 +137,7 @@ class OwnerTests(unittest.IsolatedAsyncioTestCase):
                 sys.modules.pop(name,None)
                 if previous is not None:
                     sys.modules[name]=previous
-        self.owner=module.ControllerOwner(object(),SimpleNamespace(entry_id="manager",data={"thermostat":"climate.spa"},options={}))
+        self.owner=module.ControllerOwner(object(),SimpleNamespace(entry_id="manager",data={"thermostat":"climate.spa"},options={}),source_current=lambda:True)
 
     async def test_setup_status_no_physical_transport(self):
         self.assertEqual((await self.owner.status())["state"],"disarmed")

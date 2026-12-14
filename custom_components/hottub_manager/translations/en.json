@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Hot Tub Manager observation setup",
-        "description": "Read-only preview. No thermostat commands are issued.",
+        "description": "Select an available Spa Client thermostat. Home Assistant and the spa must use Celsius. Setup starts observation only.",
         "data": {
           "thermostat": "Spa thermostat",
           "outside": "Outside temperature",
@@ -11,13 +11,23 @@
           "finish_threshold": "Manual finish threshold (°C)",
           "net_rate": "Initial net warming rate (°C/hour)",
           "learn_from_mode": "Enable thermal learning (legacy climate mode requires verified heater semantics)"
+        },
+        "data_description": {
+          "thermostat": "Choose the registered climate entity for this spa. Each spa has its own schedule and history.",
+          "outside": "Optional numeric outdoor temperature in °C. Leave blank to use only the configured warming rate.",
+          "normal_target": "Initial temperature for new slots and bookings. Use half-degree steps from 28 to 40 °C.",
+          "finish_threshold": "Minimum booking temperature and threshold for recognising a manual finish. Choose 28 °C or higher, up to the normal target.",
+          "net_rate": "Estimated temperature rise per hour before enough history is available. Enter 0.1 to 10.",
+          "learn_from_mode": "Leave off until you have verified heater activity and the cover and pump mappings. Ready mode alone does not indicate heating."
         }
       }
     },
     "error": {
       "unavailable": "Thermostat unavailable",
       "celsius_required": "Celsius configuration required for this preview",
-      "invalid_temperature": "Check temperature limits"
+      "invalid_temperature": "Use a 28–40 °C target in half-degree steps and a finish threshold between 28 °C and the target.",
+      "invalid_outside": "Select an available sensor with a numeric temperature in °C, or clear the field.",
+      "invalid_thermostat": "Choose a registered Spa Client climate entity."
     },
     "abort": {
       "already_configured": "Thermostat already managed"
@@ -27,7 +37,7 @@
     "step": {
       "init": {
         "title": "Configure monitoring and tariffs",
-        "description": "Edit schedules in the planner card. Automatic thermostat control is not enabled. The optional supervised test requires explicit administrator preparation and execution.",
+        "description": "Map optional sources here and edit bookings in the planner. Saving resets unchecked reviews and commissioning permissions. Saving never starts a test or arms automatic control.",
         "data": {
           "lid": "Lid classification",
           "people": "People detection",
@@ -85,6 +95,64 @@
           "lighting_writers": "Competing spa light automations and scripts",
           "lighting_inventory_reviewed": "I have reviewed all light writers and will prevent external/manual light changes during testing",
           "lighting_test_enabled": "Enable explicit supervised one-flash test (not automatic lighting)"
+        },
+        "data_description": {
+          "lid": "Select a sensor reporting closed, half open or open. Unknown classifications cannot confirm closure.",
+          "people": "Select a binary source reporting on when someone is in the tub.",
+          "jets": "Select the first jet pump. On means the pump is running.",
+          "lights": "Map the spa light for activity detection. Commissioning also requires a verified Spa Client channel on this spa.",
+          "patio_motion": "Select the patio motion source used to recognise possible session preparation.",
+          "garage_motion": "Select the outside motion source used to recognise possible session preparation.",
+          "conservatory_door": "Choose the door contact that reports on while open.",
+          "garage_door": "Choose the garage door contact that reports on while open.",
+          "circulation": "Choose the circulation pump for advisory sampling if packet circulation is unavailable.",
+          "cheap_rate": "Enter the overnight import price in whole currency units per kWh.",
+          "standard_rate": "Enter the daytime import price in the same currency units per kWh.",
+          "heater_power": "Enter measured or rated heater power, up to 20 kW. Leave zero to skip cost optimisation.",
+          "cheap_rate_entity": "Map a sensor reporting the overnight import price in currency units per kWh.",
+          "standard_rate_entity": "Map a sensor reporting the standard import price in currency units per kWh.",
+          "power_down_entity": "On means import should be curtailed. Missing data cannot verify clearance.",
+          "outage_entity": "Select the grid outage indicator. Check the inversion setting against the current grid state.",
+          "currency": "Use the same currency as your tariff sensors. Prices are never converted between currencies.",
+          "fixed_rates_confirmed": "Confirm the prices above before using them for a rate with no mapped sensor.",
+          "event_feed_entity": "Choose a normalised event feed with confirmation and expiry information.",
+          "auto_extend": "Allow bounded booking extensions when fresh occupancy evidence and grid conditions permit.",
+          "auto_finish": "Allow early booking completion only with fresh evidence that use has ended.",
+          "jets_second": "Map the second jet pump if installed. Both mapped pumps must report off for idle use.",
+          "outage_inverted": "Enable if the grid indicator is on when connected and off during an outage.",
+          "octopus_current_rate": "Select the current electricity import rate from the same meter as the rates events.",
+          "octopus_today_rates": "Choose the current-day import rates event for the selected meter.",
+          "octopus_tomorrow_rates": "Choose the next-day import rates event when using published rates for tomorrow.",
+          "octopus_repeating": "Use only the current-day event for a verified repeating two-rate tariff. Leave current rate and tomorrow empty.",
+          "octopus_power_down_events": "Use joined events to restrict demand before and during a Power Down period.",
+          "octopus_power_up_events": "Use joined Power Up events from this account. Check the actual marginal price.",
+          "thermostat": "Keep the original thermostat. You can follow a rename when the entity registry ID still matches.",
+          "outside": "Optional numeric outdoor temperature in °C. Leave blank to use only the configured warming rate.",
+          "normal_target": "New bookings use this value. Existing slots and bookings keep their own targets.",
+          "finish_threshold": "Minimum booking temperature and threshold for recognising a manual finish. Choose 28 °C or higher, up to the normal target.",
+          "net_rate": "Estimated temperature rise per hour before enough history is available. Enter 0.1 to 10.",
+          "learn_from_mode": "Leave off until you have verified heater activity and the cover and pump mappings. Ready mode alone does not indicate heating.",
+          "commissioning_writers": "Include scripts and automations that can directly or indirectly change this thermostat.",
+          "commissioning_inventory_reviewed": "Review every competing writer before checking this box. Nothing is suspended automatically.",
+          "supervised_test_enabled": "Leave off for observation. A separate confirmed action can physically change the thermostat.",
+          "automatic_acceptance_enabled": "Leave off for observation. Requires supervised testing, writer review and separate administrator acceptance.",
+          "legacy_target_entity": "Choose an existing numeric temperature target for read-only comparison.",
+          "control_strategy": "Native uses full scheduled targets. Optimized uses the thermal and tariff forecast.",
+          "maintenance_chlorine_source": "Optional input button whose last press recorded a chlorine addition.",
+          "maintenance_filter_source": "Optional input button whose last press recorded a filter change.",
+          "maintenance_water_source": "Optional input button whose last press recorded a water change.",
+          "maintenance_chlorine_days": "Days between reminders for a chlorine addition. Set to zero to disable reminders.",
+          "maintenance_filter_days": "Days between reminders for a filter change. Set to zero to disable reminders.",
+          "maintenance_water_days": "Days between reminders for a water change. Set to zero to disable reminders.",
+          "maintenance_logging_enabled": "Allow manual local records after reviewing existing reminders. No input buttons are pressed.",
+          "telegram_planner_enabled": "Enable only after reviewing bot permissions and allowed senders. Commands can change the plan.",
+          "telegram_source": "Choose the event or notify entity belonging to the trusted bot.",
+          "telegram_allowed_pairs": "Enter one numeric chat_id:sender_id per line, up to 32 pairs. Never paste a bot token.",
+          "verified_people_source": "Choose a dedicated MQTT sensor with timestamped occupancy data alongside the ordinary people sensor.",
+          "verified_lid_source": "Choose a separate timestamped MQTT source alongside the ordinary lid sensor.",
+          "lighting_writers": "List all automations and scripts that can change the spa light.",
+          "lighting_inventory_reviewed": "Confirm the complete lighting inventory independently of any thermostat review.",
+          "lighting_test_enabled": "A confirmed test can flash the mapped light. Disable thermostat testing before selecting this."
         }
       }
     },
@@ -101,7 +169,11 @@
       "invalid_maintenance": "Select distinct existing input buttons and valid reminder intervals.",
       "invalid_telegram": "Select a Telegram bot entity and valid, explicit chat/sender pairs.",
       "invalid_frame_evidence": "Select distinct MQTT evidence sensors and their corresponding ordinary activity entities.",
-      "invalid_lighting_inventory": "Review the separate list of existing spa light writers, map a spa light, and disable thermostat testing before enabling lighting commissioning."
+      "invalid_lighting_inventory": "Review the separate list of existing spa light writers, map a spa light, and disable thermostat testing before enabling lighting commissioning.",
+      "invalid_thermostat": "Choose a registered Spa Client climate entity."
+    },
+    "abort": {
+      "not_loaded": "Wait for Hot Tub Manager to finish loading, then reopen Configure."
     }
   }
 }

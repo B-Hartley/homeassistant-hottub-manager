@@ -1,12 +1,37 @@
-# Observation-mode preview installation
-This package is a development preview, not a released or commissioned controller. Back up Home Assistant first. Keep all existing hot tub automations enabled.
-1. Extract custom_components/hottub_manager into the HA configuration directory. The card and dashboard are bundled; no separate copy is required.
-2. Restart HA, add Hot Tub Manager in Devices & services, select the existing Spa Client climate entity and outdoor Celsius sensor. Set desired normal target and finish threshold. Only enable mode-based learning after verifying the source mode reflects actual heating.
-3. In Configure map lid, jets, people and optional motion/doors, rate and grid protection entities. Keep automatic adjustments disabled initially. Verify units are currency/kWh, not pence/kWh.
-4. If desired, run hottub_manager.history_import with entry_id and days: 3 before live learning accumulates. An empty import is not proof of missing history; conservative freshness filtering may exclude stable values.
-5. Open the Hot Tub Manager sidebar dashboard. Storage-mode resources are migrated automatically; after verifying the new card loads, the obsolete config/www/hottub-manager-card.js file can be removed. For YAML resource mode, configure the module URL /hottub_manager_static/hottub-manager-card.js manually and use a custom:hottub-manager-card card. Preserve unrelated resources.
-6. Check integration logs and sensor values, compare estimates and schedules to existing behaviour. No automatic spa, pump or light commands are issued by the observer. The optional supervised commissioning service is separately disabled by default.
-7. For rollback remove the card and integration, restart if removing component files. Existing automations should remain untouched.
+# Install or remove Hot Tub Manager
+
+Hot Tub Manager reads a spa thermostat provided by [Spa Client](https://github.com/B-Hartley/Hass.io-custom-component-spaclient). It provides a local booking calendar, temperature and cost estimates and read-only sensors. Observation is the default. **Leave physical commissioning off and existing controllers in place during evaluation.** The preview has no physical acceptance certification.
+
+## Before installing
+
+- Back up Home Assistant, including the configuration and local storage. The declared minimum is Home Assistant 2026.10.0.
+- Install Spa Client separately. Check that its registered climate entity is available and Home Assistant uses Celsius. Advanced physical evidence requires a compatible Spa Client snapshot provider. Basic observation can load without a live water measurement.
+- Choose an optional outdoor sensor with a numeric reading in °C. Recorder, Telegram, MQTT evidence and tariff feeds are optional. The manager needs no device password, Telegram token or external account credentials.
+- On upgrade, review pending thermostat and lighting operations before restarting. The manager never restores automatic authority on startup. A prior target can remain set on the spa.
+
+## Install and verify
+
+1. From the preview ZIP or repository, copy the complete `custom_components/hottub_manager` folder into the Home Assistant configuration directory. The card and dashboard are bundled. Replace the previous component folder as a unit and leave `.storage` intact.
+2. Restart Home Assistant. In **Settings → Devices & services → Add integration**, choose **Hot Tub Manager**. Select the Spa Client thermostat and optional outdoor sensor.
+3. Set the normal target in 0.5 °C increments from 28 to 40 °C. Set the manual finish threshold from 28 °C through the target. This is also the lower limit for bookings. Enter the initial net warming rate (0.1–10 °C per hour). Leave thermal learning off until the heater indication and cover and pump inputs have been verified.
+4. Submit and open **Configure** for additional activity, tariff, maintenance or other mappings. Prices must use whole currency units per kWh. Start with automatic adjustments and commissioning disabled. Clear an optional source to remove its mapping. Saving does not rewrite existing slot targets.
+5. Open **Hot Tub Manager** in the sidebar as an administrator. Storage-mode Lovelace resources are managed automatically. For YAML resources, add `/hottub_manager_static/hottub-manager-card.js` as a JavaScript module and use a `custom:hottub-manager-card` card. Set the card's `entry_id` for multiple managers.
+6. Verify that the Python version sensor and card both report **0.1.0-dev.59**, the planner reports observation mode and the water and target readings agree with the source. The observer refreshes every 30 seconds. Every 5 seconds it also samples the already received Spa Client packet cache without requesting another device poll. A separate health sensor checks ownership on Home Assistant's sensor polling schedule.
+7. If importing history, start with a read-only preview. Review the [action reference](actions.md) before making changes. The integration adds no custom automation triggers or conditions.
+
+An unavailable thermostat causes Home Assistant to retry setup. Restore the source or correct its Celsius settings before reloading. A registry rename follows the same source on reload. An unrelated device reusing the old name cannot inherit that source's authority. Keep backups and review unresolved journal entries before replacing a spa.
+
+## Remove the integration
+
+1. If control was commissioned, cancel it, inspect any pending operations and verify the physical setpoint and light state before handing back control. Cancellation and removal send no reset command. Check which controller is responsible for heating.
+2. In **Settings → Devices & services → Hot Tub Manager**, open the entry menu and choose **Delete**. Repeat only for entries you intend to remove. This leaves Spa Client, its equipment and other integrations installed.
+3. After removing the last manager, remove any manually added cards and the dedicated Hot Tub Manager JavaScript resource from your dashboard resources or YAML. Leave unrelated resources alone. Remove the component folder (or uninstall through HACS if used) and restart Home Assistant to clear the managed panel and static path. Remove the older standalone card under `www` only if unused.
+4. Entry-specific local history, calibration, session and recovery files may remain in Home Assistant storage. Re-adding creates a new entry ID. Keep the backup and avoid deleting unresolved journals. No upstream service account needs to be closed.
+
+## Earlier preview notes
+
+The information below describes individual preview milestones. Follow the current instructions above for installation and commissioning defaults.
+
 ## Octopus mapping
 Existing Octopus installations may expose Power Up and Power Down calendars and event entities, along with current tariff sensors. The current implementation accepts a normalized confirmed event feed, not arbitrary native calendar attributes. Verify event payloads, confirmation and actual household rate before mapping. A current rate sensor is not automatically a future cheap or standard rate. Never infer free electricity from event names. Leave the optional feed unmapped until the source contract is verified. Do not expose account-specific identifiers in this public repository.
 ## Limitations

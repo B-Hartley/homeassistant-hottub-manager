@@ -60,6 +60,7 @@ class ObserverRuntimeTests(unittest.IsolatedAsyncioTestCase):
         modules["homeassistant.helpers.storage"].Store = MemoryStore
         modules["homeassistant.helpers.entity_registry"].async_get = lambda hass: hass.registry
         modules["homeassistant.helpers.update_coordinator"].DataUpdateCoordinator = CoordinatorBoundary
+        modules["homeassistant.helpers.update_coordinator"].UpdateFailed = RuntimeError
         modules["homeassistant.config_entries"].ConfigEntryState = SimpleNamespace(LOADED="loaded")
         modules["custom_components.spaclient.const"].SPA = "spa"
         self.now = datetime(2026, 1, 1, 12, tzinfo=timezone.utc)
@@ -74,7 +75,7 @@ class ObserverRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.clock.stop)
         self.client = Client()
         self.source_entry = SimpleNamespace(entry_id="source", state="loaded")
-        self.entity = SimpleNamespace(platform="spaclient", config_entry_id="source")
+        self.entity = SimpleNamespace(id="registry_id", platform="spaclient", config_entry_id="source")
         self.climate = SimpleNamespace(state="heat", attributes={"current_temperature": 36, "temperature": 38.5})
         states = {"climate.spa": self.climate,
                   "sensor.outside": SimpleNamespace(state="10", attributes={"unit_of_measurement": "°C"}),
@@ -84,7 +85,7 @@ class ObserverRuntimeTests(unittest.IsolatedAsyncioTestCase):
                   "binary_sensor.down": SimpleNamespace(state="off", attributes={}),
                   "binary_sensor.outage": SimpleNamespace(state="off", attributes={})}
         self.hass = SimpleNamespace(
-            states=states, config=SimpleNamespace(time_zone="UTC"), storage={},
+            states=states, config=SimpleNamespace(time_zone="UTC", units=SimpleNamespace(temperature_unit="°C")), storage={},
             registry=SimpleNamespace(async_get=lambda entity_id: self.entity),
             config_entries=SimpleNamespace(async_get_entry=lambda entry_id: self.source_entry),
             data={"spaclient": {"source": {"spa": self.client}}},
@@ -93,7 +94,7 @@ class ObserverRuntimeTests(unittest.IsolatedAsyncioTestCase):
         settings = default_settings(38.5)
         for row in settings["week"]:
             row["enabled"] = False
-        self.entry = SimpleNamespace(entry_id="manager",
+        self.entry = SimpleNamespace(entry_id="manager",unique_id="registry_id",
             data={"thermostat": "climate.spa", "outside": "sensor.outside", "normal_target": 38.5,
                   "finish_threshold": 35.5, "net_rate": 2, "learn_from_mode": True},
             options={"schedule": settings, "activity_bindings": {

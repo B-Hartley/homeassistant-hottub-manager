@@ -22,7 +22,8 @@ from .spa_transport import reading
 from .restart_review import review_record,matches_review
 
 class ControllerOwner:
-    def __init__(self,hass,entry):
+    def __init__(self,hass,entry,*,source_current):
+        self.source_current=source_current
         self.hass=hass
         self.entry=entry
         self.journal=Journal(hass,entry.entry_id)
@@ -43,7 +44,8 @@ class ControllerOwner:
         self.measurement_observation=ProbeObservation()
 
     def test_enabled(self):
-        return (not self.closed and self.entry.options.get("supervised_test_enabled") is True
+        return (not self.closed and self.source_current()
+                and self.entry.options.get("supervised_test_enabled") is True
                 and self.entry.options.get("lighting_test_enabled") is not True)
 
     def automatic_enabled(self):
@@ -167,6 +169,8 @@ class ControllerOwner:
         async with self.lock:
             if self.closed:
                 raise RuntimeError("Controller owner closed")
+            if not self.source_current():
+                raise ValueError("Original spa thermostat unavailable or replaced")
             if self.runtime is not None:
                 return self.runtime
             pinned_options=runtime_options(self.entry.options)
@@ -435,7 +439,8 @@ class ControllerOwner:
             raise RuntimeError("Controller closed")
         if self.light_owner is None:
             from .ha_light_commissioning import create_owner
-            self.light_owner=create_owner(self.hass,self.entry,self._grid_sample,lambda:not self.closed)
+            self.light_owner=create_owner(self.hass,self.entry,self._grid_sample,
+                                          lambda:not self.closed and self.source_current())
         return self.light_owner
 
     async def lighting_status(self,now):
