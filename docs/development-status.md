@@ -172,3 +172,7 @@ Adds a reviewed-inventory, notification-only handover monitor to the control-hea
 ## Booking readiness context
 
 Follow-up to dev.52: accept qualified passive observations during the booking assessment and retain earlier qualified water within 90 minutes as context, with a separate timestamp and signed offset. The original five-minute readiness result remains unverified when no suitable near-start sample exists. Read-only; no control or learning changes.
+
+## Supervised same-setpoint measurement experiment
+
+The administrator-only `prepare_probe` / `execute_probe` commands explicitly resend the verified existing setpoint once while the spa is in Ready mode, idle, and a locally present administrator confirms the empty, closed tub. The existing writer/grid/source, journal and permit checks remain mandatory. The result `setpoint_unchanged` records a subsequent matching physical state, not a causal acknowledgement or proof of circulation. It does not replace the last acknowledged control command or count as the downward test for automatic acceptance. No automated measurement requests or raised targets are introduced. See [measurement experiment](measurement-experiment.md).
