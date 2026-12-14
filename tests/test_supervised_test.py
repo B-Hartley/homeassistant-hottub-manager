@@ -100,3 +100,44 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         p=await self.test.prepare("admin",35.5)
         self.assertEqual((await self.test.execute("admin",p.token,locally_witnessed=True)).status,"invalid_permit")
         self.assertEqual(self.transport.sent,[])
+
+    async def test_local_probe_has_distinct_single_use_permit_and_no_target_change(self):
+        from dataclasses import replace
+        from unittest.mock import AsyncMock
+        initial=await self.transport.read()
+        self.transport.read=AsyncMock(return_value=replace(initial,native_mode="ready",
+            thermal_supported=True,heating=False,pump1="Off",pump2="Off",circulation=False))
+        self.transport.set_temperature=AsyncMock()
+        self.test.local_evidence=self.test.evidence
+        with self.assertRaises(ValueError):
+            await self.test.prepare("admin",36,measurement_probe=True)
+        with self.assertRaises(ValueError):
+            await self.test.prepare("admin",36.5,locally_witnessed=True,measurement_probe=True)
+        p=await self.test.prepare("admin",36,locally_witnessed=True,measurement_probe=True)
+        self.assertTrue(p.measurement_probe)
+        self.assertEqual((await self.test.execute("admin",p.token,locally_witnessed=True)).status,"invalid_permit")
+        self.transport.set_temperature.assert_not_awaited()
+        p=await self.test.prepare("admin",36,locally_witnessed=True,measurement_probe=True)
+        result=await self.test.execute("admin",p.token,locally_witnessed=True,measurement_probe=True)
+        self.assertEqual(result.status,"setpoint_unchanged")
+        self.transport.set_temperature.assert_awaited_once_with(36,expected_before=36,require_native=True,require_idle=True)
+        self.assertEqual((await self.test.execute("admin",p.token,locally_witnessed=True,measurement_probe=True)).status,"invalid_permit")
+
+    async def test_probe_rejects_expired_or_changed_conditions(self):
+        from dataclasses import replace
+        from unittest.mock import AsyncMock
+        initial=replace(await self.transport.read(),thermal_supported=True,heating=False,
+            pump1="Off",pump2="Off",circulation=False)
+        self.transport.read=AsyncMock(return_value=initial)
+        self.transport.set_temperature=AsyncMock()
+        self.test.local_evidence=self.test.evidence
+        p=await self.test.prepare("admin",36,locally_witnessed=True,measurement_probe=True)
+        self.transport.read.return_value=replace(initial,heating=True)
+        self.assertEqual((await self.test.execute("admin",p.token,locally_witnessed=True,
+            measurement_probe=True)).status,"probe_conditions_changed")
+        self.transport.read.return_value=initial
+        p=await self.test.prepare("admin",36,locally_witnessed=True,measurement_probe=True)
+        self.now=60
+        self.assertEqual((await self.test.execute("admin",p.token,locally_witnessed=True,
+            measurement_probe=True)).status,"expired_permit")
+        self.transport.set_temperature.assert_not_awaited()
