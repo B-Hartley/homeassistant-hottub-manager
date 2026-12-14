@@ -83,6 +83,11 @@ class FrameProvider:
         self.last_sequence=frame.sequence
         return frame
 
+    def source_replaced(self):
+        """Only explicit owner reinitialization may retire a pinned client."""
+        client=self.resolve()
+        return self.identity is not None and client is not None and client is not self.identity
+
     def connection_diagnostics(self):
         client=self.resolve()
         if self.identity is not None and client is not self.identity:
