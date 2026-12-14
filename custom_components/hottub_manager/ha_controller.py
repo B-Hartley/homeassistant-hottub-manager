@@ -40,6 +40,7 @@ class ControllerOwner:
         self.automatic_task=None
         self.automatic_outcome=None
         self.diagnostic_frames=None
+        self.control_frames=None
         self.powerwall_evidence=None
         self.measurement_observation=ProbeObservation()
 
@@ -172,7 +173,23 @@ class ControllerOwner:
             if not self.source_current():
                 raise ValueError("Original spa thermostat unavailable or replaced")
             if self.runtime is not None:
-                return self.runtime
+                replaced=getattr(self.control_frames,"source_replaced",None)
+                if not callable(replaced) or not replaced():
+                    return self.runtime
+                # A Spa Client reload invalidates the pinned transport, not
+                # the journal or the previous acceptance record. Rebuild only
+                # on an explicit owner action, never during a live command.
+                if (self._automatic_running() or self.runtime.automatic_epoch is not None
+                        or self.runtime.supervised.actuator.faulted or await self.journal.pending()):
+                    raise ValueError("Spa Client replaced; unresolved control operation requires review")
+                if self.automatic_authority is not None:
+                    self.automatic_authority.revoke()
+                await self.runtime.close()
+                self.runtime=None
+                self.automatic_authority=None
+                self.control_frames=None
+                if self.closed:
+                    raise RuntimeError("Controller owner closed")
             pinned_options=runtime_options(self.entry.options)
             pinned_data=deepcopy(dict(self.entry.data))
             entity=source_config(self.entry)["thermostat"]
@@ -248,6 +265,7 @@ class ControllerOwner:
                 release_current=authority.release_current,strategy=strategy,
                 planned_pause_current=authority.pause_current,local_evidence=local_evidence)
             self.automatic_authority=authority
+            self.control_frames=frames
             return self.runtime
 
     async def start_automatic(self,actor,*,resume=False,locally_witnessed=False):

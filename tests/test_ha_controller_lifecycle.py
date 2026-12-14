@@ -180,6 +180,38 @@ class OwnerTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(RuntimeError):
             await self.owner.initialize()
 
+    async def test_explicit_reacceptance_rebuilds_retired_client_without_new_authority(self):
+        old_frames=SimpleNamespace(source_replaced=unittest.mock.Mock(return_value=False))
+        self.frame_factory.return_value=old_frames
+        old=await self.owner.initialize()
+        old_frames.source_replaced.return_value=True
+        new_frames=SimpleNamespace(source_replaced=unittest.mock.Mock(return_value=False))
+        self.frame_factory.return_value=new_frames
+        new_transport=SimpleNamespace(source_identity="a"*64,
+            read=AsyncMock(return_value=SimpleNamespace(available=True,fresh=True,celsius=True)))
+        self.transport_factory.return_value=new_transport
+        new=await self.owner.initialize()
+        self.assertIsNot(old,new)
+        self.assertTrue(old.closed)
+        self.assertIs(new.transport,new_transport)
+        self.assertIsNone(new.acceptance_proof)
+        self.assertIsNone(new.automatic_epoch)
+        self.assertFalse(await new.gate.permits())
+        self.assertEqual(self.journal.bind_source.call_count,2)
+        self.assertEqual((await self.owner.status())["state"],"disarmed")
+
+    async def test_replaced_client_does_not_discard_unresolved_command(self):
+        frames=SimpleNamespace(source_replaced=unittest.mock.Mock(return_value=False))
+        self.frame_factory.return_value=frames
+        old=await self.owner.initialize()
+        frames.source_replaced.return_value=True
+        self.journal.pending.return_value=True
+        with self.assertRaisesRegex(ValueError,"unresolved control operation"):
+            await self.owner.initialize()
+        self.assertIs(self.owner.runtime,old)
+        self.assertFalse(old.closed)
+        self.transport_factory.assert_called_once()
+
     async def test_owner_binds_the_observers_synchronous_program_guard(self):
         program=object()
         current=unittest.mock.Mock(return_value=True)

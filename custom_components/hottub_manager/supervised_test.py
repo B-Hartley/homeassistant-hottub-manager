@@ -79,8 +79,12 @@ class SupervisedTest:
                 raise ValueError("Invalid supervision mode")
             reader=self.local_evidence if locally_witnessed else self.evidence
             e=await reader(actor) if reader is not None else None
-            if not isinstance(e,Evidence) or not e.clear:
-                raise ValueError("Safety evidence incomplete")
+            if not isinstance(e,Evidence):
+                raise ValueError("Safety evidence unavailable: control source or authorization changed")
+            if not e.clear:
+                failed=[name.replace('_',' ') for name in ("administrator","writers_suspended","grid_clear",
+                        "unoccupied","lid_closed","physical_agreement") if getattr(e,name) is not True]
+                raise ValueError("Safety evidence incomplete: "+", ".join(failed))
             r=await asyncio.wait_for(self.transport.read(),15)
             if measurement_probe:
                 if not probe_idle(r) or target!=r.target:
