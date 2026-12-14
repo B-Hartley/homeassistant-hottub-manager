@@ -200,3 +200,7 @@ Packages PR #81 cooling reset and anchor-loss diagnostics. Finalize the readines
 ## Uncertain handover ownership warning
 
 When the Manager does not report active control and the explicitly reviewed legacy writer inventory is mixed, unavailable or not confirmed idle, issue a distinct debounced uncertain-ownership notification. Preserve warnings while inventory review itself is unavailable; never claim an unavailable legacy writer is disabled. Align the independent notification example with conflict and unknown-state checks and document isolation of legacy temperature-change gestures from native transitions. No thermostat, automation or authority changes.
+
+## Commissioned-control user feedback
+
+Expose the selected control strategy directly in the planner snapshot. Native scheduling uses the booked setpoint and does not implement temporary Boost: reject that command before a session mutation and disable it in the card. Preserve optimized advisory planning. Surface native heating start and distinguish grid pause, draining, releasing and recovery in the heading. Telegram acknowledgements describe planner changes without falsely claiming that legacy controls remain in charge after commissioning; retained water is explicitly marked. No added actuator operation or change to the native heating policy.
