@@ -17,6 +17,8 @@ CONTEXT_SECONDS=5400
 class SessionReadiness:
     def __init__(self):
         self.pending=None
+        self.pending_end=None
+        self.pending_active=False
         self.before=None
         self.after=None
         self.completed=None
@@ -38,7 +40,8 @@ class SessionReadiness:
         return (now-timedelta(seconds=age),water,target if setpoint(target) else None)
 
     def clear_pending(self):
-        self.pending=self.before=self.after=None
+        self.pending=self.before=self.after=self.pending_end=None
+        self.pending_active=False
 
     def observe(self,now,physical):
         """Keep qualified passive reports for the pending booking only."""
@@ -49,7 +52,7 @@ class SessionReadiness:
         if now<start-timedelta(seconds=CONTEXT_SECONDS) or now>start+timedelta(seconds=WINDOW_SECONDS+10):
             return
         sample=self.sample(now,physical)
-        if sample is None:
+        if sample is None or sample[0]>=self.pending_end:
             return
         offset=(sample[0]-start).total_seconds()
         if -CONTEXT_SECONDS<=offset<=0:
@@ -86,13 +89,28 @@ class SessionReadiness:
                              session_readiness_shortfall=round(max(0,target-water),2))
 
     def update(self,now,session,physical):
-        if not aware(now) or not valid_booking(session):
+        if not aware(now):
             self.clear_pending()
             return self.last.copy()
         now=now.astimezone(timezone.utc)
-        start=session.start.astimezone(timezone.utc)
-        end=session.end.astimezone(timezone.utc)
-        key=(session.id,start,session.target)
+        valid=valid_booking(session)
+        start=session.start.astimezone(timezone.utc) if valid else None
+        end=session.end.astimezone(timezone.utc) if valid else None
+        key=(session.id,start,session.target) if valid else None
+        # The effective schedule drops expired bookings before this audit sees
+        # them. Finalize an already observed active booking at its known end,
+        # including a five-minute booking that had no near-start report.
+        # Do not infer an active booking from a cancelled or unseen one.
+        if (self.pending_active and now>=self.pending_end
+                and (key!=self.pending or now>=end)):
+            pending=self.pending
+            before=self.before
+            sample=(before if before is not None
+                    and (pending[1]-before[0]).total_seconds()<=WINDOW_SECONDS else self.after)
+            self.finish(pending,pending[1],pending[2],sample)
+        if not valid:
+            self.clear_pending()
+            return self.last.copy()
         if now>=end or now<start-timedelta(seconds=CONTEXT_SECONDS):
             self.clear_pending()
             return self.last.copy()
@@ -102,8 +120,10 @@ class SessionReadiness:
         if key!=self.pending:
             self.clear_pending()
             self.pending=key
+        self.pending_end=end
         self.observe(now,physical)
         if now>=start:
+            self.pending_active=True
             if self.before is not None and (start-self.before[0]).total_seconds()<=WINDOW_SECONDS:
                 self.finish(key,start,session.target,self.before)
             elif self.after is not None and self.after[0]<=now:
