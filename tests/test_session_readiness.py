@@ -122,3 +122,52 @@ class SessionReadinessTests(unittest.TestCase):
         result=self.update(310,spa_water_sampling="idle_report_unverified")
         self.assertEqual(result["session_readiness_status"],"no_qualified_sample")
         self.assertIsNone(result["session_readiness_prior_water"])
+
+    def test_observed_five_minute_booking_finalizes_after_dropping_from_schedule(self):
+        self.booking=replace(self.booking,end=self.start+timedelta(minutes=5))
+        self.update(-900,spa_physical_water=37)
+        self.update(30,spa_water_sampling="idle_report_unverified")
+        result=self.audit.update(self.start+timedelta(seconds=301),None,self.physical)
+        self.assertEqual(result["session_readiness_status"],"no_qualified_sample")
+        self.assertEqual(result["session_readiness_start"],self.start)
+        self.assertEqual(result["session_readiness_prior_water"],37)
+        self.assertIsNone(result["session_readiness_water"])
+        self.assertIsNone(result["session_readiness_shortfall"])
+
+    def test_last_passive_report_before_short_booking_end_is_retained(self):
+        self.booking=replace(self.booking,end=self.start+timedelta(minutes=5))
+        self.update(30,spa_water_sampling="idle_report_unverified")
+        self.audit.observe(self.start+timedelta(seconds=295),self.physical)
+        next_booking=replace(self.booking,id="later",start=self.start+timedelta(hours=2),
+                             end=self.start+timedelta(hours=2,minutes=30))
+        r=self.audit.update(self.start+timedelta(seconds=301),next_booking,self.physical)
+        self.assertEqual(r["session_readiness_status"],"sample_after_start")
+        self.assertEqual(r["session_readiness_offset_seconds"],295)
+
+    def test_after_end_passive_packet_cannot_be_assigned_to_expired_booking(self):
+        self.booking=replace(self.booking,end=self.start+timedelta(minutes=5))
+        self.update(30,spa_water_sampling="idle_report_unverified")
+        self.audit.observe(self.start+timedelta(seconds=300),self.physical)
+        r=self.audit.update(self.start+timedelta(seconds=301),None,self.physical)
+        self.assertEqual(r["session_readiness_status"],"no_qualified_sample")
+        self.assertIsNone(r["session_readiness_water"])
+
+    def test_cancelled_or_unobserved_active_booking_not_inferred(self):
+        self.booking=replace(self.booking,end=self.start+timedelta(minutes=5))
+        self.update(-60)
+        r=self.audit.update(self.start+timedelta(seconds=301),None,self.physical)
+        self.assertEqual(r["session_readiness_status"],"not_assessed")
+        self.audit=SessionReadiness()
+        self.update(10,spa_water_sampling="idle_report_unverified")
+        r=self.audit.update(self.start+timedelta(seconds=20),None,self.physical)
+        self.assertEqual(r["session_readiness_status"],"not_assessed")
+        r=self.audit.update(self.start+timedelta(seconds=301),None,self.physical)
+        self.assertEqual(r["session_readiness_status"],"not_assessed")
+
+    def test_extension_does_not_close_pending_assessment_at_old_end(self):
+        self.booking=replace(self.booking,end=self.start+timedelta(minutes=5))
+        self.update(10,spa_water_sampling="idle_report_unverified")
+        self.booking=replace(self.booking,end=self.start+timedelta(minutes=15))
+        r=self.update(300,spa_physical_water=39)
+        self.assertEqual(r["session_readiness_status"],"sample_after_start")
+        self.assertEqual(r["session_readiness_offset_seconds"],300)
