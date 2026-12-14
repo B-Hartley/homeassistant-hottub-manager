@@ -723,8 +723,15 @@ class OwnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(p["status"],"prepared")
         result=await self.owner.supervised_action("admin","execute_probe",token=p["token"])
         self.assertEqual(result["status"],"setpoint_unchanged")
+        from time import monotonic
+        observation=self.owner.measurement_observation.summary(monotonic())
+        self.assertEqual(observation["measurement_observation_status"],"observing")
+        self.assertEqual(observation["measurement_observation_target"],initial.target)
         fixture.transport.set_temperature.assert_awaited_once_with(initial.target,
             expected_before=initial.target,require_native=True,require_idle=True)
         self.assertIsNone(fixture.runtime.supervised_pass)
         self.assertIsNone(fixture.runtime.automatic_epoch)
         self.assertEqual((await self.owner.start_automatic("admin"))["status"],"supervised_test_required")
+
+        await self.owner.supervised_action("admin","cancel")
+        self.assertEqual(self.owner.measurement_observation.summary(monotonic())["measurement_observation_status"],"observation_interrupted")

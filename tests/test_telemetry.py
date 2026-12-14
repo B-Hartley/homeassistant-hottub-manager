@@ -119,3 +119,17 @@ class TelemetryTests(unittest.TestCase):
         self.assertIsNone(result["session_readiness_shortfall"])
         for key in data:
             self.assertIsNone(telemetry(data,False)[key])
+
+    def test_probe_observation_is_allowlisted_advisory_history(self):
+        stamp=datetime(2026,12,14,6,tzinfo=timezone.utc)
+        data={"measurement_observation_status":"qualified_report_observed",
+              "measurement_observation_at":stamp,
+              "measurement_observation_target":28,
+              "measurement_observation_flow_seconds":5,
+              "measurement_observation_water":38,
+              "measurement_observation_sample_seconds":30,
+              "measurement_observation_heating_seen":False}
+        r=telemetry(data,True)
+        for k,v in data.items():
+            self.assertEqual(r[k],stamp.isoformat() if k.endswith("_at") else v)
+            self.assertIsNone(telemetry(data,False)[k])

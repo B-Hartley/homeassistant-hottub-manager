@@ -1,5 +1,5 @@
 /* Hot Tub Manager advisory Lovelace card. No physical thermostat calls. */
-const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.53";
+const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.54";
 class HotTubManagerCard extends HTMLElement {
   constructor() {
     super();
@@ -345,6 +345,18 @@ class HotTubManagerCard extends HTMLElement {
         if(Number.isFinite(t.session_readiness_prior_water)&&Number.isFinite(t.session_readiness_prior_offset_seconds)){
           this.node("small","Earlier qualified report: "+fmt(t.session_readiness_prior_water," °C")+" · "+fmt(Math.abs(t.session_readiness_prior_offset_seconds)/60," min")+" before start (context only).",diagnostics,"muted");
         }
+      }
+      if(t.measurement_observation_status&&t.measurement_observation_status!=="not_tested"){
+        const result={observing:"Observing (up to two minutes)",qualified_report_observed:"Qualified water report observed",circulation_only:"Circulation observed, no qualified water report",no_circulation_observed:"No circulation observed in the window",observation_interrupted:"Observation interrupted; outcome unverified"};
+        const stamp=new Date(t.measurement_observation_at);
+        const label=t.measurement_observation_at&&!Number.isNaN(stamp.getTime())?stamp.toLocaleString():"Unknown time";
+        this.node("small","Last measurement experiment: "+(result[t.measurement_observation_status]||"Unverified")+" · "+label+" · target "+fmt(t.measurement_observation_target," °C"),diagnostics,"muted");
+        if(Number.isFinite(t.measurement_observation_flow_seconds))
+          this.node("small","First observed circulation "+fmt(t.measurement_observation_flow_seconds," s")+" after readback",diagnostics,"muted");
+        if(Number.isFinite(t.measurement_observation_water)&&Number.isFinite(t.measurement_observation_sample_seconds))
+          this.node("small","Qualified report "+fmt(t.measurement_observation_water," °C")+" · "+fmt(t.measurement_observation_sample_seconds," s")+" after readback",diagnostics,"muted");
+        if(t.measurement_observation_heating_seen===true)this.node("small","Heating was also observed.",diagnostics,"muted");
+        this.node("small","A coincident normal circulation cycle is possible; not proof the command caused the reading.",diagnostics,"muted");
       }
       this.node("small","Legacy calculated target: "+fmt(t.legacy_target," °C")+" · "+(t.legacy_target_status||"not configured"),diagnostics);
       if(Number.isFinite(t.native_legacy_difference))this.node("small","Native minus rounded legacy target: "+fmt(t.native_legacy_difference," °C"),diagnostics);
