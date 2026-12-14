@@ -3,6 +3,7 @@ from dataclasses import dataclass,replace
 from math import isfinite
 from .usage_history import Usage
 from .activity import observed_profile
+from .door_lid_usage import CLOSED_CONFIRM
 
 @dataclass(frozen=True)
 class Advice:
@@ -95,7 +96,7 @@ class UsageTracker:
         duration=round((now-self.started)/60,1)
         if inference.finished:
             same=booking is not None and self.session_id==booking.id and booking.start<=now<booking.end
-            finish=max(self.started,now-180)
+            finish=max(self.started,now-(inference.closed_seconds or CLOSED_CONFIRM))
             profile=max(self.profile_counts,key=self.profile_counts.get) if self.profile_counts else "auto"
             record=(Usage(self.started,finish,profile,self.session_id is not None,
                           "confirmed" if self.confirmed else "inferred")
