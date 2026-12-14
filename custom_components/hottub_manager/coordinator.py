@@ -182,7 +182,7 @@ class Observer(DataUpdateCoordinator):
                     if probe is not None:
                         probe.interrupt()
                     self.water_sampling.reset()
-                    self.cooling_estimate.reset()
+                    self.cooling_estimate.reset("configuration_changed")
                     return
                 frame=await self._passive_frames()
                 if self.closed or not self._program_configuration_current():
@@ -214,7 +214,7 @@ class Observer(DataUpdateCoordinator):
             if probe is not None:
                 probe.interrupt()
             self.water_sampling.reset()
-            self.cooling_estimate.reset()
+            self.cooling_estimate.reset("passive_sampling_error")
         finally:
             self._passive_busy=False
 

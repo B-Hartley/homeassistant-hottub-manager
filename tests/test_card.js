@@ -670,3 +670,14 @@ test("measurement opportunity displays an advisory window without issuing reques
   assert.ok(texts.some(t=>t.includes("no automatic request or heating delay")));
   assert.equal(requests.length,0);
 });
+
+test("cooling anchor diagnostics distinguish reset from actual lost anchor",()=>{
+  const {card,requests}=createCard({telemetry:{available:true,observed_at:new Date().toISOString(),
+    cooling_last_reset_reason:"lid_not_confirmed_closed",
+    cooling_last_anchor_loss_reason:"physical_packet_unavailable",
+    cooling_anchor_loss_count:1}});
+  const texts=descendants(card.shadowRoot).map(n=>n.textContent);
+  assert.ok(texts.some(t=>t.includes("Cooling evidence last reset: lid not confirmed closed")));
+  assert.ok(texts.some(t=>t.includes("Cooling anchors lost since load: 1")&&t.includes("physical packet unavailable")));
+  assert.equal(requests.length,0);
+});

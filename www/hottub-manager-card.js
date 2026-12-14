@@ -301,6 +301,14 @@ class HotTubManagerCard extends HTMLElement {
         this.node("p","Estimated water "+fmt(t.estimated_water," °C")+" · provisional planning range "+fmt(t.estimated_water_low," °C")+" to "+fmt(t.estimated_water_high," °C")+" (not measured).",card,"muted");
         this.node("small","Circulation-associated anchor "+Math.round(t.estimated_water_age/60)+" min before last update · "+(t.cooling_estimate_source==="packet_circulation"?"physical circulation packet":"mapped circulation entity"),card,"muted");
       }
+      if(t.cooling_last_reset_reason){
+        const describe=value=>value.replaceAll("_"," ");
+        this.node("small","Cooling evidence last reset: "+describe(t.cooling_last_reset_reason),diagnostics,"muted");
+        if(Number.isFinite(t.cooling_anchor_loss_count)){
+          const last=t.cooling_last_anchor_loss_reason?" · last loss: "+describe(t.cooling_last_anchor_loss_reason):"";
+          this.node("small","Cooling anchors lost since load: "+t.cooling_anchor_loss_count+last,diagnostics,"muted");
+        }
+      }
       if(t.forecast_basis==="estimated_cooling_lower")this.node("p","Forecast uses the lower cooling estimate for planning only; it does not authorize heating.",card,"muted");
       if(t.spa_water_report_may_be_held===true){
         this.node("p","The spa's numeric water report could be a held reading or unsettled; wait for circulation to verify it.",card,"muted");

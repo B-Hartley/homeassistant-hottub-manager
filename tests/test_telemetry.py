@@ -144,3 +144,11 @@ class TelemetryTests(unittest.TestCase):
         for key,value in data.items():
             self.assertEqual(r[key],stamp.isoformat() if isinstance(value,datetime) else value)
             self.assertIsNone(telemetry(data,False)[key])
+
+    def test_cooling_anchor_diagnostics_are_history_not_temperature_inputs(self):
+        data={"cooling_last_reset_reason":"lid_not_confirmed_closed",
+              "cooling_last_anchor_loss_reason":"physical_packet_unavailable",
+              "cooling_anchor_loss_count":1}
+        for key,value in data.items():
+            self.assertEqual(telemetry(data,True)[key],value)
+            self.assertIsNone(telemetry(data,False)[key])

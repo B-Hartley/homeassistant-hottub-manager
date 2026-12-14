@@ -18,11 +18,21 @@ def number(value,lo,hi):
 class CoolingEstimate:
     def __init__(self):
         self.errors=[]
-        self.reset()
+        self.anchor=None
+        self.anchor_loss_count=0
+        self.last_anchor_loss_reason=None
+        self.reset("startup")
 
-    def reset(self):
+    def _discard_anchor(self,reason):
+        self.last_reset_reason=reason
+        if self.anchor is not None:
+            self.anchor_loss_count+=1
+            self.last_anchor_loss_reason=reason
         self.anchor=None
         self.estimate=None
+
+    def reset(self,reason="explicit_reset"):
+        self._discard_anchor(reason)
         self.last=None
         self.circulation_since=None
         self.last_output=None
@@ -32,6 +42,9 @@ class CoolingEstimate:
         result={"cooling_estimate_status":status,"cooling_estimate_source":source,
                 "estimated_water":None,"estimated_water_low":None,"estimated_water_high":None,
                 "estimated_water_age":None,"spa_water_report_may_be_held":may_be_held,
+                "cooling_last_reset_reason":self.last_reset_reason,
+                "cooling_last_anchor_loss_reason":self.last_anchor_loss_reason,
+                "cooling_anchor_loss_count":self.anchor_loss_count,
                 "cooling_estimate_checks":len(self.errors),
                 "cooling_estimate_mae":round(mean(abs(e) for e in self.errors),3) if self.errors else None}
         if status!="estimated" or self.anchor is None:
@@ -62,18 +75,30 @@ class CoolingEstimate:
                 or not 0<=now-frame.received<=10
                 or type(frame.sequence) is not int or frame.sequence<1
                 or not number(physical.get("spa_physical_target"),28,40)):
-            self.reset()
+            reason=("physical_packet_unavailable" if frame is None or physical.get("spa_status")!="fresh_high_range"
+                    else "setpoint_disagreement" if physical.get("spa_target_agreement")!="match"
+                    else "packet_source_unverified" if physical.get("spa_thermal_source")!="packet"
+                    else "ready_mode_unverified" if physical.get("spa_native_mode")!="ready"
+                    else "packet_evidence_invalid")
+            self.reset(reason)
             return self.result("source_unverified")
         if (type(circulation) is not bool or signals.lid!="closed"
                 or signals.people is not False or signals.jets is not False
                 or physical.get("spa_physical_pump1")!="Off"
                 or physical.get("spa_physical_pump2")!="Off"
                 or physical.get("spa_physical_heating") is not False):
-            self.reset()
+            reason=("circulation_unverified" if type(circulation) is not bool
+                    else "lid_not_confirmed_closed" if signals.lid!="closed"
+                    else "occupancy_not_confirmed_clear" if signals.people is not False
+                    else "jets_not_confirmed_off" if signals.jets is not False
+                        or physical.get("spa_physical_pump1")!="Off"
+                        or physical.get("spa_physical_pump2")!="Off"
+                    else "heater_not_confirmed_off")
+            self.reset(reason)
             return self.result("conditions_changed",source)
         if (not number(ambient,-30,45) or not number(loss,.0001,.2)
                 or type(model.get("cooling_count")) is not int or model["cooling_count"]<3):
-            self.reset()
+            self.reset("ambient_or_model_unavailable")
             return self.result("cooling_model_unavailable",source)
         target=physical["spa_physical_target"]
         stamp=frame.received
@@ -87,14 +112,17 @@ class CoolingEstimate:
                 if (target==last_target and source==last_source and circulation==last_circ
                         and water==last_water and self.last_output is not None):
                     return self.last_output.copy()
-                self.reset()
+                self.reset("inconsistent_duplicate_packet")
                 return self.result("source_unverified",source)
             if (not 0<stamp-previous<=MAX_GAP or frame.sequence<=sequence
                     or target!=last_target or source!=last_source):
-                self.reset()
+                reason=("packet_continuity_lost" if not 0<stamp-previous<=MAX_GAP or frame.sequence<=sequence
+                        else "setpoint_changed" if target!=last_target
+                        else "circulation_source_changed")
+                self.reset(reason)
             elif self.anchor is not None:
                 if stamp-self.anchor[0]>MAX_AGE:
-                    self.anchor=self.estimate=None
+                    self._discard_anchor("anchor_expired")
                 else:
                     k=self.anchor[2]
                     midpoint=(ambient+last_ambient)/2
@@ -140,11 +168,11 @@ class CoolingEstimate:
             return self.result("waiting_for_circulation_sample",source,may_be_held=held)
         age=stamp-self.anchor[0]
         if not 0<=age<=MAX_AGE or not number(self.estimate,28,40):
-            self.anchor=self.estimate=None
+            self._discard_anchor("estimate_expired")
             return self.result("estimate_expired",source,may_be_held=number(water,28,40) and water==self.last_anchor_water)
         water=physical.get("spa_physical_water")
         if number(water,28,40) and abs(water-self.estimate)>1.5:
-            self.anchor=self.estimate=None
+            self._discard_anchor("unexpected_temperature_change")
             return self.result("unexpected_temperature_change",source)
         # An unchanged idle report may be retained by the spa controller.
         # Equality alone is not proof of staleness; quantization can also explain it.
