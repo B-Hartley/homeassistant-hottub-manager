@@ -184,3 +184,7 @@ Packages the unchanged-setpoint supervised experiment and earlier booking contex
 ## Read-only measurement opportunity preview
 
 Before preheat, preview a five-to-two-minute measurement window only when the timing calculation uses the conservative standby assumption. Before a booking, preview a three-to-two-minute window if no qualified report already exists within the booking assessment window. Show evidence blockers and expired windows, without adding commands, timers, retries or changing preheat timing. The locally witnessed same-target experiment must be physically validated before automation is considered.
+
+## dev.55 bounded measurement opportunities and settled trial evidence
+
+Packages the advisory measurement-window preview from PR #79 and a stricter measurement experiment observation. A numeric packet during early circulation no longer completes the trial; require at least 55 seconds between observed flowing packets in one cycle, plus the existing qualified sample rules. The longest observed span is advisory, not an exact flow duration. No change to ordinary water sampling, learned model or native control. See [dev.55 preview](dev55-preview.md).
