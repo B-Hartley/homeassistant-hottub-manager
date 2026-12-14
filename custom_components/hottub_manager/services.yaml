@@ -172,7 +172,7 @@ supervised_test:
 
 automatic_control:
   name: Automatic controller commissioning
-  description: Explicit administrator acceptance only. Start requires a separate opt-in, a reviewed writer inventory, a same-runtime supervised test and current readiness. Resume requires a stored native review, verified standby at 28°C and all current checks. Cancellation revokes permission without sending a new target; check the physical thermostat before handing control back.
+  description: Explicit administrator acceptance only. Start requires a separate opt-in, a reviewed writer inventory, a same-runtime supervised test and current readiness. Resume requires a stored native review, current checks and the exact last acknowledged setpoint. An elevated setpoint must match the booked target or be due to return to standby. Cancellation revokes permission without sending a new target; check the physical thermostat before handing control back.
   fields:
     entry_id:
       required: true

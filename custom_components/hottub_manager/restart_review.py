@@ -1,11 +1,12 @@
 """Persistent proof of a prior native acceptance, not permission to write.
 
-Only a fresh explicitly confirmed standby acceptance may use this record.
+Only a fresh explicitly confirmed acceptance of an acknowledged setpoint may use this record.
 Store a digest of configuration rather than copying local credentials.
 """
 import hashlib
 import json
 from .source_config import runtime_options
+from .target_program import setpoint
 
 
 def review_record(actor,source,data,options):
@@ -28,8 +29,8 @@ def matches_review(record,actor,source,data,options):
         return False
 
 
-def standby_acknowledgement(record,source):
-    """Historical standby receipt must agree with the newly verified source."""
-    return (isinstance(record,dict) and record.get("source")==source
-            and type(record.get("target")) in (int,float) and record["target"]==28
+def acknowledged_setpoint(record,source):
+    """Validate historical acknowledgement, never infer current state from it."""
+    return (isinstance(record,dict) and isinstance(source,str) and bool(source)
+            and record.get("source")==source and setpoint(record.get("target"))
             and isinstance(record.get("operation"),str) and bool(record["operation"]))

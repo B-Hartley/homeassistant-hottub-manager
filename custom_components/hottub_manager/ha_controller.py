@@ -269,7 +269,7 @@ class ControllerOwner:
             return self.runtime
 
     async def start_automatic(self,actor,*,resume=False,locally_witnessed=False):
-        """Explicit acceptance; resume is limited to independently verified standby.
+        """Explicit acceptance; resume requires the independently verified last acknowledgement.
 
         Never called during setup, reload or read-only diagnostics.
         """
@@ -284,7 +284,7 @@ class ControllerOwner:
             if self._automatic_running():
                 return {"status":"driver_already_running"}
             if type(locally_witnessed) is not bool or (locally_witnessed and resume is not True):
-                raise ValueError("Local witnessing is only for explicit standby reacceptance")
+                raise ValueError("Local witnessing is only for explicit reacceptance")
             if resume:
                 if self.entry.options.get("control_strategy")!="native":
                     return {"status":"supervised_test_required"}
@@ -301,11 +301,11 @@ class ControllerOwner:
                             or not matches_review(saved,actor,runtime.transport.source_identity,
                                                   self.entry.data,self.entry.options)):
                         return {"status":"restart_review_required"}
-                    prepared=await runtime.prepare_standby_reacceptance(actor,locally_witnessed=True) if locally_witnessed else await runtime.prepare_standby_reacceptance(actor)
+                    prepared=await runtime.prepare_reacceptance(actor,locally_witnessed=locally_witnessed)
                     if not prepared:
-                        return {"status":"standby_reacceptance_blocked"}
+                        return {"status":"standby_reacceptance_blocked","reason":runtime.reacceptance_blocker}
                 except Exception:
-                    return {"status":"standby_reacceptance_blocked"}
+                    return {"status":"standby_reacceptance_blocked","reason":"control_source_or_review_unavailable"}
             runtime=self.runtime
             authority=self.automatic_authority
             if runtime is None or authority is None:
