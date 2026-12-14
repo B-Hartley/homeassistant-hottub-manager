@@ -5,6 +5,7 @@ OPEN=frozenset(("open","half_open"))
 DOOR_WINDOW=300
 OPEN_CONFIRM=20
 CLOSED_CONFIRM=180
+CLOSED_WITHOUT_EXIT=300
 UNKNOWN_GRACE=10
 MAX_SAMPLE_GAP=90
 
@@ -14,6 +15,7 @@ class Inference:
     lid: str|None
     confidence: str
     finished: bool=False
+    closed_seconds: float|None=None
 
 class DoorLidUsage:
     """Record real door/lid edges, then confirm them on the observation clock.
@@ -89,12 +91,20 @@ class DoorLidUsage:
         if signals.jets is False and signals.people is not True:
             if self.close_since is None:
                 self.close_since=now
-            if now-self.close_since>=CLOSED_CONFIRM:
+            elapsed=now-self.close_since
+            exit_seen=(self.door_at is not None and self.raw_since<=self.door_at<=now)
+            # A longer false-closed report is known to occur at night. An exit
+            # edge corroborates the three-minute timer; otherwise wait five
+            # minutes and require no positive underwater light evidence.
+            if (elapsed>=CLOSED_CONFIRM and exit_seen
+                    or elapsed>=CLOSED_WITHOUT_EXIT and signals.lights is not True):
                 self.latched=False
                 self.filtered="closed"
                 self.door_at=None
                 self.close_since=None
-                return Inference("possibly_finished","closed","probable",True)
+                return Inference("possibly_finished","closed","probable",True,elapsed)
+            if elapsed>=CLOSED_CONFIRM and not exit_seen:
+                return Inference("finish_unconfirmed",None,"unknown")
         else:
             self.close_since=None
         return Inference("probable_occupied",self.filtered,"probable")
