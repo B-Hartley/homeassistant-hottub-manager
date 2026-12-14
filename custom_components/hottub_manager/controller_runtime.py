@@ -11,7 +11,7 @@ from .target_program import TargetProgram,MAX_AGE
 from .observation_cycle import ProgramSnapshot
 from .demand_release import ReleaseClaim,ReleaseEvidence,RELEASE_SECONDS
 from .supervised_test import SupervisedTest,Evidence as SupervisedEvidence
-from .restart_review import standby_acknowledgement
+from .restart_review import acknowledged_setpoint
 
 @dataclass(frozen=True)
 class AcknowledgedDemand:
@@ -60,6 +60,7 @@ class ControllerRuntime:
         self.automatic_program=None
         self.supervised_pass=None
         self.restart_pass=None
+        self.reacceptance_blocker=None
         self.acknowledged_demand=None
         self.demand_state="none"
         self.external_target=None
@@ -443,55 +444,71 @@ class ControllerRuntime:
     def acceptance_proof(self):
         return self.supervised_pass or self.restart_pass
 
-    async def prepare_standby_reacceptance(self,actor,*,locally_witnessed=False):
+    async def prepare_reacceptance(self,actor,*,locally_witnessed=False):
         """Explicit owner path after checking a separate stored review.
 
-        The prior physical test is not recreated. Require current supervised
-        safety evidence, fresh native standby, and a matching journal receipt.
+        Require the exact last acknowledged setpoint, fresh independent
+        physical agreement and the current native program. An elevated
+        baseline may be retained for the same scheduled target or lowered
+        to standby, never adopted from an unrelated manual adjustment.
         This method neither sends a command nor arms the controller.
         """
         async with self.lock:
+            self.reacceptance_blocker=None
+            def blocked(reason):
+                self.reacceptance_blocker=reason
+                return False
             if (self.closed or self.strategy!="native" or self.automatic_epoch is not None
                     or self.supervised.actuator.faulted or not isinstance(actor,str) or not actor.strip()):
-                return False
+                return blocked("controller_not_ready")
             self._revoke_automatic()
             generation=self.generation
             source=self._source_identity()
             try:
                 await self.supervised.cancel()
                 if await self.journal.pending():
-                    return False
+                    return blocked("unresolved_operation")
                 record=await self.journal.acknowledged_record()
-                if not standby_acknowledgement(record,source):
-                    return False
-                # Local confirmation uses the same narrowly scoped corroboration
-                # as first commissioning. It never changes normal evidence.
+                if not acknowledged_setpoint(record,source):
+                    return blocked("acknowledgement_missing_or_source_changed")
+                before=record["target"]
+                # Local witnessing retains exactly the original safety checks.
                 if type(locally_witnessed) is not bool:
-                    return False
+                    return blocked("invalid_confirmation")
                 reader=self.local_evidence if locally_witnessed else self.evidence
                 if reader is None:
-                    return False
+                    return blocked("safety_evidence_unavailable")
                 e=await reader(actor)
-                if not isinstance(e,SupervisedEvidence) or not e.clear:
-                    return False
+                if not isinstance(e,SupervisedEvidence):
+                    return blocked("safety_evidence_unavailable")
+                if not e.clear:
+                    return blocked("safety_checks: "+", ".join(name for name in (
+                        "administrator","writers_suspended","grid_clear","unoccupied",
+                        "lid_closed","physical_agreement") if getattr(e,name) is not True))
                 p=await self._program()
                 actual=await asyncio.wait_for(self.transport.read(),15)
-                if (self.closed or generation!=self.generation or source!=self._source_identity()
-                        or p is None or p.before!=28 or not self._program_current(p)
-                        or not p.usable(self.clock()) or not valid(actual,28)
-                        or actual.target!=28 or actual.step!=.5 or not packet_native_ready(actual)
-                        or await self.journal.pending()
+                if (self.closed or generation!=self.generation or source!=self._source_identity()):
+                    return blocked("authorization_changed")
+                if (not valid(actual,before) or actual.target!=before
+                        or actual.step!=.5 or not packet_native_ready(actual)):
+                    return blocked("physical_setpoint_does_not_match_acknowledgement")
+                if (p is None or p.strategy!="native" or p.before!=before
+                        or not self._program_current(p) or not p.usable(self.clock())):
+                    return blocked("current_native_program_unverified")
+                if before>28 and p.target not in (28,before):
+                    return blocked("acknowledged_target_differs_from_booking")
+                if (await self.journal.pending()
                         or await self.journal.acknowledged_record()!=record
                         or self.closed or generation!=self.generation
                         or source!=self._source_identity() or not self._program_current(p)):
-                    return False
-                self.restart_pass=(actor,28,record["operation"])
+                    return blocked("authorization_or_journal_changed")
+                self.restart_pass=(actor,before,record["operation"])
                 return True
             except asyncio.CancelledError:
                 self._revoke_automatic()
                 raise
             except Exception:
-                return False
+                return blocked("reacceptance_evidence_unavailable")
 
     async def arm_automatic(self,actor):
         """Arm only an explicitly reviewed current acceptance proof."""
