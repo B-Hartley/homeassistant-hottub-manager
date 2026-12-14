@@ -752,6 +752,31 @@ class OwnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(fixture.transport.sent,sent)
         await self.owner.supervised_action("admin","cancel")
 
+    async def test_owner_resume_local_reuses_prior_acknowledged_heating_setpoint(self):
+        from custom_components.hottub_manager.restart_review import review_record
+        from custom_components.hottub_manager.supervised_test import Evidence
+        from dataclasses import replace
+        fixture=await self._automatic_fixture()
+        fixture.runtime.strategy="native"
+        fixture.authority.source=fixture.transport.source_identity="a"*64
+        fixture.authority.proof_reader=lambda:fixture.runtime.acceptance_proof
+        self.owner.entry.options["control_strategy"]="native"
+        fixture.transport.target=38.5
+        fixture.states["climate.spa"].attributes["temperature"]=38.5
+        fixture.program=replace(fixture.program,strategy="native",before=38.5,target=38.5,
+                                reason="planned_preheat",booking="booking")
+        fixture.journal.acknowledged_record=AsyncMock(return_value={"source":"a"*64,
+            "target":38.5,"operation":"previous-heat"})
+        fixture.runtime.local_evidence=AsyncMock(return_value=Evidence(True,True,True,True,True,True))
+        receipt=review_record("admin","a"*64,self.owner.entry.data,self.owner.entry.options)
+        self.owner.restart_review=SimpleNamespace(async_load=AsyncMock(return_value=receipt))
+        sent=list(fixture.transport.sent)
+        result=await self.owner.start_automatic("admin",resume=True,locally_witnessed=True)
+        self.assertEqual(result["status"],"automatic_started")
+        self.assertIsNone(fixture.runtime.supervised_pass)
+        self.assertEqual(fixture.transport.sent,sent)
+        await self.owner.supervised_action("admin","cancel")
+
     async def test_probe_does_not_commission_automatic_controller(self):
         from dataclasses import replace
         fixture=await self._automatic_fixture()
