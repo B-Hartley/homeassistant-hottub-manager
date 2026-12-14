@@ -51,6 +51,16 @@ class JournalFixture:
 
 
 class JournalTests(JournalFixture,unittest.IsolatedAsyncioTestCase):
+    async def test_same_target_observation_never_replaces_prior_acknowledgement(self):
+        await self.journal.begin("actual",38.5)
+        await self.journal.complete("actual","acknowledged")
+        previous=await self.journal.acknowledged_record()
+        await self.journal.begin("probe",28)
+        await self.journal.complete("probe","unchanged_observed")
+        self.assertFalse(await self.journal.pending())
+        self.assertEqual(await self.new_journal().acknowledged_record(),previous)
+        self.assertEqual(self.store.data["outcome"],"unchanged_observed")
+
     async def test_source_is_required_before_new_intent(self):
         with self.assertRaisesRegex(ValueError,"source"):
             await self.new_journal(None).begin("command",35.5)
