@@ -200,3 +200,7 @@ Packages PR #81 cooling reset and anchor-loss diagnostics. Finalize the readines
 ## Uncertain handover ownership warning
 
 When the Manager does not report active control and the explicitly reviewed legacy writer inventory is mixed, unavailable or not confirmed idle, issue a distinct debounced uncertain-ownership notification. Preserve warnings while inventory review itself is unavailable; never claim an unavailable legacy writer is disabled. Align the independent notification example with conflict and unknown-state checks and document isolation of legacy temperature-change gestures from native transitions. No thermostat, automation or authority changes.
+
+## dev.59 — premature fallback preheat
+
+A newly qualified warm report may reverse a preheat committed from the 28°C standby assumption if the tub is apparently quiet and the recalculated start is at least one hour away. Preserve a bounded re-evaluation hold through missing or retained idle water reports (maximum 90 minutes after the qualified report, and at least 30 minutes ahead of its calculated start). New trustworthy timing can shorten it; only a fresh qualified report renews it. Clear on non-quiet conditions, booking change, pause or active session. If evidence expires, revert to the conservative plan. No relaxed authorization, no new actuator command type and no autonomous resume after restart. First live session was paused after confirming an early 38.5°C demand; standby 28°C and heater off were verified. Live validation still needed.

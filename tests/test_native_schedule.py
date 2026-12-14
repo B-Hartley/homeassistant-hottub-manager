@@ -284,3 +284,80 @@ class NativeScheduleTests(unittest.TestCase):
         for entity in ("climate.spa","switch.spa","number.spa"):
             states[entity]=SimpleNamespace(state="38.5",attributes={"unit_of_measurement":"°C"})
             self.assertEqual(legacy_target(states,entity),(None,"invalid_source"))
+
+    def test_fallback_preheat_replans_from_warm_flow_and_holds_through_unknown(self):
+        planner=NativeSchedule()
+        now=self.session.start-timedelta(hours=6)
+        # Replay today's early commitment with a 28 C fallback.
+        args=self.args|{"net_rate":1.8}
+        self.assertEqual(planner.update(now,cooling={},quiet=True,**args)[0].target,38.5)
+        warm=self.physical|{"spa_physical_target":38.5,"spa_physical_water":38,
+            "spa_water_sampling":"flow_sample","spa_water_report_may_be_held":False,
+            "spa_physical_heating":True}
+        at=now+timedelta(minutes=10)
+        p,d=planner.update(at,cooling={},quiet=True,**(args|{"physical":warm}))
+        self.assertEqual(p.target,28)
+        self.assertFalse(d["native_schedule_committed"])
+        self.assertEqual(d["native_fallback_hold_until"],at+timedelta(minutes=90))
+        missing=self.physical|{"spa_physical_target":28}
+        p,d=planner.update(at+timedelta(minutes=1),cooling={},quiet=True,**(args|{"physical":missing}))
+        self.assertEqual(p.target,28)
+        self.assertEqual(d["native_schedule_basis"],"recent_qualified_timing_hold")
+        p,d=planner.update(at+timedelta(minutes=90),cooling={},quiet=True,**(args|{"physical":missing}))
+        self.assertEqual(p.target,38.5)
+        self.assertTrue(d["native_schedule_committed"])
+
+    def test_qualified_timing_hold_prevents_initial_fallback_and_renews_only_on_flow(self):
+        planner=NativeSchedule()
+        now=self.session.start-timedelta(hours=6)
+        warm=self.physical|{"spa_physical_water":38,"spa_water_sampling":"flow_sample",
+            "spa_water_report_may_be_held":False}
+        args=self.args|{"physical":warm}
+        p,d=planner.update(now,cooling={},quiet=True,**args)
+        self.assertEqual(p.target,28)
+        hold=d["native_fallback_hold_until"]
+        self.assertEqual(hold,now+timedelta(minutes=90))
+        idle=warm|{"spa_water_sampling":"idle_report_unverified","spa_water_report_may_be_held":True}
+        p,d=planner.update(now+timedelta(minutes=60),cooling={},quiet=True,**(args|{"physical":idle}))
+        self.assertEqual(p.target,28)
+        self.assertEqual(d["native_fallback_hold_until"],hold)
+        p,d=planner.update(now+timedelta(minutes=65),cooling={},quiet=True,**args)
+        self.assertEqual(d["native_fallback_hold_until"],now+timedelta(minutes=155))
+        # Unverified quiet conditions invalidate the deferment.
+        p,d=planner.update(now+timedelta(minutes=66),cooling={},quiet=False,**(args|{"physical":idle}))
+        self.assertEqual(p.target,38.5)
+        self.assertIsNone(d["native_fallback_hold_until"])
+
+    def test_hold_shortens_on_colder_qualified_reading_and_cannot_delay_active_session(self):
+        planner=NativeSchedule()
+        now=self.session.start-timedelta(hours=3)
+        warm=self.physical|{"spa_physical_water":39,"spa_water_sampling":"flow_sample",
+            "spa_water_report_may_be_held":False}
+        p,d=planner.update(now,cooling={},quiet=True,**(self.args|{"physical":warm}))
+        self.assertEqual(p.target,28)
+        self.assertIsNotNone(d["native_fallback_hold_until"])
+        original_hold=d["native_fallback_hold_until"]
+        colder=warm|{"spa_physical_water":35.5}
+        p,d=planner.update(now+timedelta(minutes=5),cooling={},quiet=True,**(self.args|{"physical":colder}))
+        self.assertEqual(p.target,28)
+        self.assertLess(d["native_fallback_hold_until"],original_hold)
+        cold=warm|{"spa_physical_water":34}
+        p,d=planner.update(now+timedelta(minutes=6),cooling={},quiet=True,**(self.args|{"physical":cold}))
+        self.assertEqual(p.target,38.5)
+        self.assertIsNone(d["native_fallback_hold_until"])
+        p,d=planner.update(self.session.start,cooling={},quiet=True,**self.args)
+        self.assertEqual(p.target,38.5)
+        self.assertEqual(p.reason,"authorized_session")
+
+    def test_qualified_preheat_is_not_reversed_and_pause_clears_hold(self):
+        planner=NativeSchedule()
+        now=self.session.start-timedelta(minutes=30)
+        warm=self.physical|{"spa_physical_water":38,"spa_water_sampling":"flow_sample",
+            "spa_water_report_may_be_held":False}
+        p,d=planner.update(now,cooling={},quiet=True,**(self.args|{"physical":warm}))
+        self.assertEqual(p.target,38.5)
+        p,d=planner.update(now+timedelta(minutes=1),cooling={},quiet=True,**(self.args|{"physical":warm|{"spa_physical_water":39}}))
+        self.assertEqual(p.target,38.5)
+        p,d=planner.update(now+timedelta(minutes=2),cooling={},quiet=True,**(self.args|{"paused":True}))
+        self.assertEqual(p.target,28)
+        self.assertIsNone(d["native_fallback_hold_until"])

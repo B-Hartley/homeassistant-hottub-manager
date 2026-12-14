@@ -1,5 +1,5 @@
 /* Hot Tub Manager advisory Lovelace card. No physical thermostat calls. */
-const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.58";
+const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.59";
 class HotTubManagerCard extends HTMLElement {
   constructor() {
     super();
@@ -329,6 +329,7 @@ class HotTubManagerCard extends HTMLElement {
       this.node("small","Native schedule preview: "+fmt(t.native_schedule_target," °C")+" · "+(t.native_schedule_reason||"Unknown"),diagnostics);
       this.node("small","Selected control strategy: "+(t.control_strategy||"optimized")+" · native program "+(t.native_program_status||"unavailable"),diagnostics,"muted");
       this.node("small","Native timing: "+(t.native_schedule_basis||"Unknown")+(t.native_schedule_committed===true?" · full booked target committed":""),diagnostics,"muted");
+      if(t.native_fallback_hold_until)this.node("small","Worst-case fallback deferred until "+stamp(t.native_fallback_hold_until)+" (re-evaluation, not promised heating start).",diagnostics,"muted");
       if(t.native_overnight_finish)this.node("small","Native preheat aims to finish before the verified overnight tariff ends (not a readiness guarantee).",diagnostics,"muted");
       if(t.evening_comparison_status==="advisory"){
         const unit=t.currency?" "+t.currency:"";

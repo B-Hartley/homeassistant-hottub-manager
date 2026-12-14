@@ -644,6 +644,8 @@ class Observer(DataUpdateCoordinator):
         # Independent time-based schedule, evaluated even while the advanced
         # optimizer is blocked. Neither this preview nor the benchmark writes.
         native,native_timing=self.native_schedule.update(now,session=session,physical=physical,cooling=cooling,grid=grid,feed=feed,
+            quiet=signals.people is False and signals.jets is False and signals.lid=="closed"
+            and physical.get("spa_physical_pump1")=="Off" and physical.get("spa_physical_pump2")=="Off",
             event_down=event_down,paused=session_state.paused,net_rate=config["net_rate"],
             zone=self.hass.config.time_zone,events=planning_events,
             cheap_rate=cheap,rates=native_rates,
