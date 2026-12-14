@@ -210,8 +210,11 @@ class CoolingEstimateTests(unittest.TestCase):
         self.assertEqual(r["cooling_anchor_loss_count"],1)
         self.setUp()
         self.anchor()
-        r=self.step(160,False,33)
+        # First off packet may legitimately refresh the anchor. Test an
+        # unexpected *unqualified* change after that transition instead.
+        self.step(160,False,37,spa_water_sampling="idle_report_unverified")
+        r=self.step(190,False,33,spa_water_sampling="idle_report_unverified")
         self.assertEqual(r["cooling_last_anchor_loss_reason"],"unexpected_temperature_change")
         self.assertEqual(r["cooling_anchor_loss_count"],1)
-        r=self.step(190,False,33)
+        r=self.step(220,False,33,spa_water_sampling="idle_report_unverified")
         self.assertEqual(r["cooling_anchor_loss_count"],1)
