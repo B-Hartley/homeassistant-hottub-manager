@@ -85,6 +85,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
         ("native_schedule_start","Native scheduled heating start","timestamp"),
         ("native_overnight_finish","Native overnight completion aim","timestamp"),
         ("native_schedule_basis","Native heating timing basis",None),
+        ("native_fallback_hold_until","Native fallback hold until","timestamp"),
         ("evening_comparison_status","Evening heating comparison status",None),
         ("evening_cutoff","Advisory evening overnight cutoff","temperature"),
         ("evening_saving","Advisory evening heating saving",None),
