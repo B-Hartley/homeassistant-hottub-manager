@@ -155,6 +155,14 @@ class OwnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.owner.status())["state"],"journal_unavailable")
         self.transport_factory.assert_not_called()
 
+    async def test_mappingproxy_config_entry_initializes(self):
+        from types import MappingProxyType
+        self.owner.entry.data=MappingProxyType(dict(self.owner.entry.data))
+        self.owner.entry.options=MappingProxyType(dict(self.owner.entry.options))
+        runtime=await self.owner.initialize()
+        self.assertIs(runtime,self.owner.runtime)
+        self.assertFalse(await runtime.gate.permits())
+
     async def test_single_dormant_runtime(self):
         a,b=await asyncio.gather(self.owner.initialize(),self.owner.initialize())
         self.assertIs(a,b)
