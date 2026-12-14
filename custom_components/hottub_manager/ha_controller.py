@@ -150,6 +150,8 @@ class ControllerOwner:
                     report["test_preview"]["enabled"]=False
                     report["local_test_preview"]["checks_clear_if_witnessed"]=False
                     report["local_test_preview"]["enabled"]=False
+                    report["measurement_probe_preview"]["enabled"]=False
+                    report["measurement_probe_preview"]["checks_clear_if_witnessed"]=False
                     report["local_test_preview"]["blockers"]["controller"]=["Controller closed"]
                 return report
             except Exception:
