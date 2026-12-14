@@ -207,8 +207,13 @@ class NativeSchedule:
             if not self.started:
                 self.fallback_hold_until=min(due-REPLAN_MARGIN,
                     now.astimezone(timezone.utc)+FALLBACK_HOLD)
-        if self.fallback_hold_until is not None and now.timestamp()>=self.fallback_hold_until.timestamp():
-            self.fallback_hold_until=None
+        if self.fallback_hold_until is not None:
+            # Newer measured or estimated timing can shorten an existing
+            # hold; only a qualified measurement above can extend it.
+            if basis!="standby_assumption" and due is not None:
+                self.fallback_hold_until=min(self.fallback_hold_until,due-REPLAN_MARGIN)
+            if now.timestamp()>=self.fallback_hold_until.timestamp():
+                self.fallback_hold_until=None
         defer=(not self.started and basis=="standby_assumption" and self.fallback_hold_until is not None)
         if defer:
             # Show the next re-evaluation deadline, not a promised start.
