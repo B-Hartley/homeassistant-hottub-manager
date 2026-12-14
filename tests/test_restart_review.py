@@ -1,5 +1,5 @@
 import unittest
-from custom_components.hottub_manager.restart_review import review_record,matches_review,standby_acknowledgement
+from custom_components.hottub_manager.restart_review import review_record,matches_review,acknowledged_setpoint
 
 
 class RestartReviewTests(unittest.TestCase):
@@ -29,11 +29,12 @@ class RestartReviewTests(unittest.TestCase):
                        self.record|{"extra":"unexpected"}):
             self.assertFalse(matches_review(record,self.actor,self.source,self.data,self.options))
 
-    def test_only_exact_acknowledged_standby_can_seed_reacceptance(self):
+    def test_only_valid_acknowledged_setpoint_can_seed_reacceptance(self):
         record={"source":self.source,"operation":"previous","target":28}
-        self.assertTrue(standby_acknowledgement(record,self.source))
-        for change in ({"source":"b"*64},{"operation":""},{"target":38.5},{"target":"28"},{"target":True}):
-            self.assertFalse(standby_acknowledgement(record|change,self.source))
+        self.assertTrue(acknowledged_setpoint(record,self.source))
+        self.assertTrue(acknowledged_setpoint(record|{"target":38.5},self.source))
+        for change in ({"source":"b"*64},{"operation":""},{"target":38.2},{"target":27.5},{"target":40.5},{"target":"28"},{"target":True}):
+            self.assertFalse(acknowledged_setpoint(record|change,self.source))
 
     def test_read_only_ha_config_mappings_match_plain_dict(self):
         from types import MappingProxyType
