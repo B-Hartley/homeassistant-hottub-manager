@@ -192,3 +192,7 @@ Packages the advisory measurement-window preview from PR #79 and a stricter meas
 ## Cooling-anchor diagnostics
 
 Track the most recent cooling-evidence reset reason, the most recent actual lost-anchor reason, and the number of anchors lost since integration load. These are diagnostic history, not measurements or control inputs. Startup and repeated resets without an anchor do not count as lost anchors. Distinguish missing packet/target/mode evidence, usage and heater changes, model availability, continuity gaps, expiry and unexpected temperatures. Preserve the reason while waiting for the next qualified circulation sample. Existing estimation and qualification rules are unchanged. No persistent anchor restoration or relaxation of evidence requirements.
+
+## dev.56 cooling-anchor diagnostics and short booking audit
+
+Packages PR #81 cooling reset and anchor-loss diagnostics. Finalize the readiness assessment for a previously observed active booking when its known end passes, including the minimum five-minute booking. Retain qualified samples before end and earlier context, but do not infer use or readiness for cancelled or unobserved bookings. No changed heating, cooling-estimate or command policy. See [dev.56 preview](dev56-preview.md).
