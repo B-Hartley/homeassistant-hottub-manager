@@ -13,6 +13,12 @@ from .target_program import setpoint,number
 
 PREPARATION_HOURS=.25
 MAX_PREHEAT_HOURS=12
+# A settled measurement can defer the worst-case fallback for at most one
+# ordinary circulation interval plus margin. Keep 30 minutes of planning
+# margin before the recalculated deadline. Never defer an active session.
+FALLBACK_HOLD=timedelta(minutes=90)
+REPLAN_MARGIN=timedelta(minutes=30)
+MIN_REPLAN_LEAD=timedelta(hours=1)
 
 
 def timing_water(physical,cooling):
@@ -119,7 +125,7 @@ def schedule_due(session,net_rate,water,events,zone,cheap_rate=None,rates=()):
 
 def native_proposal(now,*,session,physical,grid,feed,event_down,paused,net_rate,
                     zone,events=(),native_down_configured=False,timing=28,committed=False,
-                    cheap_rate=None,rates=()):
+                    cheap_rate=None,rates=(),defer_preheat=False):
     """Bound full-target preheat by booking, time, native mode and grid."""
     def withheld(reason):
         return Shadow(None,reason,"withheld")
@@ -146,7 +152,8 @@ def native_proposal(now,*,session,physical,grid,feed,event_down,paused,net_rate,
             if remaining<=MAX_PREHEAT_HOURS:
                 local=now.astimezone(ZoneInfo(zone))
                 tariff=tariff_at(local,0,0,{session.start.astimezone(local.tzinfo).date()},events)
-                if tariff.allowed and tariff.preheat_eligible and (committed is True or now_ts>=due.timestamp()):
+                if (not defer_preheat and tariff.allowed and tariff.preheat_eligible
+                        and (committed is True or now_ts>=due.timestamp())):
                     planned=session.target
     proposal=shadow(now,physical=physical,grid=grid,feed=feed,event_down=event_down,
         paused=paused,active_target=active_target,advice={"status":"advisory"},
@@ -161,8 +168,10 @@ class NativeSchedule:
     """Latch an eligible full-target objective for this booking only.
 
     This is a planning commitment, not an acknowledgment or authority. It
-    survives an interrupted observation or known grid constraint, but a
-    changed booking, pause or end clears it. Restart does not restore it.
+    survives an interrupted observation or known grid constraint. A fresh
+    qualified report may reverse a worst-case fallback preheat when quiet
+    and at least an hour early. A bounded hold prevents immediate restart
+    on the next unknown packet. Booking change, pause or end clears it.
     """
     def __init__(self):
         self.key=None
@@ -170,8 +179,9 @@ class NativeSchedule:
         self.start_time=None
         self.basis=None
         self.overnight_finish=None
+        self.fallback_hold_until=None
 
-    def update(self,now,*,cooling,**kwargs):
+    def update(self,now,*,cooling,quiet=False,**kwargs):
         session=kwargs["session"]
         valid=aware(now) and valid_booking(session) and now.timestamp()<session.end.timestamp() and not kwargs["paused"]
         key=(session.id,session.start.timestamp(),session.target) if valid else None
@@ -179,14 +189,36 @@ class NativeSchedule:
             self.key=key
             self.started=False
             self.start_time=self.basis=self.overnight_finish=None
+            self.fallback_hold_until=None
         water,basis=timing_water(kwargs["physical"],cooling)
         due,finish=(schedule_due(session,kwargs["net_rate"],water,kwargs.get("events",()),
                      kwargs["zone"],kwargs.get("cheap_rate"),kwargs.get("rates",()))
                     if valid else (None,None))
-        proposal=native_proposal(now,timing=water,committed=self.started,**kwargs)
+        # This is timing evidence only, not actuator authorization. A hold
+        # can be renewed only by a qualified water report, never an idle
+        # retained value or an extrapolated estimate.
+        if not valid or quiet is not True or now.timestamp()>=session.start.timestamp():
+            self.fallback_hold_until=None
+        elif (basis=="qualified_water_with_allowance" and due is not None
+                and due.timestamp()-now.timestamp()>=MIN_REPLAN_LEAD.total_seconds()):
+            if self.started and self.basis=="standby_assumption":
+                self.started=False
+                self.start_time=self.basis=self.overnight_finish=None
+            if not self.started:
+                self.fallback_hold_until=min(due-REPLAN_MARGIN,
+                    now.astimezone(timezone.utc)+FALLBACK_HOLD)
+        if self.fallback_hold_until is not None and now.timestamp()>=self.fallback_hold_until.timestamp():
+            self.fallback_hold_until=None
+        defer=(not self.started and basis=="standby_assumption" and self.fallback_hold_until is not None)
+        if defer:
+            # Show the next re-evaluation deadline, not a promised start.
+            due=max(due,self.fallback_hold_until) if due is not None else None
+            basis="recent_qualified_timing_hold"
+        proposal=native_proposal(now,timing=water,committed=self.started,defer_preheat=defer,**kwargs)
         if valid and proposal.reason in ("planned_preheat","authorized_session"):
             if not self.started:
                 self.started=True
+                self.fallback_hold_until=None
                 self.start_time=now
                 self.basis=basis if proposal.reason=="planned_preheat" else "active_session"
                 self.overnight_finish=finish if proposal.reason=="planned_preheat" else None
@@ -194,6 +226,7 @@ class NativeSchedule:
             "native_schedule_start":self.start_time if self.started else due,
             "native_schedule_basis":self.basis if self.started else basis if valid else "no_booking",
             "native_schedule_committed":self.started,
+            "native_fallback_hold_until":self.fallback_hold_until,
             "native_overnight_finish":self.overnight_finish if self.started else finish,
         }
 
