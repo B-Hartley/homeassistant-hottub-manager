@@ -180,3 +180,7 @@ The administrator-only `prepare_probe` / `execute_probe` commands explicitly res
 ## dev.54 measurement experiment and observation
 
 Packages the unchanged-setpoint supervised experiment and earlier booking context. After a successful unchanged-state readback, the read-only passive sampler observes dedicated circulation and qualified water for up to two minutes. Timings are relative to readback completion, not command transmission or true flow onset. An interruption, source or setpoint change, usage change, or observation gap prevents a definitive no-flow result. Neither positive observation nor absence proves command causality. No automated measurement requests or target spikes. See [dev.54 preview](dev54-preview.md).
+
+## Read-only measurement opportunity preview
+
+Before preheat, preview a five-to-two-minute measurement window only when the timing calculation uses the conservative standby assumption. Before a booking, preview a three-to-two-minute window if no qualified report already exists within the booking assessment window. Show evidence blockers and expired windows, without adding commands, timers, retries or changing preheat timing. The locally witnessed same-target experiment must be physically validated before automation is considered.
