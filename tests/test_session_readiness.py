@@ -75,3 +75,50 @@ class SessionReadinessTests(unittest.TestCase):
         later=self.update(13*3600,spa_physical_water=39)
         self.assertEqual(later["session_readiness_water"],39)
         self.assertNotEqual(result["session_readiness_start"],later["session_readiness_start"])
+
+    def test_earlier_report_is_context_not_readiness_or_shortfall(self):
+        self.update(-3600,spa_physical_water=38.5)
+        self.update(-1200,spa_physical_water=38)
+        result=self.update(301,spa_water_sampling="idle_report_unverified")
+        self.assertEqual(result["session_readiness_status"],"no_qualified_sample")
+        self.assertIsNone(result["session_readiness_water"])
+        self.assertIsNone(result["session_readiness_shortfall"])
+        self.assertEqual(result["session_readiness_prior_water"],38)
+        self.assertEqual(result["session_readiness_prior_offset_seconds"],-1200)
+        self.assertEqual(result["session_readiness_prior_at"],self.start-timedelta(seconds=1200))
+
+    def test_passive_prestart_report_can_fill_window_missed_by_main_poll(self):
+        self.update(-60,spa_water_sampling="idle_report_unverified")
+        self.audit.observe(self.start-timedelta(seconds=5),self.physical)
+        result=self.update(10,spa_water_sampling="idle_report_unverified")
+        self.assertEqual(result["session_readiness_status"],"sample_at_or_before_start")
+        self.assertEqual(result["session_readiness_offset_seconds"],-5)
+        self.assertIsNone(result["session_readiness_prior_water"])
+
+    def test_passive_poststart_report_keeps_first_sample_and_earlier_context(self):
+        self.update(-900,spa_physical_water=37.5)
+        self.update(0,spa_water_sampling="idle_report_unverified")
+        self.audit.observe(self.start+timedelta(seconds=10),self.physical)
+        self.audit.observe(self.start+timedelta(seconds=20),self.physical|{"spa_physical_water":39})
+        result=self.update(30,spa_water_sampling="idle_report_unverified")
+        self.assertEqual(result["session_readiness_status"],"sample_after_start")
+        self.assertEqual(result["session_readiness_offset_seconds"],10)
+        self.assertEqual(result["session_readiness_water"],38)
+        self.assertEqual(result["session_readiness_prior_water"],37.5)
+
+    def test_context_expiration_and_booking_change(self):
+        self.update(-5401)
+        self.audit.observe(self.start-timedelta(seconds=5400),self.physical)
+        self.update(-800,spa_physical_water=38.5)
+        self.booking=replace(self.booking,target=39)
+        result=self.update(301,spa_water_sampling="idle_report_unverified")
+        self.assertEqual(result["session_readiness_status"],"no_qualified_sample")
+        self.assertIsNone(result["session_readiness_prior_water"])
+
+    def test_passive_held_or_outside_window_reports_are_not_used(self):
+        self.update(-900,spa_water_sampling="idle_report_unverified")
+        self.audit.observe(self.start-timedelta(seconds=600),self.physical|{"spa_water_report_may_be_held":True})
+        self.audit.observe(self.start+timedelta(seconds=301),self.physical)
+        result=self.update(310,spa_water_sampling="idle_report_unverified")
+        self.assertEqual(result["session_readiness_status"],"no_qualified_sample")
+        self.assertIsNone(result["session_readiness_prior_water"])
