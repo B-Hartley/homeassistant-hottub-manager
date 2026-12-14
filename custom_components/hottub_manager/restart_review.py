@@ -14,7 +14,7 @@ def review_record(actor,source,data,options):
             or any(c not in "0123456789abcdef" for c in source)
             or options.get("control_strategy")!="native"):
         raise ValueError("Invalid native review identity")
-    payload=json.dumps({"data":data,"options":runtime_options(options)},
+    payload=json.dumps({"data":dict(data),"options":runtime_options(options)},
                        sort_keys=True,separators=(",",":"),allow_nan=False)
     return {"version":1,"actor":actor,"source":source,
             "configuration":hashlib.sha256(payload.encode()).hexdigest()}
