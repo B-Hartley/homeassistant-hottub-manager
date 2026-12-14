@@ -326,7 +326,7 @@ class AuthorityTests(unittest.IsolatedAsyncioTestCase):
     async def test_standby_reacceptance_is_not_a_new_physical_test_or_automatic_start(self):
         self.configure_restart()
         self.assertFalse(await self.runtime.arm_automatic("admin"))
-        self.assertTrue(await self.runtime.prepare_standby_reacceptance("admin"))
+        self.assertTrue(await self.runtime.prepare_reacceptance("admin"))
         self.assertIsNone(self.runtime.supervised_pass)
         self.assertIsNone(self.runtime.automatic_epoch)
         self.assertEqual(self.transport.sent,[])
@@ -356,7 +356,7 @@ class AuthorityTests(unittest.IsolatedAsyncioTestCase):
                     self.runtime.evidence=AsyncMock(return_value=Evidence(True,True,True,False,True,True))
                 else:
                     self.runtime.strategy="optimized"
-                self.assertFalse(await self.runtime.prepare_standby_reacceptance("admin"))
+                self.assertFalse(await self.runtime.prepare_reacceptance("admin"))
                 self.assertIsNone(self.runtime.acceptance_proof)
                 self.assertEqual(self.transport.sent,[])
 
@@ -368,7 +368,7 @@ class AuthorityTests(unittest.IsolatedAsyncioTestCase):
             await release.wait()
             return Evidence(True,True,True,True,True,True)
         self.runtime.evidence=evidence
-        task=asyncio.create_task(self.runtime.prepare_standby_reacceptance("admin"))
+        task=asyncio.create_task(self.runtime.prepare_reacceptance("admin"))
         await entered.wait()
         self.runtime.revoke()
         release.set()
@@ -380,9 +380,9 @@ class AuthorityTests(unittest.IsolatedAsyncioTestCase):
         self.configure_restart()
         self.runtime.evidence=AsyncMock(return_value=Evidence(True,True,True,False,False,True))
         self.runtime.local_evidence=AsyncMock(return_value=Evidence(True,True,True,True,True,True))
-        self.assertFalse(await self.runtime.prepare_standby_reacceptance("admin"))
+        self.assertFalse(await self.runtime.prepare_reacceptance("admin"))
         self.runtime.local_evidence.assert_not_awaited()
-        self.assertTrue(await self.runtime.prepare_standby_reacceptance("admin",locally_witnessed=True))
+        self.assertTrue(await self.runtime.prepare_reacceptance("admin",locally_witnessed=True))
         self.runtime.local_evidence.assert_awaited_once_with("admin")
         self.assertIsNone(self.runtime.supervised_pass)
         self.assertIsNone(self.runtime.automatic_epoch)
@@ -408,7 +408,63 @@ class AuthorityTests(unittest.IsolatedAsyncioTestCase):
                     self.runtime.local_evidence.return_value=Evidence(True,True,True,False,True,True)
                 elif condition=="no_reader":
                     self.runtime.local_evidence=None
-                self.assertFalse(await self.runtime.prepare_standby_reacceptance(
+                self.assertFalse(await self.runtime.prepare_reacceptance(
                     "admin",locally_witnessed=1 if condition=="bad_flag" else True))
+                self.assertIsNone(self.runtime.acceptance_proof)
+                self.assertEqual(self.transport.sent,[])
+
+    def configure_elevated_restart(self):
+        self.configure_restart()
+        self.transport.target=38.5
+        self.states["climate.spa"].attributes["temperature"]=38.5
+        self.program=replace(self.program,before=38.5,target=38.5,
+                             reason="planned_preheat",booking="booking")
+        self.journal.acknowledged_record.return_value={
+            "source":self.source,"operation":"previous-heat","target":38.5}
+
+    async def test_elevated_reacceptance_reuses_acknowledged_booking_without_test_write(self):
+        self.configure_elevated_restart()
+        self.assertTrue(await self.runtime.prepare_reacceptance("admin"))
+        self.assertEqual(self.runtime.acceptance_proof,("admin",38.5,"previous-heat"))
+        self.assertIsNone(self.runtime.automatic_epoch)
+        self.assertEqual(self.transport.sent,[])
+        self.assertTrue(await self.authority.review("admin"))
+        self.assertTrue(await self.runtime.arm_automatic("admin"))
+        self.assertEqual((await self.runtime.run_automatic()).status,"already_set")
+        self.assertEqual(self.transport.sent,[])
+
+    async def test_elevated_reacceptance_can_return_to_standby_after_booking(self):
+        self.configure_elevated_restart()
+        self.program=replace(self.program,target=28,reason="standby",booking=None)
+        self.assertTrue(await self.runtime.prepare_reacceptance("admin"))
+        self.assertTrue(await self.authority.review("admin"))
+        self.assertTrue(await self.runtime.arm_automatic("admin"))
+        self.assertEqual((await self.runtime.run_automatic()).status,"acknowledged")
+        self.assertEqual(self.transport.sent,[28])
+
+    async def test_elevated_reacceptance_rejects_manual_override_or_different_booking(self):
+        for condition in ("manual","different_booking","pending","grid","source"):
+            with self.subTest(condition=condition):
+                self.setUp()
+                self.configure_elevated_restart()
+                if condition=="manual":
+                    self.transport.target=38
+                    self.program=replace(self.program,before=38)
+                    self.states["climate.spa"].attributes["temperature"]=38
+                    expected="physical_setpoint_does_not_match_acknowledgement"
+                elif condition=="different_booking":
+                    self.program=replace(self.program,target=39)
+                    expected="acknowledged_target_differs_from_booking"
+                elif condition=="pending":
+                    self.journal.record={"operation":"pending"}
+                    expected="unresolved_operation"
+                elif condition=="grid":
+                    self.runtime.evidence=AsyncMock(return_value=Evidence(True,True,False,True,True,True))
+                    expected="safety_checks: grid_clear"
+                else:
+                    self.journal.acknowledged_record.return_value["source"]="changed"
+                    expected="acknowledgement_missing_or_source_changed"
+                self.assertFalse(await self.runtime.prepare_reacceptance("admin"))
+                self.assertEqual(self.runtime.reacceptance_blocker,expected)
                 self.assertIsNone(self.runtime.acceptance_proof)
                 self.assertEqual(self.transport.sent,[])
