@@ -708,3 +708,23 @@ class OwnerTests(unittest.IsolatedAsyncioTestCase):
         fixture.runtime.local_evidence.assert_awaited_once_with("admin")
         self.assertEqual(fixture.transport.sent,sent)
         await self.owner.supervised_action("admin","cancel")
+
+    async def test_probe_does_not_commission_automatic_controller(self):
+        from dataclasses import replace
+        fixture=await self._automatic_fixture()
+        self.owner.entry.options["control_strategy"]="native"
+        fixture.runtime.strategy="native"
+        fixture.runtime.local_evidence=AsyncMock(return_value=Evidence(True,True,True,True,True,True))
+        initial=replace(await fixture.transport.read(),thermal_supported=True,
+                        heating=False,pump1="Off",pump2="Off",circulation=False)
+        fixture.transport.read=AsyncMock(return_value=initial)
+        fixture.transport.set_temperature=AsyncMock()
+        p=await self.owner.supervised_action("admin","prepare_probe",target=initial.target)
+        self.assertEqual(p["status"],"prepared")
+        result=await self.owner.supervised_action("admin","execute_probe",token=p["token"])
+        self.assertEqual(result["status"],"setpoint_unchanged")
+        fixture.transport.set_temperature.assert_awaited_once_with(initial.target,
+            expected_before=initial.target,require_native=True,require_idle=True)
+        self.assertIsNone(fixture.runtime.supervised_pass)
+        self.assertIsNone(fixture.runtime.automatic_epoch)
+        self.assertEqual((await self.owner.start_automatic("admin"))["status"],"supervised_test_required")

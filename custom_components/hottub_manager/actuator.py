@@ -23,6 +23,7 @@ class Reading:
     water: float|None=None
     heating: bool|None=None
     thermal_supported: bool=False
+    circulation: bool|None=None
 
 @dataclass(frozen=True)
 class Result:
@@ -48,6 +49,13 @@ def packet_thermal_ready(r):
     return (packet_native_ready(r) and type(r.water) in (int,float)
             and isfinite(r.water) and 20<=r.water<=42)
 
+def probe_idle(r):
+    """An unchanged-target experiment requires a verified idle spa."""
+    return (packet_native_ready(r) and r.heating is False and r.circulation is False
+            and r.pump1=="Off" and r.pump2=="Off" and r.step==.5
+            and valid(r,r.target) and 28<=r.target<=40)
+
+
 class PreTransmissionRejected(ValueError):
     """Transport guarantees no command was transmitted."""
 
@@ -71,10 +79,13 @@ class Actuator:
                 return "recovery_source_changed"
         return None
 
-    async def apply(self,decision,*,expected_before=None,require_thermal=False,require_native=False):
+    async def apply(self,decision,*,expected_before=None,require_thermal=False,require_native=False,reassert=False):
         async with self.lock:
             if not decision.may_write or decision.target is None:
                 return Result("observation_or_inhibited")
+            if (type(reassert) is not bool or reassert!=(decision.reason=="measurement_probe")
+                    or (reassert and (expected_before!=decision.target or require_native is not True))):
+                return Result("invalid_probe")
             if self.faulted:
                 return Result("fault_latched")
             try:
@@ -100,7 +111,9 @@ class Actuator:
                 return Result("physical_native_unverified")
             if expected_before is not None and abs(before.target-expected_before)>1e-6:
                 return Result("physical_target_changed")
-            if abs(before.target-target)<1e-6:
+            if reassert and (not probe_idle(before) or abs(before.target-target)>=1e-6):
+                return Result("probe_conditions_changed")
+            if not reassert and abs(before.target-target)<1e-6:
                 return Result("already_set")
             op=uuid4().hex
             # Durable intent must exist before a possible physical write.
@@ -130,6 +143,9 @@ class Actuator:
                 if require_native and not packet_native_ready(latest):
                     await self.journal.complete(op,"not_sent")
                     return Result("physical_native_unverified",op)
+                if reassert and not probe_idle(latest):
+                    await self.journal.complete(op,"not_sent")
+                    return Result("probe_conditions_changed",op)
                 if not await self.authorize(decision):
                     await self.journal.complete(op,"not_sent")
                     return Result("authorization_changed",op)
@@ -139,6 +155,8 @@ class Actuator:
                         kwargs["require_thermal"]=True
                     if require_native:
                         kwargs["require_native"]=True
+                    if reassert:
+                        kwargs["require_idle"]=True
                     await asyncio.wait_for(self.transport.set_temperature(
                         target,**kwargs),self.timeout)
                 except PreTransmissionRejected:
@@ -148,8 +166,11 @@ class Actuator:
                 if not valid(after,target) or abs(after.target-target)>1e-6:
                     self.faulted=True
                     return Result("unacknowledged",op)
-                await self.journal.complete(op,"acknowledged")
-                return Result("acknowledged",op)
+                # Same-target readback cannot prove reception or circulation.
+                # Do not replace the acknowledged control history with it.
+                outcome="unchanged_observed" if reassert else "acknowledged"
+                await self.journal.complete(op,outcome)
+                return Result("setpoint_unchanged" if reassert else "acknowledged",op)
             except asyncio.CancelledError:
                 self.faulted=True
                 raise

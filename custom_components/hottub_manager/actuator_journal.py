@@ -85,7 +85,7 @@ class Journal:
 
     async def complete(self,operation,outcome):
         await self.pending()
-        if outcome not in ("acknowledged","not_sent") or self.record is None or self.record["operation"]!=operation:
+        if outcome not in ("acknowledged","not_sent","unchanged_observed") or self.record is None or self.record["operation"]!=operation:
             raise RuntimeError("Unexpected completion")
         acknowledged=self.acknowledged
         if outcome=="acknowledged":

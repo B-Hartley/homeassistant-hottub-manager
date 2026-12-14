@@ -191,3 +191,22 @@ class ServiceAuthorizationTests(unittest.IsolatedAsyncioTestCase):
         call.data={"entry_id":"manager","command":"resume_local","confirm":True}
         self.assertEqual(await handler(call),{"status":"automatic_started"})
         owner.start_automatic.assert_awaited_once_with("admin",resume=True,locally_witnessed=True)
+
+    async def test_probe_service_requires_confirmation_in_both_phases(self):
+        owner=SimpleNamespace(supervised_action=AsyncMock(return_value={"status":"prepared"}))
+        self.lookup.return_value=SimpleNamespace(domain="hottub_manager",state="loaded",
+            runtime_data=SimpleNamespace(controller_owner=owner))
+        self.hass.auth.async_get_user.return_value=SimpleNamespace(is_admin=True,is_active=True)
+        for command,fields in (("prepare_probe",{"target":28}),("execute_probe",{"token":"permit"})):
+            call=SimpleNamespace(context=SimpleNamespace(user_id="admin"),
+                data={"entry_id":"manager","command":command,**fields})
+            with self.assertRaises(RuntimeError):
+                await self.handlers["supervised_test"](call)
+            owner.supervised_action.assert_not_awaited()
+        call.data={"entry_id":"manager","command":"prepare_probe","target":28,"confirm":True}
+        await self.handlers["supervised_test"](call)
+        owner.supervised_action.assert_awaited_once_with("admin","prepare_probe",target=28)
+        owner.supervised_action.reset_mock()
+        call.data={"entry_id":"manager","command":"execute_probe","token":"permit","confirm":True}
+        await self.handlers["supervised_test"](call)
+        owner.supervised_action.assert_awaited_once_with("admin","execute_probe",token="permit")

@@ -150,6 +150,8 @@ class ControllerOwner:
                     report["test_preview"]["enabled"]=False
                     report["local_test_preview"]["checks_clear_if_witnessed"]=False
                     report["local_test_preview"]["enabled"]=False
+                    report["measurement_probe_preview"]["enabled"]=False
+                    report["measurement_probe_preview"]["checks_clear_if_witnessed"]=False
                     report["local_test_preview"]["blockers"]["controller"]=["Controller closed"]
                 return report
             except Exception:
@@ -368,7 +370,7 @@ class ControllerOwner:
             raise RuntimeError("Controller closed")
         if generation!=self.generation:
             raise RuntimeError("Controller request cancelled")
-        if command in ("prepare","execute","prepare_local","execute_local") and not self.test_enabled():
+        if command in ("prepare","execute","prepare_local","execute_local","prepare_probe","execute_probe") and not self.test_enabled():
             raise ValueError("Supervised test is disabled in integration options")
         if command=="cancel":
             await self._drain_automatic()
@@ -379,19 +381,26 @@ class ControllerOwner:
             raise RuntimeError("Stop automatic control before supervised testing")
         if self.automatic_authority is not None:
             self.automatic_authority.revoke()
-        local=command in ("prepare_local","execute_local")
+        probe=command in ("prepare_probe","execute_probe")
+        local=probe or command in ("prepare_local","execute_local")
         if local and self.entry.options.get("control_strategy")!="native":
             raise ValueError("Local commissioning requires native strategy")
-        if command in ("execute","execute_local"):
+        if command in ("execute","execute_local","execute_probe"):
             # A permit cannot survive an entry reload or restart.
             if self.runtime is None:
                 return {"status":"invalid_permit","operation":None}
-            result=await self.runtime.execute(actor,data["token"],locally_witnessed=True) if local else await self.runtime.execute(actor,data["token"])
-        elif command in ("prepare","prepare_local"):
+            if probe:
+                result=await self.runtime.execute(actor,data["token"],locally_witnessed=True,measurement_probe=True)
+            else:
+                result=await self.runtime.execute(actor,data["token"],locally_witnessed=True) if local else await self.runtime.execute(actor,data["token"])
+        elif command in ("prepare","prepare_local","prepare_probe"):
             runtime=await self.initialize()
             if generation!=self.generation:
                 raise RuntimeError("Controller request cancelled")
-            permit=await runtime.prepare(actor,data["target"],locally_witnessed=True) if local else await runtime.prepare(actor,data["target"])
+            if probe:
+                permit=await runtime.prepare(actor,data["target"],locally_witnessed=True,measurement_probe=True)
+            else:
+                permit=await runtime.prepare(actor,data["target"],locally_witnessed=True) if local else await runtime.prepare(actor,data["target"])
             if generation!=self.generation:
                 runtime.revoke()
                 raise RuntimeError("Controller request cancelled")

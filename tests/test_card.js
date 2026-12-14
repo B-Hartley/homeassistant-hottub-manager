@@ -634,3 +634,13 @@ test("earlier booking temperature is context and does not imply readiness",()=>{
   assert.ok(texts.some(t=>t.includes("Earlier qualified report: 38")&&t.includes("context only")));
   assert.equal(requests.length,0);
 });
+
+test("measurement experiment preview never claims measurement or authority",()=>{
+  const {card,requests}=createCard({controller:{state:"disarmed",diagnostics:{
+    measurement_probe_preview:{supported:true,candidate_available:true,target:28,
+      enabled:true,checks_clear_if_witnessed:true,authorization:false}}}});
+  const texts=descendants(card.shadowRoot).map(n=>n.textContent);
+  assert.ok(texts.some(t=>t.includes("28")&&t.includes("unchanged target available")));
+  assert.ok(texts.some(t=>t.includes("not proof of circulation")));
+  assert.equal(requests.length,0);
+});
