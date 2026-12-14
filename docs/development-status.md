@@ -196,3 +196,7 @@ Track the most recent cooling-evidence reset reason, the most recent actual lost
 ## dev.56 cooling-anchor diagnostics and short booking audit
 
 Packages PR #81 cooling reset and anchor-loss diagnostics. Finalize the readiness assessment for a previously observed active booking when its known end passes, including the minimum five-minute booking. Retain qualified samples before end and earlier context, but do not infer use or readiness for cancelled or unobserved bookings. No changed heating, cooling-estimate or command policy. See [dev.56 preview](dev56-preview.md).
+
+## Uncertain handover ownership warning
+
+When the Manager does not report active control and the explicitly reviewed legacy writer inventory is mixed, unavailable or not confirmed idle, issue a distinct debounced uncertain-ownership notification. Preserve warnings while inventory review itself is unavailable; never claim an unavailable legacy writer is disabled. Align the independent notification example with conflict and unknown-state checks and document isolation of legacy temperature-change gestures from native transitions. No thermostat, automation or authority changes.
