@@ -7,7 +7,7 @@ or last_reported, which may reflect a poll of cached data.
 import asyncio
 from dataclasses import dataclass
 from math import isfinite
-from .actuator import Reading,valid,packet_thermal_ready,packet_native_ready,PreTransmissionRejected
+from .actuator import Reading,valid,packet_thermal_ready,packet_native_ready,probe_idle,PreTransmissionRejected
 
 @dataclass(frozen=True)
 class Frame:
@@ -38,7 +38,7 @@ def reading(frame,now,max_age=10):
     return Reading(frame.target,frame.minimum,frame.maximum,.5,
                    frame.connected is True and frame.range_name=="High",
                    fresh,frame.scale=="Celsius",frame.pump1,frame.pump2,frame.native_mode,
-                   frame.water,frame.heating,frame.thermal_supported)
+                   frame.water,frame.heating,frame.thermal_supported,frame.circulation)
 
 class SpaTransport:
     def __init__(self,frames,send,clock,*,max_age=10,poll_interval=.25,require_native_ready=False):
@@ -53,7 +53,7 @@ class SpaTransport:
     async def read(self):
         return reading(await self.frames(),self.clock(),self.max_age)
 
-    async def set_temperature(self,target,*,expected_before=None,require_thermal=False,require_native=False):
+    async def set_temperature(self,target,*,expected_before=None,require_thermal=False,require_native=False,require_idle=False):
         self.sent=None
         try:
             frame=await self.frames()
@@ -67,6 +67,8 @@ class SpaTransport:
                 raise ValueError("Current packet thermal evidence unavailable")
             if require_native and not packet_native_ready(current):
                 raise ValueError("Current native thermostat evidence unavailable")
+            if require_idle and (not probe_idle(current) or current.target!=target or expected_before!=target):
+                raise ValueError("Same-target probe requires verified idle state")
             if expected_before is not None and abs(current.target-expected_before)>1e-6:
                 raise ValueError("Physical target changed before transmission")
         except Exception as err:
