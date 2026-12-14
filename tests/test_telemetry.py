@@ -133,3 +133,13 @@ class TelemetryTests(unittest.TestCase):
         for k,v in data.items():
             self.assertEqual(r[k],stamp.isoformat() if k.endswith("_at") else v)
             self.assertIsNone(telemetry(data,False)[k])
+
+    def test_measurement_opportunity_is_read_only_allowlisted_preview(self):
+        stamp=datetime(2026,12,14,18,57,tzinfo=timezone.utc)
+        data={"measurement_preheat_status":"preheat_committed",
+              "measurement_booking_status":"candidate_only",
+              "measurement_booking_at":stamp,"measurement_booking_deadline":stamp}
+        r=telemetry(data,True)
+        for key,value in data.items():
+            self.assertEqual(r[key],stamp.isoformat() if isinstance(value,datetime) else value)
+            self.assertIsNone(telemetry(data,False)[key])

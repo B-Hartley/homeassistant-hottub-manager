@@ -656,3 +656,15 @@ test("measurement observation reports timing without claiming causation",()=>{
   assert.ok(texts.some(t=>t.includes("not proof the command caused the reading")));
   assert.equal(requests.length,0);
 });
+
+test("measurement opportunity displays an advisory window without issuing requests",()=>{
+  const {card,requests}=createCard({telemetry:{available:true,observed_at:new Date().toISOString(),
+    measurement_preheat_status:"preheat_committed",
+    measurement_booking_status:"candidate_only",measurement_booking_at:"2026-12-14T18:57:00+00:00",
+    measurement_booking_deadline:"2026-12-14T18:58:00+00:00"}});
+  const texts=descendants(card.shadowRoot).map(n=>n.textContent);
+  assert.ok(texts.some(t=>t.includes("Preheat measurement preview: Preheat already committed")));
+  assert.ok(texts.some(t=>t.includes("Booking measurement preview: Candidate only")));
+  assert.ok(texts.some(t=>t.includes("no automatic request or heating delay")));
+  assert.equal(requests.length,0);
+});

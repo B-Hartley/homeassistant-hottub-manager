@@ -346,6 +346,16 @@ class HotTubManagerCard extends HTMLElement {
           this.node("small","Earlier qualified report: "+fmt(t.session_readiness_prior_water," °C")+" · "+fmt(Math.abs(t.session_readiness_prior_offset_seconds)/60," min")+" before start (context only).",diagnostics,"muted");
         }
       }
+      if(t.measurement_preheat_status&&t.measurement_booking_status){
+        const labels={no_booking:"No booking",window_closed:"Window closed",paused:"Paused",preview_pending:"Preview window pending",candidate_only:"Candidate only (not enabled)",preheat_committed:"Preheat already committed",qualified_report_available:"Qualified report available",provisional_estimate_available:"Provisional estimate available",timing_unavailable:"Timing unavailable",grid_unverified_or_blocked:"Grid blocked or unverified",physical_unverified:"Physical evidence unverified",circulation_in_progress:"Already circulating",heating_in_progress:"Already heating",idle_unverified:"Idle state unverified",occupancy_or_lid_unverified:"Occupancy or lid unverified"};
+        for(const [prefix,label] of [["measurement_preheat","Preheat measurement"],["measurement_booking","Booking measurement"]]){
+          const at=new Date(t[prefix+"_at"]),deadline=new Date(t[prefix+"_deadline"]);
+          const range=t[prefix+"_at"]&&t[prefix+"_deadline"]&&!Number.isNaN(at.getTime())&&!Number.isNaN(deadline.getTime())
+            ?" · "+at.toLocaleTimeString()+"–"+deadline.toLocaleTimeString():"";
+          this.node("small",label+" preview: "+(labels[t[prefix+"_status"]]||"Unverified")+range,diagnostics,"muted");
+        }
+        this.node("small","Measurement opportunities are advisory only; no automatic request or heating delay.",diagnostics,"muted");
+      }
       if(t.measurement_observation_status&&t.measurement_observation_status!=="not_tested"){
         const result={observing:"Observing (up to two minutes)",qualified_report_observed:"Qualified water report observed",circulation_only:"Circulation observed, no qualified water report",no_circulation_observed:"No circulation observed in the window",observation_interrupted:"Observation interrupted; outcome unverified"};
         const stamp=new Date(t.measurement_observation_at);
