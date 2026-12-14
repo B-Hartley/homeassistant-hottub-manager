@@ -241,7 +241,7 @@ class Observer(DataUpdateCoordinator):
                 message=status(self.session_store.state,recurring,now,self.hass.config.time_zone,
                     self.data or {},available=self.last_update_success)
                 if outcome.status=="accepted":
-                    message="Recorded in the planner. Existing heating controls remain in charge.\n"+message
+                    message="Recorded in the planner. Physical heating depends on the commissioned controller and current checks.\n"+message
                 return outcome,message
 
     async def maintenance_snapshot(self):
