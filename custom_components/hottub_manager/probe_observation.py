@@ -10,6 +10,9 @@ from .tariff_windows import aware
 
 WINDOW=120
 MAX_GAP=20
+# A typical short circulation cycle lasts about a minute. Allow sampling
+# at either edge, but do not declare a refresh from its early numeric report.
+MIN_OBSERVED_FLOW=55
 
 
 class ProbeObservation:
@@ -23,10 +26,13 @@ class ProbeObservation:
             return
         self.started=now
         self.last=None
+        self.cycle_start=None
+        self.cycle_span=0
         self.result={"measurement_observation_status":"observing",
                      "measurement_observation_at":wall.astimezone(timezone.utc),
                      "measurement_observation_target":target,
                      "measurement_observation_flow_seconds":None,
+                     "measurement_observation_flow_span_seconds":None,
                      "measurement_observation_water":None,
                      "measurement_observation_sample_seconds":None,
                      "measurement_observation_heating_seen":False}
@@ -96,11 +102,23 @@ class ProbeObservation:
         elapsed=round(stamp-self.started,1)
         if physical["spa_physical_heating"] is True:
             self.result["measurement_observation_heating_seen"]=True
-        if physical["spa_circulation"] is True and self.result["measurement_observation_flow_seconds"] is None:
-            self.result["measurement_observation_flow_seconds"]=elapsed
+        flowing=physical["spa_circulation"]
+        if flowing:
+            if self.result["measurement_observation_flow_seconds"] is None:
+                self.result["measurement_observation_flow_seconds"]=elapsed
+            if self.cycle_start is None:
+                self.cycle_start=stamp
+                self.cycle_span=0
+            else:
+                self.cycle_span=stamp-self.cycle_start
+            longest=self.result["measurement_observation_flow_span_seconds"]
+            self.result["measurement_observation_flow_span_seconds"]=round(max(longest or 0,self.cycle_span),1)
+        else:
+            self.cycle_start=None
         water=physical.get("spa_physical_water")
-        if (self.result["measurement_observation_flow_seconds"] is not None
-                and physical.get("spa_water_sampling") in ("flow_sample","post_flow_report")
+        expected_status="flow_sample" if flowing else "post_flow_report"
+        if (self.cycle_span>=MIN_OBSERVED_FLOW
+                and physical.get("spa_water_sampling")==expected_status
                 and physical.get("spa_sampling_uncertain") is False
                 and physical.get("spa_water_report_may_be_held") is False
                 and number(water,20,42)):
