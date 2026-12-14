@@ -269,3 +269,24 @@ class EvidenceTests(unittest.IsolatedAsyncioTestCase):
         self.options["control_strategy"]="optimized"
         _,report=evidence_report(self.states,self.options,"climate.spa",physical,True,self.now)
         self.assertFalse(report["local_test_preview"]["supported"])
+
+    async def test_measurement_probe_preview_requires_confirmed_idle_and_is_not_permission(self):
+        from dataclasses import replace
+        self.options["control_strategy"]="native"
+        self.options["supervised_test_enabled"]=True
+        r=replace(self.transport.read.return_value,thermal_supported=True,
+                  heating=False,circulation=False)
+        _,report=evidence_report(self.states,self.options,"climate.spa",r,True,self.now)
+        preview=report["measurement_probe_preview"]
+        self.assertTrue(preview["candidate_available"])
+        self.assertEqual(preview["target"],36)
+        self.assertTrue(preview["checks_clear_if_witnessed"])
+        self.assertFalse(preview["authorization"])
+        for changes in ({"circulation":None},{"circulation":True},{"heating":True},
+                        {"pump1":"Low"},{"native_mode":"rest"}):
+            _,report=evidence_report(self.states,self.options,"climate.spa",
+                                     replace(r,**changes),True,self.now)
+            self.assertFalse(report["measurement_probe_preview"]["candidate_available"])
+        self.states["automation.writer"].state="on"
+        _,report=evidence_report(self.states,self.options,"climate.spa",r,True,self.now)
+        self.assertFalse(report["measurement_probe_preview"]["checks_clear_if_witnessed"])
