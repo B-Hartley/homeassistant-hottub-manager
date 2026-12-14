@@ -13,7 +13,8 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util
 
 from .activity import Activity, classify, observed_profile
-from .activity_inputs import read_signals
+from .activity_inputs import read_signals, normalize_lid
+from .door_lid_usage import DoorLidUsage
 from .automatic_evidence import AutomaticEvidence, read_evidence
 from .calibration_store import Calibration
 from .commissioning import readiness
@@ -98,6 +99,11 @@ class Observer(DataUpdateCoordinator):
         self.mutation_lock=asyncio.Lock()
         self.previously_occupied=False
         self.usage_tracker=UsageTracker()
+        bindings=entry.options.get("activity_bindings",{})
+        self._usage_door=bindings.get("conservatory_door")
+        self._usage_lid=bindings.get("lid")
+        self.door_lid_usage=DoorLidUsage() if self._usage_door and self._usage_lid else None
+        self._usage_unsubscribe=None
         self.automatic_evidence=AutomaticEvidence()
         self.usage_store=UsageStore(hass,entry.entry_id)
         self.collector=Collector()
@@ -139,6 +145,9 @@ class Observer(DataUpdateCoordinator):
         self.closed=True
         self.target_program=None
         self._observation_cycle.close()
+        if self._usage_unsubscribe is not None:
+            unsubscribe,self._usage_unsubscribe=self._usage_unsubscribe,None
+            unsubscribe()
         if self._passive_unsubscribe is not None:
             unsubscribe,self._passive_unsubscribe=self._passive_unsubscribe,None
             unsubscribe()
@@ -157,12 +166,37 @@ class Observer(DataUpdateCoordinator):
         await self.hysteresis.load()
         await self.session_store.load()
         await self.usage_store.load()
+        if not self.closed and self.door_lid_usage is not None:
+            self._track_usage_edges()
         # Read the already-received packet more often, without polling the spa
         # network or recalculating the tariff plan. The normal refresh remains 30s.
         from homeassistant.helpers.event import async_track_time_interval
         if not self.closed and self._passive_unsubscribe is None:
             self._passive_unsubscribe=async_track_time_interval(
                 self.hass,self._sample_passively,timedelta(seconds=5))
+
+    def _track_usage_edges(self):
+        """Capture even short door openings and lid flickers between polls."""
+        from homeassistant.core import callback
+        from homeassistant.helpers.event import async_track_state_change_event
+        tracker=self.door_lid_usage
+        lid=self.hass.states.get(self._usage_lid)
+        tracker.lid_changed(monotonic(),normalize_lid(lid.state) if lid is not None else None)
+
+        @callback
+        def edge(event):
+            if self.closed:
+                return
+            old=event.data.get("old_state")
+            new=event.data.get("new_state")
+            if event.data["entity_id"]==self._usage_door:
+                if old is not None and old.state=="off" and new is not None and new.state=="on":
+                    tracker.door_opened(monotonic())
+            elif event.data["entity_id"]==self._usage_lid:
+                tracker.lid_changed(monotonic(),normalize_lid(new.state) if new is not None else None)
+
+        self._usage_unsubscribe=async_track_state_change_event(
+            self.hass,[self._usage_door,self._usage_lid],edge)
 
     def _water_evidence(self,frame,physical,packet_now,signals,ambient,model):
         physical.update(self.water_sampling.update(frame,physical,packet_now))
@@ -448,7 +482,7 @@ class Observer(DataUpdateCoordinator):
             heating = physical["spa_physical_heating"]
         return frame, packet_now, physical, water, requested, heating
 
-    async def _usage(self, now, session_state, active_booking, signals, activity, grid_blocked):
+    async def _usage(self, now, session_state, active_booking, signals, activity, grid_blocked, inference=None):
         """Update session history and detect transitions between occupied and idle."""
         # Include recently ended bookings for advisory extensions only.
         all_bookings = {b.id: b for b in bookings(self.recurring(now))}
@@ -477,6 +511,7 @@ class Observer(DataUpdateCoordinator):
             blocked=grid_blocked,
             paused=session_state.paused,
             next_start=next_start,
+            inference=inference,
         )
         if usage.completed is not None:
             await self.usage_store.add(usage.completed)
@@ -562,6 +597,7 @@ class Observer(DataUpdateCoordinator):
         upcoming = () if session_state.paused else occurrences(session_state, self.recurring(now), now)
         session = upcoming[0] if upcoming else None
         activity = classify(signals, self.previously_occupied)
+        inference = self.door_lid_usage.update(monotonic(),signals) if self.door_lid_usage is not None else None
         held_water = cooling["spa_water_report_may_be_held"] or physical["spa_sampling_uncertain"]
         cooling["spa_water_report_may_be_held"] = held_water
         physical["spa_water_report_may_be_held"] = held_water
@@ -771,7 +807,7 @@ class Observer(DataUpdateCoordinator):
             lower=cooling.get("estimated_water_low"),
         )
         usage, usage_summary = await self._usage(
-            now, session_state, active_booking, signals, activity, grid_blocked
+            now, session_state, active_booking, signals, activity, grid_blocked, inference
         )
         strategy = options.get("control_strategy", "optimized")
         native_status, program_status = self._publish_program(
@@ -826,6 +862,7 @@ class Observer(DataUpdateCoordinator):
             "confirmed_event_count": len(feed.events),
             "usage_count": usage_summary["count"],
             "usage_total_minutes": usage_summary["minutes"],
+            "usage_inferred_count": usage_summary["inferred_count"],
             "usage_advice": usage.status,
             "observed_minutes": usage.duration_minutes,
             "lid_warning": "check_lid" if usage.lid_warning else "none",
@@ -850,9 +887,11 @@ class Observer(DataUpdateCoordinator):
             "gain": model["gain"],
             "cooling_count": model["cooling_count"],
             "heating_count": model["heating_count"],
-            "activity": activity.value,
-            "usage_profile": observed_profile(signals).value,
-            "lid": signals.lid,
+            "activity": inference.activity if inference is not None else activity.value,
+            "usage_confidence": inference.confidence if inference is not None else None,
+            "usage_profile": observed_profile(replace(signals,lid=inference.lid) if inference is not None else signals).value,
+            "lid": inference.lid if inference is not None else signals.lid,
+            "raw_lid": signals.lid,
             "water": reported_water,
             "requested": requested,
             "outside": ambient,
