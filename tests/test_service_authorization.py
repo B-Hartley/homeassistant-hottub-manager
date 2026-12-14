@@ -32,6 +32,7 @@ class ServiceAuthorizationTests(unittest.IsolatedAsyncioTestCase):
         modules["homeassistant.core"].SupportsResponse=SimpleNamespace(ONLY="only",OPTIONAL="optional")
         modules["homeassistant.exceptions"].Unauthorized=Unauthorized
         modules["homeassistant.exceptions"].HomeAssistantError=RuntimeError
+        modules["homeassistant.exceptions"].ServiceValidationError=RuntimeError
         modules["homeassistant.config_entries"].ConfigEntryState=SimpleNamespace(LOADED="loaded")
         path=Path(__file__).resolve().parents[1]/"custom_components/hottub_manager/services.py"
         spec=importlib.util.spec_from_file_location("custom_components.hottub_manager._service_auth_test",path)
@@ -74,7 +75,7 @@ class ServiceAuthorizationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_edit_uses_home_timezone_and_exact_booking(self):
         from datetime import datetime,timezone
-        observer=SimpleNamespace(session_command=AsyncMock(),session_store=SimpleNamespace(state=SimpleNamespace(revision=2)))
+        observer=SimpleNamespace(closed=False,session_command=AsyncMock(),session_store=SimpleNamespace(state=SimpleNamespace(revision=2)))
         self.lookup.return_value=SimpleNamespace(domain="hottub_manager",state="loaded",runtime_data=observer)
         self.hass.auth.async_get_user.return_value=SimpleNamespace(is_admin=True,is_active=True)
         data={"entry_id":"manager","command":"edit_booking","revision":1,"schedule_revision":4,
@@ -92,7 +93,7 @@ class ServiceAuthorizationTests(unittest.IsolatedAsyncioTestCase):
         observer.session_command.assert_not_awaited()
 
     async def test_named_current_action_requires_schedule_revision(self):
-        observer=SimpleNamespace(session_command=AsyncMock(),session_store=SimpleNamespace(state=SimpleNamespace(revision=2)))
+        observer=SimpleNamespace(closed=False,session_command=AsyncMock(),session_store=SimpleNamespace(state=SimpleNamespace(revision=2)))
         self.lookup.return_value=SimpleNamespace(domain="hottub_manager",state="loaded",runtime_data=observer)
         self.hass.auth.async_get_user.return_value=SimpleNamespace(is_admin=True,is_active=True)
         data={"entry_id":"manager","command":"end","revision":1,"booking_id":"current"}
@@ -107,7 +108,7 @@ class ServiceAuthorizationTests(unittest.IsolatedAsyncioTestCase):
     async def test_lighting_service_requires_exact_confirmed_command(self):
         owner=SimpleNamespace(lighting_action=AsyncMock(return_value={"status":"prepared"}))
         self.lookup.return_value=SimpleNamespace(domain="hottub_manager",state="loaded",
-            runtime_data=SimpleNamespace(controller_owner=owner))
+            runtime_data=SimpleNamespace(closed=False,controller_owner=owner))
         self.hass.auth.async_get_user.return_value=SimpleNamespace(is_admin=True,is_active=True)
         call=SimpleNamespace(context=SimpleNamespace(user_id="admin"),
             data={"entry_id":"manager","command":"prepare"})
@@ -128,7 +129,7 @@ class ServiceAuthorizationTests(unittest.IsolatedAsyncioTestCase):
             start_automatic=AsyncMock(return_value={"status":"automatic_started"}),
             supervised_action=AsyncMock(return_value={"status":"cancelled"}))
         self.lookup.return_value=SimpleNamespace(domain="hottub_manager",state="loaded",
-            runtime_data=SimpleNamespace(controller_owner=owner))
+            runtime_data=SimpleNamespace(closed=False,controller_owner=owner))
         self.hass.auth.async_get_user.return_value=SimpleNamespace(is_admin=True,is_active=True)
         call=SimpleNamespace(context=SimpleNamespace(user_id="admin"),data={})
         handler=self.handlers["automatic_control"]
@@ -160,7 +161,7 @@ class ServiceAuthorizationTests(unittest.IsolatedAsyncioTestCase):
     async def test_local_commissioning_requires_explicit_confirmation_in_each_action(self):
         owner=SimpleNamespace(supervised_action=AsyncMock(return_value={"status":"prepared"}))
         self.lookup.return_value=SimpleNamespace(domain="hottub_manager",state="loaded",
-            runtime_data=SimpleNamespace(controller_owner=owner))
+            runtime_data=SimpleNamespace(closed=False,controller_owner=owner))
         self.hass.auth.async_get_user.return_value=SimpleNamespace(is_admin=True,is_active=True)
         for command,fields in (("prepare_local",{"target":35.5}),("execute_local",{"token":"permit"})):
             call=SimpleNamespace(context=SimpleNamespace(user_id="admin"),
@@ -179,7 +180,7 @@ class ServiceAuthorizationTests(unittest.IsolatedAsyncioTestCase):
     async def test_local_resume_requires_confirmed_exact_request(self):
         owner=SimpleNamespace(start_automatic=AsyncMock(return_value={"status":"automatic_started"}))
         self.lookup.return_value=SimpleNamespace(domain="hottub_manager",state="loaded",
-            runtime_data=SimpleNamespace(controller_owner=owner))
+            runtime_data=SimpleNamespace(closed=False,controller_owner=owner))
         self.hass.auth.async_get_user.return_value=SimpleNamespace(is_admin=True,is_active=True)
         handler=self.handlers["automatic_control"]
         for data in ({"command":"resume_local"},{"command":"resume_local","confirm":False},
@@ -195,7 +196,7 @@ class ServiceAuthorizationTests(unittest.IsolatedAsyncioTestCase):
     async def test_probe_service_requires_confirmation_in_both_phases(self):
         owner=SimpleNamespace(supervised_action=AsyncMock(return_value={"status":"prepared"}))
         self.lookup.return_value=SimpleNamespace(domain="hottub_manager",state="loaded",
-            runtime_data=SimpleNamespace(controller_owner=owner))
+            runtime_data=SimpleNamespace(closed=False,controller_owner=owner))
         self.hass.auth.async_get_user.return_value=SimpleNamespace(is_admin=True,is_active=True)
         for command,fields in (("prepare_probe",{"target":28}),("execute_probe",{"token":"permit"})):
             call=SimpleNamespace(context=SimpleNamespace(user_id="admin"),

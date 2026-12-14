@@ -16,7 +16,10 @@ def build(root=ROOT):
     assert bundled.read_bytes()==(root/"www"/"hottub-manager-card.js").read_bytes(), "Bundled card differs from legacy copy"
     paths=[p for p in component.rglob("*") if p.is_file() and (p.suffix in (".py",".json",".yaml") or (p.parent==component/"brand" and p.name in ("icon.png","icon@2x.png"))) and "__pycache__" not in p.parts]
     paths.append(bundled)
-    paths.extend([root/"www"/"hottub-manager-card.js",root/"docs"/"observer-install.md"])
+    paths.append(root/"www"/"hottub-manager-card.js")
+    paths.extend(root/"docs"/name for name in (
+        "observer-install.md", "actions.md", "supervised-command.md", "quality-review.md"
+    ))
     out=root/"dist"/"hottub-manager-observer-preview.zip"
     out.parent.mkdir(exist_ok=True)
     with ZipFile(out,"w",compression=ZIP_DEFLATED) as z:
