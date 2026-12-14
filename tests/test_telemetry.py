@@ -104,3 +104,18 @@ class TelemetryTests(unittest.TestCase):
         self.assertEqual(r["session_readiness_shortfall"],.5)
         for key in data:
             self.assertIsNone(telemetry(data,False)[key])
+
+    def test_earlier_booking_context_is_separate_from_near_start_measurement(self):
+        stamp=datetime(2026,12,14,5,39,tzinfo=timezone.utc)
+        data={"session_readiness_status":"no_qualified_sample",
+              "session_readiness_prior_water":38,
+              "session_readiness_prior_at":stamp,
+              "session_readiness_prior_offset_seconds":-1260}
+        result=telemetry(data,True)
+        self.assertEqual(result["session_readiness_prior_water"],38)
+        self.assertEqual(result["session_readiness_prior_at"],stamp.isoformat())
+        self.assertEqual(result["session_readiness_prior_offset_seconds"],-1260)
+        self.assertIsNone(result["session_readiness_water"])
+        self.assertIsNone(result["session_readiness_shortfall"])
+        for key in data:
+            self.assertIsNone(telemetry(data,False)[key])
