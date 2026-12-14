@@ -342,6 +342,9 @@ class HotTubManagerCard extends HTMLElement {
         }else{
           this.node("small","No qualified water report within the booking-start window. Readiness unverified.",diagnostics,"muted");
         }
+        if(Number.isFinite(t.session_readiness_prior_water)&&Number.isFinite(t.session_readiness_prior_offset_seconds)){
+          this.node("small","Earlier qualified report: "+fmt(t.session_readiness_prior_water," °C")+" · "+fmt(Math.abs(t.session_readiness_prior_offset_seconds)/60," min")+" before start (context only).",diagnostics,"muted");
+        }
       }
       this.node("small","Legacy calculated target: "+fmt(t.legacy_target," °C")+" · "+(t.legacy_target_status||"not configured"),diagnostics);
       if(Number.isFinite(t.native_legacy_difference))this.node("small","Native minus rounded legacy target: "+fmt(t.native_legacy_difference," °C"),diagnostics);

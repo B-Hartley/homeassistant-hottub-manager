@@ -13,3 +13,7 @@ If no qualified report is obtained within the window while the booking is observ
 After initial commissioned acceptance and an acknowledged 28°C standby, the same administrator may use the explicit confirmed resume_local command while physically beside the closed, empty tub. Missing ordinary camera timestamps alone can be corroborated by local observation under the existing local evidence restrictions. The stored configuration/source/administrator receipt, current physical standby, clear journal, grid and competing-writer checks remain required. Never resume automatically on restart, attest remotely, adopt elevated targets, or replay saved commands.
 
 Follow [dev.51 commissioning](dev51-preview.md) for first physical acceptance and rollback. Keep the original thermostat writer active until the supervised commissioning window. Install matching Python and dashboard versions. This preview has not been commissioned on physical equipment.
+
+## Follow-up development: earlier qualified context
+
+The passive sampler can contribute qualified packet reports for the currently pending booking. Keep the latest qualified earlier observation up to 90 minutes before its start, separately from the five-minute readiness window. A report more than five minutes earlier is contextual only: it does not populate the assessed water or temperature-shortfall fields. This does not retrospectively assess earlier bookings, change heating commands, or turn estimated or held water into a measurement.

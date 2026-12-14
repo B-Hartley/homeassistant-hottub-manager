@@ -168,3 +168,7 @@ Adds a read-only latest booking assessment using only qualified physical packet 
 ## dev.53 handover warnings and final legacy target
 
 Adds a reviewed-inventory, notification-only handover monitor to the control-health sensor. A sustained gap in control or potential writer conflict creates one local persistent notification; it never changes any writer, setpoint or permission. Also packages the final legacy numeric-helper benchmark. See [dev.53 preview](dev53-preview.md).
+
+## Booking readiness context
+
+Follow-up to dev.52: accept qualified passive observations during the booking assessment and retain earlier qualified water within 90 minutes as context, with a separate timestamp and signed offset. The original five-minute readiness result remains unverified when no suitable near-start sample exists. Read-only; no control or learning changes.

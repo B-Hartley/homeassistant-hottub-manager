@@ -623,3 +623,14 @@ test("booking readiness distinguishes a later qualified report from readiness at
   assert.ok(texts.some(t=>t.includes("not a guarantee of exact start-time temperature")));
   assert.equal(requests.length,0);
 });
+
+test("earlier booking temperature is context and does not imply readiness",()=>{
+  const {card,requests}=createCard({telemetry:{available:true,observed_at:new Date().toISOString(),
+    session_readiness_status:"no_qualified_sample",session_readiness_start:"2026-12-14T06:00:00+00:00",
+    session_readiness_target:38.5,session_readiness_prior_water:38,
+    session_readiness_prior_offset_seconds:-1260}});
+  const texts=descendants(card.shadowRoot).map(n=>n.textContent);
+  assert.ok(texts.some(t=>t.includes("Readiness unverified")));
+  assert.ok(texts.some(t=>t.includes("Earlier qualified report: 38")&&t.includes("context only")));
+  assert.equal(requests.length,0);
+});
