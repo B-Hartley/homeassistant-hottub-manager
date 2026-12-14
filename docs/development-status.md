@@ -176,3 +176,7 @@ Follow-up to dev.52: accept qualified passive observations during the booking as
 ## Supervised same-setpoint measurement experiment
 
 The administrator-only `prepare_probe` / `execute_probe` commands explicitly resend the verified existing setpoint once while the spa is in Ready mode, idle, and a locally present administrator confirms the empty, closed tub. The existing writer/grid/source, journal and permit checks remain mandatory. The result `setpoint_unchanged` records a subsequent matching physical state, not a causal acknowledgement or proof of circulation. It does not replace the last acknowledged control command or count as the downward test for automatic acceptance. No automated measurement requests or raised targets are introduced. See [measurement experiment](measurement-experiment.md).
+
+## dev.54 measurement experiment and observation
+
+Packages the unchanged-setpoint supervised experiment and earlier booking context. After a successful unchanged-state readback, the read-only passive sampler observes dedicated circulation and qualified water for up to two minutes. Timings are relative to readback completion, not command transmission or true flow onset. An interruption, source or setpoint change, usage change, or observation gap prevents a definitive no-flow result. Neither positive observation nor absence proves command causality. No automated measurement requests or target spikes. See [dev.54 preview](dev54-preview.md).
