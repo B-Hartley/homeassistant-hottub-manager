@@ -177,3 +177,47 @@ class ActuatorTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.a.faulted)
         self.assertTrue(await self.j.pending())
         self.assertEqual(self.t.writes,[])
+
+    async def test_same_target_probe_is_explicit_and_not_a_command_acknowledgement(self):
+        from unittest.mock import AsyncMock
+        self.t.reading=replace(self.t.reading,native_mode="ready",thermal_supported=True,
+            heating=False,pump1="Off",pump2="Off",circulation=False)
+        self.t.set_temperature=AsyncMock()
+        self.j.complete=AsyncMock(wraps=self.j.complete)
+        d=Decision(28,"measurement_probe",True)
+        self.assertEqual((await self.a.apply(d)).status,"already_set")
+        self.t.set_temperature.assert_not_awaited()
+        result=await self.a.apply(d,expected_before=28,require_native=True,reassert=True)
+        self.assertEqual(result.status,"setpoint_unchanged")
+        self.t.set_temperature.assert_awaited_once_with(28,expected_before=28,require_native=True,require_idle=True)
+        self.j.complete.assert_awaited_once_with(result.operation,"unchanged_observed")
+
+    async def test_probe_never_transmits_a_changed_target_or_while_flowing(self):
+        from unittest.mock import AsyncMock
+        self.t.set_temperature=AsyncMock()
+        self.t.reading=replace(self.t.reading,native_mode="ready",thermal_supported=True,
+            heating=False,pump1="Off",pump2="Off",circulation=False)
+        for decision,before,required in ((Decision(28.5,"measurement_probe",True),28,True),
+            (Decision(28,"session",True),28,True),(Decision(28,"measurement_probe",True),28,False)):
+            self.assertEqual((await self.a.apply(decision,expected_before=before,
+                require_native=required,reassert=True)).status,"invalid_probe")
+        self.t.reading=replace(self.t.reading,circulation=True)
+        self.assertEqual((await self.a.apply(Decision(28,"measurement_probe",True),expected_before=28,
+            require_native=True,reassert=True)).status,"probe_conditions_changed")
+        self.t.set_temperature.assert_not_awaited()
+
+    async def test_probe_rechecks_idle_after_journalling(self):
+        from unittest.mock import AsyncMock
+        self.t.reading=replace(self.t.reading,native_mode="ready",thermal_supported=True,
+            heating=False,pump1="Off",pump2="Off",circulation=False)
+        original=self.j.begin
+        async def begin(operation,target):
+            await original(operation,target)
+            self.t.reading=replace(self.t.reading,pump1="Low")
+        self.j.begin=begin
+        self.t.set_temperature=AsyncMock()
+        r=await self.a.apply(Decision(28,"measurement_probe",True),expected_before=28,
+            require_native=True,reassert=True)
+        self.assertEqual(r.status,"probe_conditions_changed")
+        self.assertFalse(await self.j.pending())
+        self.t.set_temperature.assert_not_awaited()
