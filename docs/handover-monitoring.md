@@ -104,3 +104,11 @@ This creates or updates one persistent HA notification (not a phone push). Optio
 ## Rollback
 
 Cancel automatic acceptance using the Manager's confirmed controller interface. Verify no scheduler or command is in flight and inspect the journal and actual physical setpoint. If there is an unresolved command, investigate before allowing another writer. Only after control is revoked and the current target is understood should the previously reviewed legacy writer be re-enabled. Verify the old target helper, observe physical agreement, and confirm that the old controller responds to its next legitimate request. Never automatically enable a competing thermostat writer merely because the Manager health sensor is unavailable.
+
+## Dashboard and everyday controls after takeover
+
+Use the Manager card's Use now, Ready by, Extend, End, Skip and Pause/Resume controls for planning. Native control uses the booked temperature and does not implement the temporary Boost override; selecting a desired temperature when creating a booking is the supported alternative. Use now starts the booking immediately, not when the water is measured ready. A short booking can therefore end before a cold spa is warm. The old thermostat widget and legacy schedule controls are no longer independent ways to adjust the Manager's plan. Preserve them as clearly labelled read-only references, or remove their write affordances during migration.
+
+For a heater indicator, distinguish climate mode from actual heating: Ready/heat mode can be enabled while the heater is idle. If the climate integration exposes a reliable HVAC action, a button-card template can check `states['climate.example']?.attributes?.hvac_action === 'heating'` rather than `state === 'heat'`. Replace the placeholder and verify the action against the physical heater. Missing or unknown action is not proof of heating; do not substitute the mode. Keep independent circulation and jet indicators separate.
+
+Telegram planner acknowledgements and status reports are not physical command receipts. The Manager's controller status and current physical packet must be checked separately. Native planned heating start is distinct from the estimated time the water might reach the booked temperature.
