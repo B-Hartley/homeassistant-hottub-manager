@@ -5,6 +5,8 @@ acceptance requires a separate opt-in and explicit administrator start.
 """
 import asyncio
 from time import monotonic
+from datetime import datetime,timezone
+from .probe_observation import ProbeObservation
 from copy import deepcopy
 from homeassistant.helpers.storage import Store
 from .actuator_journal import Journal
@@ -38,6 +40,7 @@ class ControllerOwner:
         self.automatic_outcome=None
         self.diagnostic_frames=None
         self.powerwall_evidence=None
+        self.measurement_observation=ProbeObservation()
 
     def test_enabled(self):
         return (not self.closed and self.entry.options.get("supervised_test_enabled") is True
@@ -63,6 +66,7 @@ class ControllerOwner:
         return self.automatic_task is not None and not self.automatic_task.done()
 
     def _revoke_control(self):
+        self.measurement_observation.interrupt()
         if self.automatic_authority is not None:
             self.automatic_authority.revoke()
         if self.runtime is not None:
@@ -286,6 +290,7 @@ class ControllerOwner:
                 return {"status":"supervised_test_required"}
             if not resume and runtime.supervised_pass is None:
                 return {"status":"supervised_test_required"}
+            self.measurement_observation.interrupt()
             self.automatic_task=None
             self.automatic_driver=None
             started=False
@@ -385,12 +390,17 @@ class ControllerOwner:
         local=probe or command in ("prepare_local","execute_local")
         if local and self.entry.options.get("control_strategy")!="native":
             raise ValueError("Local commissioning requires native strategy")
+        self.measurement_observation.interrupt()
         if command in ("execute","execute_local","execute_probe"):
             # A permit cannot survive an entry reload or restart.
             if self.runtime is None:
                 return {"status":"invalid_permit","operation":None}
             if probe:
+                permit=self.runtime.supervised.permit
                 result=await self.runtime.execute(actor,data["token"],locally_witnessed=True,measurement_probe=True)
+                if (result.status=="setpoint_unchanged" and permit is not None
+                        and not self.closed and generation==self.generation):
+                    self.measurement_observation.begin(monotonic(),datetime.now(timezone.utc),permit.target)
             else:
                 result=await self.runtime.execute(actor,data["token"],locally_witnessed=True) if local else await self.runtime.execute(actor,data["token"])
         elif command in ("prepare","prepare_local","prepare_probe"):
