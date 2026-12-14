@@ -654,7 +654,7 @@ class ControllerRuntime:
         result=await self.local_evidence(actor)
         return result if not self.closed and generation==self.generation else None
 
-    async def prepare(self,actor,target,*,locally_witnessed=False):
+    async def prepare(self,actor,target,*,locally_witnessed=False,measurement_probe=False):
         async with self.lock:
             if self.closed:
                 raise RuntimeError("Controller closed")
@@ -662,7 +662,8 @@ class ControllerRuntime:
             generation=self.generation
             self.active_generation=generation
             try:
-                permit=await self.supervised.prepare(actor,target,locally_witnessed=locally_witnessed)
+                permit=await self.supervised.prepare(actor,target,locally_witnessed=locally_witnessed,
+                    measurement_probe=measurement_probe)
                 if self.closed or generation!=self.generation:
                     await self.supervised.cancel()
                     raise RuntimeError("Controller revoked")
@@ -670,7 +671,7 @@ class ControllerRuntime:
             finally:
                 self.active_generation=None
 
-    async def execute(self,actor,token,*,locally_witnessed=False):
+    async def execute(self,actor,token,*,locally_witnessed=False,measurement_probe=False):
         async with self.lock:
             if self.closed:
                 return Result("controller_closed")
@@ -678,8 +679,9 @@ class ControllerRuntime:
             self.active_generation=self.generation
             permit=self.supervised.permit
             try:
-                result=await self.supervised.execute(actor,token,locally_witnessed=locally_witnessed)
-                if (result.status=="acknowledged" and permit is not None
+                result=await self.supervised.execute(actor,token,locally_witnessed=locally_witnessed,
+                    measurement_probe=measurement_probe)
+                if (result.status=="acknowledged" and permit is not None and not permit.measurement_probe
                         and not self.closed and self.active_generation==self.generation):
                     self.supervised_pass=(actor,permit.target,result.operation)
                 return result
