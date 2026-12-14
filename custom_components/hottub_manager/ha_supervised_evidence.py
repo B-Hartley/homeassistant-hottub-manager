@@ -12,7 +12,7 @@ from time import monotonic
 from .automatic_evidence import read_evidence,source_evidence,activity_source
 from .grid_inputs import read_grid
 from .event_inputs import read_events,active_down,control_events,Feed
-from .actuator import valid
+from .actuator import valid,probe_idle
 from .supervised_test import Evidence,downward_candidate
 from .source_config import source_config
 from .writer_inventory import writer_report
@@ -142,7 +142,12 @@ def evidence_report(states,options,entity,physical,admin,now,*,grid_sample=None)
         "enabled":options.get("supervised_test_enabled") is True and options.get("lighting_test_enabled") is not True,
         "blockers":local_blockers if native else {},
         "requires_local_confirmation":True,"authorization":False}
+    probe_target=physical.target if native and agreement and probe_idle(physical) else None
+    probe_preview={"supported":native,"candidate_available":probe_target is not None,
+                   "target":probe_target,"checks_clear_if_witnessed":native and local.clear,
+                   "enabled":local_preview["enabled"],"authorization":False}
     return evidence,{"checks":checks,"all_checks_clear":evidence.clear,
+                     "measurement_probe_preview":probe_preview,
                      "local_test_preview":local_preview,
                      "physical_commands_enabled":False,"sources":sources,
                      "writer_inventory":inventory,
