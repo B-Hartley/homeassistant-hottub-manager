@@ -336,9 +336,14 @@ class NativeScheduleTests(unittest.TestCase):
         p,d=planner.update(now,cooling={},quiet=True,**(self.args|{"physical":warm}))
         self.assertEqual(p.target,28)
         self.assertIsNotNone(d["native_fallback_hold_until"])
-        cold=warm|{"spa_physical_water":34}
-        p,d=planner.update(now+timedelta(minutes=5),cooling={},quiet=True,**(self.args|{"physical":cold}))
+        original_hold=d["native_fallback_hold_until"]
+        colder=warm|{"spa_physical_water":35.5}
+        p,d=planner.update(now+timedelta(minutes=5),cooling={},quiet=True,**(self.args|{"physical":colder}))
         self.assertEqual(p.target,28)
+        self.assertLess(d["native_fallback_hold_until"],original_hold)
+        cold=warm|{"spa_physical_water":34}
+        p,d=planner.update(now+timedelta(minutes=6),cooling={},quiet=True,**(self.args|{"physical":cold}))
+        self.assertEqual(p.target,38.5)
         self.assertIsNone(d["native_fallback_hold_until"])
         p,d=planner.update(self.session.start,cooling={},quiet=True,**self.args)
         self.assertEqual(p.target,38.5)
