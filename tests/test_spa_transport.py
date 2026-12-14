@@ -69,3 +69,20 @@ class SpaTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.writes,[])
         await self.t.set_temperature(38.5,require_native=True)
         self.assertEqual(self.writes,[38.5])
+
+    async def test_probe_final_packet_requires_same_setpoint_and_idle_circulation(self):
+        original=replace(self.frame,native_mode="ready",thermal_supported=True,heating=False,
+            pump1="Off",pump2="Off",circulation=False)
+        for change in ({"circulation":True},{"circulation":None},{"heating":True},
+            {"pump1":"Low"},{"pump2":"High"},{"target":28.5},{"native_mode":"rest"}):
+            self.frame=replace(original,**change)
+            with self.assertRaises(ValueError):
+                await self.t.set_temperature(28,expected_before=28,require_native=True,require_idle=True)
+        self.frame=original
+        self.assertEqual(self.writes,[])
+        await self.t.set_temperature(28,expected_before=28,require_native=True,require_idle=True)
+        self.assertEqual(self.writes,[28])
+        # A new matching frame establishes unchanged state, not causal receipt.
+        self.now=102
+        self.frame=replace(original,sequence=2,received=101)
+        self.assertEqual((await self.t.wait_readback("probe",28)).target,28)
