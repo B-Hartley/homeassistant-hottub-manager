@@ -251,8 +251,10 @@ class HotTubManagerCard extends HTMLElement {
     style.textContent+=" ha-card{padding:12px} .telemetry{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin:8px 0} .metric{padding:6px 8px}.metric strong{font-size:1rem}.disclosure{margin:10px 0;border-top:1px solid var(--divider-color);padding-top:8px}.disclosure summary{cursor:pointer;font-weight:600}.actions{gap:5px;margin:8px 0}button{padding:6px 9px} th,td{padding:6px 3px} .field{flex-wrap:wrap} @media(min-width:600px){.telemetry{grid-template-columns:repeat(4,minmax(0,1fr))}}";
     const card=this.node("ha-card",null,r);
     this.node("h2",this.config.title||"Hot Tub Manager",card);
+    const controllerState=this.plan?.controller?.state;
     const activeControl=this.plan?.controller?.physical_commands_enabled===true;
-    this.node("div",activeControl?"Automatic acceptance — each command requires current evidence":"Observation mode — no automatic physical control",card,"muted");
+    const controllerLabel=controllerState==="automatic_grid_paused"?"Automatic control armed — grid pause":controllerState==="automatic_releasing"?"Automatic controller releasing to standby":controllerState==="automatic_draining"?"Controller draining — verify completion before restoring legacy control":controllerState==="recovery_required"||controllerState==="journal_unavailable"?"Controller recovery required — inspect journal and physical thermostat":activeControl?"Automatic acceptance — each command requires current evidence":this.plan?.controller?.physical_commands_enabled===false?"No automatic Manager control reported":"Controller status unavailable";
+    this.node("div",controllerLabel,card,"muted");
     if(this.error)this.node("p",this.error,card,"error").setAttribute("role","alert");
     if(!this.plan){this.button(this.busy?"Loading…":"Load planner",card,()=>this.refresh());return;}
     const p=this.plan;
@@ -278,6 +280,7 @@ class HotTubManagerCard extends HTMLElement {
     metric("Next session",stamp(t.next_session));
 
     metric("Predicted ready",stamp(t.estimated_ready));
+    if((p.control_strategy||t.control_strategy)==="native")metric(t.native_schedule_committed===true?"Native preheat committed":"Native planned heat start",stamp(t.native_schedule_start));
     metric("Heating status",t.heating===true?"Heating":t.heating===false?"Not heating":"Unknown");
     const versions=this.node("div",null,card);
     this.node("small","Integration: "+(t.integration_version||"Unknown")+" · Dashboard JS: "+HOTTUB_MANAGER_CARD_VERSION,versions,"muted");
@@ -542,14 +545,18 @@ class HotTubManagerCard extends HTMLElement {
     const controls=this.node("div",null,card,"actions");
     const active=p.active_session;
     const upcoming=p.next_session;
+    const native=(p.control_strategy||t.control_strategy)==="native";
+    if(native)this.node("small","Native control uses the booked temperature. Temporary Boost is not supported; use the session controls.",card,"muted");
     for(const [label,cmd] of [["Extend +15","extend"],["End session","end"],["Skip next","skip_next"],["Boost","boost"],[p.paused?"Resume":"Pause",p.paused?"resume":"pause"]]){
       this.button(label,controls,()=>{
+        if(cmd==="boost"&&native)return;
         if((cmd==="end"||cmd==="skip_next")&&!window.confirm(label+"?"))return;
         const selected=cmd==="skip_next"?upcoming:["extend","end","boost"].includes(cmd)?active:null;
         const named=["extend","end","boost","skip_next"].includes(cmd);
         if(named&&(!selected||typeof selected.id!=="string"||!selected.id))return;
         this.command(cmd,named?{booking_id:selected.id,schedule_revision:p.schedule_revision,revision:p.session_revision}:{});
       },(p.paused && !["resume","end","skip_next"].includes(cmd))
+        || (cmd==="boost"&&native)
         || (["extend","end","boost"].includes(cmd) && !active)
         || (cmd==="skip_next" && !upcoming));
     }
