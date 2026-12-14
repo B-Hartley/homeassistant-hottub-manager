@@ -29,17 +29,22 @@ class ProbeObservationTests(unittest.TestCase):
         self.assertEqual(r["measurement_observation_status"],"observing")
         self.assertEqual(r["measurement_observation_flow_seconds"],10)
         self.assertIsNone(r["measurement_observation_water"])
-        self.observe(20,spa_circulation=True,spa_water_sampling="flow_sample")
-        r=self.observe(30,spa_circulation=True,spa_water_sampling="flow_sample",
+        for elapsed in range(15,65,5):
+            r=self.observe(elapsed,spa_circulation=True,spa_water_sampling="flow_sample",
+                           spa_sampling_uncertain=False,spa_water_report_may_be_held=False)
+            self.assertEqual(r["measurement_observation_status"],"observing")
+            self.assertIsNone(r["measurement_observation_water"])
+        r=self.observe(65,spa_circulation=True,spa_water_sampling="flow_sample",
             spa_sampling_uncertain=False,spa_water_report_may_be_held=False,
             spa_physical_heating=True,spa_physical_water=37.5)
         self.assertEqual(r["measurement_observation_status"],"qualified_report_observed")
         self.assertEqual(r["measurement_observation_target"],28)
         self.assertEqual(r["measurement_observation_water"],37.5)
-        self.assertEqual(r["measurement_observation_sample_seconds"],30)
+        self.assertEqual(r["measurement_observation_sample_seconds"],65)
+        self.assertEqual(r["measurement_observation_flow_span_seconds"],55)
         self.assertTrue(r["measurement_observation_heating_seen"])
         self.assertEqual(r["measurement_observation_at"],self.wall)
-        self.assertEqual(self.observe(40,spa_physical_water=39),r)
+        self.assertEqual(self.observe(70,spa_physical_water=39),r)
 
     def test_flow_without_qualified_water_and_no_flow_are_distinct(self):
         for flow in (False,True):
@@ -104,11 +109,52 @@ class ProbeObservationTests(unittest.TestCase):
         self.assertEqual(r["measurement_observation_status"],"observing")
 
     def test_new_trial_clears_previous_observation(self):
-        self.observe(5,spa_circulation=True,spa_water_sampling="flow_sample",
-                     spa_sampling_uncertain=False,spa_water_report_may_be_held=False)
+        for elapsed in range(5,61,5):
+            self.observe(elapsed,spa_circulation=True,spa_water_sampling="flow_sample",
+                         spa_sampling_uncertain=False,spa_water_report_may_be_held=False)
+        self.assertEqual(self.probe.summary(160)["measurement_observation_status"],"qualified_report_observed")
         self.probe.begin(200,self.wall,28.5)
         r=self.probe.summary(200)
         self.assertEqual(r["measurement_observation_status"],"observing")
         self.assertEqual(r["measurement_observation_target"],28.5)
         self.assertIsNone(r["measurement_observation_water"])
         self.assertIsNone(r["measurement_observation_flow_seconds"])
+
+    def test_post_flow_report_requires_observed_settled_cycle(self):
+        for elapsed in range(5,61,5):
+            r=self.observe(elapsed,spa_circulation=True)
+        self.assertEqual(r["measurement_observation_flow_span_seconds"],55)
+        self.assertIsNone(r["measurement_observation_water"])
+        r=self.observe(65,spa_water_sampling="post_flow_report",
+                       spa_sampling_uncertain=False,spa_water_report_may_be_held=False)
+        self.assertEqual(r["measurement_observation_status"],"qualified_report_observed")
+        self.assertEqual(r["measurement_observation_sample_seconds"],65)
+
+    def test_short_bursts_cannot_be_combined_into_settled_flow(self):
+        for elapsed in range(5,41,5):
+            self.observe(elapsed,spa_circulation=True,spa_water_sampling="flow_sample",
+                         spa_sampling_uncertain=False,spa_water_report_may_be_held=False)
+        r=self.observe(45,spa_water_sampling="post_flow_report",
+                       spa_sampling_uncertain=False,spa_water_report_may_be_held=False)
+        self.assertIsNone(r["measurement_observation_water"])
+        for elapsed in range(50,101,5):
+            r=self.observe(elapsed,spa_circulation=True,spa_water_sampling="flow_sample",
+                           spa_sampling_uncertain=False,spa_water_report_may_be_held=False)
+        self.assertEqual(r["measurement_observation_flow_span_seconds"],50)
+        self.assertIsNone(r["measurement_observation_water"])
+        r=self.observe(105,spa_water_sampling="post_flow_report",
+                       spa_sampling_uncertain=False,spa_water_report_may_be_held=False)
+        self.assertEqual(r["measurement_observation_status"],"observing")
+        self.assertIsNone(r["measurement_observation_water"])
+
+    def test_new_short_cycle_cannot_borrow_previous_long_cycle(self):
+        for elapsed in range(5,61,5):
+            self.observe(elapsed,spa_circulation=True)
+        self.observe(65)
+        r=self.observe(70,spa_circulation=True,spa_water_sampling="flow_sample",
+                       spa_sampling_uncertain=False,spa_water_report_may_be_held=False)
+        self.assertEqual(r["measurement_observation_flow_span_seconds"],55)
+        self.assertIsNone(r["measurement_observation_water"])
+        r=self.observe(75,spa_water_sampling="post_flow_report",
+                       spa_sampling_uncertain=False,spa_water_report_may_be_held=False)
+        self.assertIsNone(r["measurement_observation_water"])
