@@ -1,5 +1,5 @@
 /* Hot Tub Manager advisory Lovelace card. No physical thermostat calls. */
-const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.54";
+const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.55";
 class HotTubManagerCard extends HTMLElement {
   constructor() {
     super();
@@ -363,6 +363,8 @@ class HotTubManagerCard extends HTMLElement {
         this.node("small","Last measurement experiment: "+(result[t.measurement_observation_status]||"Unverified")+" · "+label+" · target "+fmt(t.measurement_observation_target," °C"),diagnostics,"muted");
         if(Number.isFinite(t.measurement_observation_flow_seconds))
           this.node("small","First observed circulation "+fmt(t.measurement_observation_flow_seconds," s")+" after readback",diagnostics,"muted");
+        if(Number.isFinite(t.measurement_observation_flow_span_seconds))
+          this.node("small","Longest observed circulation span "+fmt(t.measurement_observation_flow_span_seconds," s")+" (55 s needed for trial qualification)",diagnostics,"muted");
         if(Number.isFinite(t.measurement_observation_water)&&Number.isFinite(t.measurement_observation_sample_seconds))
           this.node("small","Qualified report "+fmt(t.measurement_observation_water," °C")+" · "+fmt(t.measurement_observation_sample_seconds," s")+" after readback",diagnostics,"muted");
         if(t.measurement_observation_heating_seen===true)this.node("small","Heating was also observed.",diagnostics,"muted");

@@ -649,10 +649,12 @@ test("measurement observation reports timing without claiming causation",()=>{
   const {card,requests}=createCard({telemetry:{available:true,observed_at:new Date().toISOString(),
     measurement_observation_status:"qualified_report_observed",measurement_observation_at:"2026-12-14T06:00:00+00:00",
     measurement_observation_target:28,measurement_observation_flow_seconds:5,
-    measurement_observation_water:38,measurement_observation_sample_seconds:30}});
+    measurement_observation_flow_span_seconds:55,
+    measurement_observation_water:38,measurement_observation_sample_seconds:60}});
   const texts=descendants(card.shadowRoot).map(n=>n.textContent);
   assert.ok(texts.some(t=>t.includes("First observed circulation 5")&&t.includes("after readback")));
-  assert.ok(texts.some(t=>t.includes("Qualified report 38")&&t.includes("30")));
+  assert.ok(texts.some(t=>t.includes("Qualified report 38")&&t.includes("60")));
+  assert.ok(texts.some(t=>t.includes("Longest observed circulation span 55")));
   assert.ok(texts.some(t=>t.includes("not proof the command caused the reading")));
   assert.equal(requests.length,0);
 });

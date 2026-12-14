@@ -75,6 +75,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
         ("measurement_observation_at","Last measurement experiment observation time","timestamp"),
         ("measurement_observation_target","Last measurement experiment unchanged target","temperature"),
         ("measurement_observation_flow_seconds","Last measurement experiment first circulation seconds",None),
+        ("measurement_observation_flow_span_seconds","Last measurement experiment observed circulation span",None),
         ("measurement_observation_water","Last measurement experiment qualified water","temperature"),
         ("measurement_observation_sample_seconds","Last measurement experiment qualified report seconds",None),
         ("native_schedule_target","Native schedule target","temperature"),
