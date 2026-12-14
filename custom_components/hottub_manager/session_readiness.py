@@ -11,12 +11,14 @@ from .tariff_windows import aware
 from .target_program import number,setpoint
 
 WINDOW_SECONDS=300
+CONTEXT_SECONDS=5400
 
 
 class SessionReadiness:
     def __init__(self):
         self.pending=None
         self.before=None
+        self.after=None
         self.completed=None
         self.last={"session_readiness_status":"not_assessed"}
 
@@ -35,14 +37,44 @@ class SessionReadiness:
         target=physical.get("spa_physical_target")
         return (now-timedelta(seconds=age),water,target if setpoint(target) else None)
 
+    def clear_pending(self):
+        self.pending=self.before=self.after=None
+
+    def observe(self,now,physical):
+        """Keep qualified passive reports for the pending booking only."""
+        if self.pending is None or not aware(now):
+            return
+        _,start,_=self.pending
+        now=now.astimezone(timezone.utc)
+        if now<start-timedelta(seconds=CONTEXT_SECONDS) or now>start+timedelta(seconds=WINDOW_SECONDS+10):
+            return
+        sample=self.sample(now,physical)
+        if sample is None:
+            return
+        offset=(sample[0]-start).total_seconds()
+        if -CONTEXT_SECONDS<=offset<=0:
+            if self.before is None or sample[0]>self.before[0]:
+                self.before=sample
+        elif 0<offset<=WINDOW_SECONDS:
+            if self.after is None or sample[0]<self.after[0]:
+                self.after=sample
+
     def finish(self,key,start,target,sample):
         self.completed=key
-        self.pending=self.before=None
+        before=self.before
+        self.clear_pending()
         self.last={"session_readiness_status":"no_qualified_sample",
                    "session_readiness_start":start,"session_readiness_target":target,
                    "session_readiness_water":None,"session_readiness_sample_at":None,
                    "session_readiness_setpoint":None,"session_readiness_offset_seconds":None,
-                   "session_readiness_shortfall":None}
+                   "session_readiness_shortfall":None,
+                   "session_readiness_prior_water":None,"session_readiness_prior_at":None,
+                   "session_readiness_prior_offset_seconds":None}
+        if before is not None and (start-before[0]).total_seconds()>WINDOW_SECONDS:
+            stamp,water,_=before
+            self.last.update(session_readiness_prior_water=water,
+                             session_readiness_prior_at=stamp,
+                             session_readiness_prior_offset_seconds=round((stamp-start).total_seconds(),1))
         if sample is not None:
             stamp,water,physical_target=sample
             offset=(stamp-start).total_seconds()
@@ -55,29 +87,27 @@ class SessionReadiness:
 
     def update(self,now,session,physical):
         if not aware(now) or not valid_booking(session):
-            self.pending=self.before=None
+            self.clear_pending()
             return self.last.copy()
         now=now.astimezone(timezone.utc)
         start=session.start.astimezone(timezone.utc)
         end=session.end.astimezone(timezone.utc)
         key=(session.id,start,session.target)
-        if now>=end or now<start-timedelta(seconds=WINDOW_SECONDS):
-            self.pending=self.before=None
+        if now>=end or now<start-timedelta(seconds=CONTEXT_SECONDS):
+            self.clear_pending()
             return self.last.copy()
         if key==self.completed:
+            self.clear_pending()
             return self.last.copy()
         if key!=self.pending:
+            self.clear_pending()
             self.pending=key
-            self.before=None
-        sample=self.sample(now,physical)
-        if sample is not None and 0<=(start-sample[0]).total_seconds()<=WINDOW_SECONDS:
-            if self.before is None or sample[0]>self.before[0]:
-                self.before=sample
+        self.observe(now,physical)
         if now>=start:
-            if self.before is not None:
+            if self.before is not None and (start-self.before[0]).total_seconds()<=WINDOW_SECONDS:
                 self.finish(key,start,session.target,self.before)
-            elif sample is not None and 0<(sample[0]-start).total_seconds()<=WINDOW_SECONDS:
-                self.finish(key,start,session.target,sample)
+            elif self.after is not None and self.after[0]<=now:
+                self.finish(key,start,session.target,self.after)
             elif now>=start+timedelta(seconds=WINDOW_SECONDS):
                 self.finish(key,start,session.target,None)
         return self.last.copy()
