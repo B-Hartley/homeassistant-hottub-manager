@@ -18,3 +18,15 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(chlorine_status(0,259200)["status"],"due")
         self.assertEqual(chlorine_status(0,100)["status"],"recorded")
         self.assertEqual(chlorine_status(200,100)["status"],"unknown")
+
+    def test_status_does_not_assume_legacy_ownership_or_fresh_water(self):
+        now=datetime(2026,12,14,9,tzinfo=timezone.utc)
+        data=dict(water=38,observed_at=now,spa_water_report_may_be_held=True)
+        message=status(State(),(),now,"Europe/London",data,available=True)
+        self.assertIn("planner status (not proof of physical control)",message)
+        self.assertIn("Reported water: 38.0°C",message)
+        self.assertIn("current temperature unverified",message)
+        self.assertNotIn("observation only",message)
+        stale=status(State(),(),now+timedelta(seconds=91),"Europe/London",data,available=True)
+        self.assertIn("Reported water: unavailable",stale)
+        self.assertNotIn("Water report may be retained",stale)

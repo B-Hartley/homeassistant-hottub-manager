@@ -1,6 +1,6 @@
 session_command:
   name: Session command
-  description: Change persistent advisory planning state (administrator only).
+  description: Change persistent planning state (administrator only). Native control uses the booked target; temporary Boost is not supported by native control. Planning commands do not themselves establish actuator authority.
   fields:
     entry_id:
       required: true

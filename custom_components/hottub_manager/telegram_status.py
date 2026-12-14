@@ -14,7 +14,9 @@ def status(state,recurring,now,zone,data,*,available=False):
            and 0<=stamp-observed.timestamp()<=90)
     water=data.get("water") if fresh else None
     water_text=f"{water:.1f}°C" if type(water) in (int,float) and isfinite(water) and 0<=water<=50 else "unavailable"
-    lines=["Hot Tub Manager (observation only)",f"Water: {water_text}"]
+    lines=["Hot Tub Manager — planner status (not proof of physical control)",f"Reported water: {water_text}"]
+    if water_text!="unavailable" and data.get("spa_water_report_may_be_held") is True:
+        lines.append("Water report may be retained; current temperature unverified.")
     if state.paused:
         lines.append("Schedule paused")
         return "\n".join(lines)

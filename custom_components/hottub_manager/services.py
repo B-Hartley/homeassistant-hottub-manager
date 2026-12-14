@@ -200,6 +200,7 @@ def register(hass):
         result["entry_id"]=entry.entry_id
         result["normal_target"]=source_config(entry)["normal_target"]
         result["minimum_target"]=source_config(entry)["finish_threshold"]
+        result["control_strategy"]=entry.options.get("control_strategy","optimized")
         from .telemetry import telemetry
         result["telemetry"]=telemetry(observer.data,observer.last_update_success,entry.options.get("currency","GBP"))
         from .ha_light_evidence import mapped_light_report
@@ -235,6 +236,8 @@ def register(hass):
             data["id"]="once:"+uuid.uuid4().hex
             data.setdefault("target",source_config(entry)["normal_target"])
         try:
+            if command=="boost" and entry.options.get("control_strategy","optimized")=="native":
+                raise ValueError("Temporary Boost is not supported by native control; it uses the booked temperature. Use the session controls instead.")
             booking_id=data.pop("booking_id",None)
             if command in ("edit_booking","cancel_booking","restore_booking"):
                 if not booking_id or len(booking_id)>128 or "schedule_revision" not in data:

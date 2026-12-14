@@ -210,3 +210,21 @@ class ServiceAuthorizationTests(unittest.IsolatedAsyncioTestCase):
         call.data={"entry_id":"manager","command":"execute_probe","token":"permit","confirm":True}
         await self.handlers["supervised_test"](call)
         owner.supervised_action.assert_awaited_once_with("admin","execute_probe",token="permit")
+
+    async def test_native_boost_rejected_before_planner_mutation(self):
+        observer=SimpleNamespace(session_command=AsyncMock(),
+            session_store=SimpleNamespace(state=SimpleNamespace(revision=2)))
+        entry=SimpleNamespace(domain="hottub_manager",state="loaded",runtime_data=observer,
+                              options={"control_strategy":"native"})
+        self.lookup.return_value=entry
+        self.hass.auth.async_get_user.return_value=SimpleNamespace(is_admin=True,is_active=True)
+        call=SimpleNamespace(context=SimpleNamespace(user_id="admin"),
+            data={"entry_id":"manager","command":"boost","revision":1,
+                  "booking_id":"current","schedule_revision":4})
+        with self.assertRaisesRegex(RuntimeError,"Temporary Boost is not supported by native control"):
+            await self.handlers["session_command"](call)
+        observer.session_command.assert_not_awaited()
+        entry.options={"control_strategy":"optimized"}
+        result=await self.handlers["session_command"](call)
+        self.assertEqual(result,{"revision":2})
+        observer.session_command.assert_awaited_once_with("boost",1,id="current",schedule_revision=4)

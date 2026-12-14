@@ -681,3 +681,33 @@ test("cooling anchor diagnostics distinguish reset from actual lost anchor",()=>
   assert.ok(texts.some(t=>t.includes("Cooling anchors lost since load: 1")&&t.includes("physical packet unavailable")));
   assert.equal(requests.length,0);
 });
+
+test("native boost is disabled even for an active booking and issues no request",()=>{
+  for(const overrides of [{control_strategy:"native"},{telemetry:{control_strategy:"native"}}]){
+    const {card,requests}=createCard({active_session:{id:"current"},...overrides});
+    assert.equal(button(card,"Boost").disabled,true);
+    button(card,"Boost").dispatch("click");
+    assert.equal(requests.length,0);
+    assert.equal(button(card,"Extend +15").disabled,false);
+    assert.ok(descendants(card.shadowRoot).some(n=>n.textContent.includes("Temporary Boost is not supported")));
+  }
+});
+
+test("native strategy exposes the planned start without claiming readiness",()=>{
+  const {card}=createCard({control_strategy:"native",telemetry:{available:true,
+    observed_at:new Date().toISOString(),native_schedule_start:"2026-12-14T13:59:00+00:00"}});
+  const texts=descendants(card.shadowRoot).map(n=>n.textContent);
+  assert.ok(texts.includes("Native planned heat start"));
+  assert.ok(texts.includes("Predicted ready"));
+});
+
+test("controller heading distinguishes recovery draining and grid pause",()=>{
+  for(const [state,enabled,label] of [
+    ["automatic_grid_paused",true,"Automatic control armed — grid pause"],
+    ["automatic_draining",false,"Controller draining — verify completion before restoring legacy control"],
+    ["recovery_required",false,"Controller recovery required — inspect journal and physical thermostat"],
+    ["automatic_releasing",true,"Automatic controller releasing to standby"]]){
+    const {card}=createCard({controller:{state,physical_commands_enabled:enabled}});
+    assert.ok(descendants(card.shadowRoot).some(n=>n.textContent===label),state);
+  }
+});
