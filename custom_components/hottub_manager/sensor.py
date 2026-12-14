@@ -116,6 +116,9 @@ async def async_setup_entry(hass, entry, async_add_entities):
         ("spa_last_flow_sample_age","Spa flow sample age",None),
         ("spa_passive_polls","Spa passive packet polls",None),
         ("cooling_estimate_status","Spa cooling estimate status",None),
+        ("cooling_last_reset_reason","Spa cooling last continuity reset",None),
+        ("cooling_last_anchor_loss_reason","Spa cooling last anchor loss reason",None),
+        ("cooling_anchor_loss_count","Spa cooling anchor losses",None),
         ("switch_candidate_start_count","Natural switching start candidates",None),
         ("switch_candidate_stop_count","Natural switching stop candidates",None),
         ("mode","Mode",None))])
