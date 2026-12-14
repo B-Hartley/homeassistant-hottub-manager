@@ -7,6 +7,7 @@ GRACE_SECONDS=120
 MESSAGES={
     "no_owner": "The reviewed legacy thermostat automations are disabled and Hot Tub Manager is not reporting active control. Check the physical thermostat and command journal before resuming or restoring the legacy controller.",
     "possible_conflict": "Hot Tub Manager reports active control, but a reviewed competing writer is enabled, running or unverified. Check the actual thermostat and both controllers before proceeding.",
+    "ownership_unverified": "Hot Tub Manager is not reporting active control and the reviewed legacy writer inventory is in a mixed, unavailable or unverified state. Check which controller is actually operating and inspect the physical thermostat and command journal before changing either controller.",
 }
 
 
@@ -27,7 +28,9 @@ def handover_issue(health,inventory):
         return "no_owner"
     if all(row.get("state")=="on" for row in automations):
         return "clear"
-    return "unverified"
+    # A valid reviewed inventory can be incomplete at runtime. Do not
+    # confuse uncertain ownership with a confirmed disabled writer.
+    return "ownership_unverified"
 
 
 class HandoverMonitor:

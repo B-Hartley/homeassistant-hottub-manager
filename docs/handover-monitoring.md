@@ -8,9 +8,26 @@ If the legacy system has an independent numeric helper containing the final requ
 
 Keep the old target calculation running only if its final physical thermostat writer is isolated. Review any other direct writers, physical-panel controls, dashboard actions, temperature-change gestures, and scripts before signing off the inventory. A template-only comparison cannot demonstrate heating readiness.
 
+## Isolate legacy temperature-change gestures and side effects
+
+Some legacy systems interpret a changed climate setpoint as a manual "use now" or "finished" gesture. Native scheduling also changes the setpoint, so these automations may mistake a native transition for a human action. They can also alter the supposedly independent legacy comparison or flash lights during a supervised test.
+
+Review every climate-triggered automation, not just the direct setpoint writer. For a legacy-only gesture automation, add a condition that its legacy thermostat writer is enabled. For example, using a placeholder entity ID:
+
+```yaml
+conditions:
+  - condition: state
+    entity_id: automation.legacy_spa_thermostat_writer
+    state: "on"
+```
+
+Append this to existing conditions, rather than replacing them. A legacy rollover with separate time/bedtime triggers can retain those independent triggers for the read-only benchmark, but guard its climate-triggered branch and suppress any unwanted lighting actions during Manager ownership. A helper calculation can remain enabled as long as its physical writer and indirect physical actions are isolated. Test both legacy mode and the supervised handover; do not silently change live automations or rely on this condition as an actuator lock.
+
+The comparison is a counterfactual only to the extent that its schedule inputs remain independent and comparable. Use native session controls once Manager owns the thermostat. Restore the legacy schedule/boost inputs and gesture behaviour intentionally if rolling back.
+
 ## Alert when neither controller is in charge
 
-From dev.53, the control-health sensor also checks the reviewed writer inventory and publishes a local persistent notification after a sustained two-minute loss-of-control indication or possible writer conflict. A normal grid pause is not a loss of control. It does not monitor an unreviewed inventory, and unverified evidence does not clear a warning. This built-in monitor is best effort and requires the integration and its polling sensor to be functioning. The independent automation below remains useful if the integration itself is unavailable, and can be extended to send a phone notification.
+From dev.53, the control-health sensor also checks the reviewed writer inventory and publishes a local persistent notification after a sustained two-minute loss-of-control indication or possible writer conflict. A reviewed inventory with mixed, unavailable or unverified legacy writer states while Manager is inactive also raises a distinct uncertain-ownership warning; this does not assert that both controllers are off. A normal grid pause is not a loss of control. It does not monitor an unreviewed inventory, and unverified evidence does not clear a warning. This built-in monitor is best effort and requires the integration and its polling sensor to be functioning. The independent automation below remains useful if the integration itself is unavailable, and can be extended to send a phone notification.
 
 Before suspension of the old writer, configure a Home Assistant notification using the Manager's read-only control-health sensor. The following example is intentionally manual and uses placeholder entity IDs: replace them with the actual old thermostat-writing automation and control-health sensor. For multiple legacy writers adapt the condition to the reviewed inventory. Do not enable this until the entity mapping and notification destination are checked.
 
@@ -21,9 +38,12 @@ triggers:
   - trigger: template
     id: attention
     value_template: >-
-      {{ is_state('automation.legacy_spa_thermostat_writer', 'off')
-         and states('sensor.hot_tub_manager_control_health')
-             not in ['active', 'grid_paused', 'releasing', 'draining'] }}
+      {% set health = states('sensor.hot_tub_manager_control_health') %}
+      {% set active = health in ['active', 'grid_paused', 'releasing'] %}
+      {% set writer = states('automation.legacy_spa_thermostat_writer') %}
+      {% set idle = writer == 'off' and
+         state_attr('automation.legacy_spa_thermostat_writer', 'current') == 0 %}
+      {{ (active and not idle) or (not active and writer != 'on') }}
     for:
       minutes: 2
   - trigger: time_pattern
@@ -35,13 +55,18 @@ triggers:
       - automation.legacy_spa_thermostat_writer
       - sensor.hot_tub_manager_control_health
 actions:
+  - variables:
+      health: "{{ states('sensor.hot_tub_manager_control_health') }}"
+      active: "{{ health in ['active', 'grid_paused', 'releasing'] }}"
+      writer: "{{ states('automation.legacy_spa_thermostat_writer') }}"
+      idle: >-
+        {{ writer == 'off' and
+           state_attr('automation.legacy_spa_thermostat_writer', 'current') == 0 }}
   - choose:
       - conditions:
           - condition: template
             value_template: >-
-              {{ is_state('automation.legacy_spa_thermostat_writer', 'off')
-                 and states('sensor.hot_tub_manager_control_health')
-                     not in ['active', 'grid_paused', 'releasing', 'draining'] }}
+              {{ (active and not idle) or (not active and writer != 'on') }}
           - condition: template
             value_template: "{{ trigger.id in ['attention', 'check'] }}"
         sequence:
@@ -50,16 +75,22 @@ actions:
               notification_id: spa_controller_attention
               title: Hot tub controller needs attention
               message: >-
-                The legacy thermostat writer is disabled and the Manager is
-                not reporting active control or an expected transition.
-                Check the actual thermostat and command journal before
-                resuming or restoring the legacy writer.
+                {% if active %}
+                  Manager reports active control but the legacy writer
+                  is not confirmed disabled and idle.
+                {% elif idle %}
+                  The legacy writer is disabled and the Manager is not
+                  reporting active control.
+                {% else %}
+                  The Manager is not reporting active control and the
+                  legacy writer state is unverified.
+                {% endif %}
+                Check the physical thermostat and command journal before
+                changing either controller.
       - conditions:
           - condition: template
             value_template: >-
-              {{ is_state('automation.legacy_spa_thermostat_writer', 'on')
-                 or states('sensor.hot_tub_manager_control_health')
-                     in ['active', 'grid_paused', 'releasing', 'draining'] }}
+              {{ (active and idle) or (not active and writer == 'on') }}
         sequence:
           - action: persistent_notification.dismiss
             data:
@@ -68,7 +99,7 @@ mode: queued
 max: 3
 ```
 
-This creates or updates one persistent HA notification (not a phone push). Optionally use a locally approved notification service on the attention transition; avoid repeated push notifications from the periodic check. The periodic check covers restart or a missed transition; it may notify during a lengthy supervised handover. A missing Manager health sensor is treated as needing attention if the legacy writer is disabled. The alert is not a proof of physical control; an active controller can still encounter faults. An unavailable legacy writer is not treated as verified enabled or disabled. Check separately that the writer is available.
+This creates or updates one persistent HA notification (not a phone push). Optionally use a locally approved notification service on the attention transition; avoid repeated push notifications from the periodic check. The periodic check covers restart or a missed transition and may notify sooner than the two-minute template trigger, including during a lengthy supervised handover. The example also warns on potential writer conflict and unverified legacy ownership, including if the Manager sensor is unavailable. Prolonged draining is not treated as active control. The alert is not proof of physical control. An unavailable legacy writer is not treated as verified enabled or disabled. This example assumes one reviewed direct writer; adapt it for a larger inventory and test with your actual entity IDs before relying on it.
 
 ## Rollback
 
