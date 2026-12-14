@@ -83,8 +83,8 @@ class Actuator:
         async with self.lock:
             if not decision.may_write or decision.target is None:
                 return Result("observation_or_inhibited")
-            if type(reassert) is not bool or (reassert and (decision.reason!="measurement_probe"
-                    or expected_before!=decision.target or require_native is not True)):
+            if (type(reassert) is not bool or reassert!=(decision.reason=="measurement_probe")
+                    or (reassert and (expected_before!=decision.target or require_native is not True))):
                 return Result("invalid_probe")
             if self.faulted:
                 return Result("fault_latched")
