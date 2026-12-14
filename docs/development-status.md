@@ -200,3 +200,7 @@ Packages PR #81 cooling reset and anchor-loss diagnostics. Finalize the readines
 ## Uncertain handover ownership warning
 
 When the Manager does not report active control and the explicitly reviewed legacy writer inventory is mixed, unavailable or not confirmed idle, issue a distinct debounced uncertain-ownership notification. Preserve warnings while inventory review itself is unavailable; never claim an unavailable legacy writer is disabled. Align the independent notification example with conflict and unknown-state checks and document isolation of legacy temperature-change gestures from native transitions. No thermostat, automation or authority changes.
+
+## dev.61 explicit reacceptance from the last acknowledged setpoint
+
+The existing `resume_local` action can reuse the saved native review without a new test or a manual change to 28°C when fresh physical and HA evidence match the exact last journal acknowledgement. An elevated baseline must match the current native booking target or be due to return to standby. Unresolved operations, changed sources/configuration, unknown evidence, conflicting writers and manual overrides remain blockers. The existing status code remains compatible, with a reason field identifying the failed check. No unattended restart or automatic adoption of an unrelated physical setpoint.
