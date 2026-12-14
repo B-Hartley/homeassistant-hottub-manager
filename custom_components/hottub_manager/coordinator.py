@@ -194,7 +194,10 @@ class Observer(DataUpdateCoordinator):
                 if self._passive_model_episodes is not self.calibration.episodes:
                     self._passive_model=self.calibration.model()
                     self._passive_model_episodes=self.calibration.episodes
-                self._water_evidence(frame,physical,packet_now,signals,ambient,self._passive_model)
+                cooling=self._water_evidence(frame,physical,packet_now,signals,ambient,self._passive_model)
+                physical["spa_water_report_may_be_held"]=(cooling["spa_water_report_may_be_held"]
+                    or physical["spa_sampling_uncertain"])
+                self.session_readiness.observe(dt_util.now(),physical)
                 self._passive_polls+=1
         except Exception:
             # Optional read-only sampling must not interrupt the main observer.
