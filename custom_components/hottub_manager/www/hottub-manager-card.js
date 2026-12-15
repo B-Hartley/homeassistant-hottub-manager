@@ -1,5 +1,5 @@
 /* Hot Tub Manager advisory Lovelace card. No physical thermostat calls. */
-const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.62";
+const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.63";
 class HotTubManagerCard extends HTMLElement {
   constructor() {
     super();
@@ -298,7 +298,7 @@ class HotTubManagerCard extends HTMLElement {
     if(Number.isFinite(t.estimated_water))metric("Estimated water",fmt(t.estimated_water," °C"));
     metric("Current setpoint",fmt(t.requested," °C"));
     metric("Next target",fmt(t.next_target," °C"));
-    metric("Next session",stamp(p.next_session?.start||t.next_session));
+    if(!p.next_session?.start)metric("Next session",stamp(t.next_session));
 
     metric("Predicted ready",stamp(t.estimated_ready));
     metric("Heating status",t.heating===true?"Heating":t.heating===false?"Not heating":"Unknown");
