@@ -712,3 +712,22 @@ test("change next session prefills actual time and sends only the exact occurren
   assert.equal(data.target,undefined);
   assert.equal(data.minutes,undefined);
 });
+
+test("compact daily card offers next session and use now without detailed planning controls",()=>{
+  const next={id:"2030-06-12:2:0",start:"2030-06-12T06:00:00+01:00",end:"2030-06-12T06:30:00+01:00",target:38.5,movable:true};
+  const {card,requests}=createCard({next_session:next});
+  card.config={...card.config,compact:true,planner_path:"/hot-tub-manager/planner"};
+  card.render();
+  assert.ok(button(card,"Change next session"));
+  assert.ok(button(card,"Use now"));
+  assert.ok(!button(card,"Ready by"));
+  assert.ok(!button(card,"Skip next"));
+  const nodes=descendants(card.shadowRoot);
+  assert.ok(nodes.some(n=>n.tagName==="a"&&n.href==="/hot-tub-manager/planner"));
+  assert.ok(!nodes.some(n=>n.textContent==="Controller commissioning (read-only)"));
+  button(card,"Use now").dispatch("click");
+  const data=requests.find(r=>r.service==="session_command").service_data;
+  assert.equal(data.command,"use_now");
+  assert.equal(data.target,38.5);
+  assert.equal(data.minutes,30);
+});
