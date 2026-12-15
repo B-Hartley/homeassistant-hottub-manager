@@ -155,6 +155,28 @@ class HotTubManagerCard extends HTMLElement {
     dialog.addEventListener("cancel",e=>{e.preventDefault();close();});
     dialog.showModal();
   }
+  editNextSession(next){
+    if(this.busy||this.editing||this.plan.paused||next.movable!==true)return;
+    this.editing=true;
+    const revision=this.plan.session_revision,schedule_revision=this.plan.schedule_revision;
+    const dialog=this.node("dialog",null,this.shadowRoot);
+    this.node("h3","Change next session",dialog);
+    this.node("small","Only this session changes. The weekly timetable, temperature and duration stay the same.",dialog,"muted");
+    const label=this.node("label","Ready by ("+this.plan.timezone+")",dialog,"field");
+    const start=this.node("input",null,label);
+    start.type="datetime-local";start.value=next.start.slice(0,16);start.required=true;
+    const error=this.node("p","",dialog,"error");
+    const actions=this.node("div",null,dialog,"actions");
+    const close=()=>{dialog.close();dialog.remove();this.editing=false;};
+    this.button("Save time",actions,()=>{
+      if(!start.value||!start.checkValidity()){error.textContent="Choose a future date and time";return;}
+      const args={booking_id:next.id,revision,schedule_revision,local_start:start.value};
+      close();this.command("move_next",args);
+    });
+    this.button("Cancel",actions,close);
+    dialog.addEventListener("cancel",e=>{e.preventDefault();close();});
+    dialog.showModal();
+  }
   editBooking(extra){
     if(this.busy||this.editing||this.plan.paused||extra.editable!==true)return;
     this.editing=true;
@@ -252,7 +274,8 @@ class HotTubManagerCard extends HTMLElement {
     const card=this.node("ha-card",null,r);
     this.node("h2",this.config.title||"Hot Tub Manager",card);
     const activeControl=this.plan?.controller?.physical_commands_enabled===true;
-    this.node("div",activeControl?"Automatic acceptance — each command requires current evidence":"Observation mode — no automatic physical control",card,"muted");
+    const retained=this.plan?.controller?.automatic_controller?.armed===true;
+    this.node("div",activeControl?"Automatic acceptance — each command requires current evidence":retained?"Automatic enabled — temporarily waiting":"Observation mode — no automatic physical control",card,"muted");
     if(this.error)this.node("p",this.error,card,"error").setAttribute("role","alert");
     if(!this.plan){this.button(this.busy?"Loading…":"Load planner",card,()=>this.refresh());return;}
     const p=this.plan;
@@ -275,10 +298,22 @@ class HotTubManagerCard extends HTMLElement {
     if(Number.isFinite(t.estimated_water))metric("Estimated water",fmt(t.estimated_water," °C"));
     metric("Current setpoint",fmt(t.requested," °C"));
     metric("Next target",fmt(t.next_target," °C"));
-    metric("Next session",stamp(t.next_session));
+    metric("Next session",stamp(p.next_session?.start||t.next_session));
 
     metric("Predicted ready",stamp(t.estimated_ready));
     metric("Heating status",t.heating===true?"Heating":t.heating===false?"Not heating":"Unknown");
+    const next=p.next_session;
+    if(next&&typeof next.start==="string"&&typeof next.end==="string"){
+      const nextBox=this.node("div",null,card,"metric");
+      this.node("small","Next hot tub · "+(next.rescheduled===true?"one-off time change":"scheduled"),nextBox,"muted");
+      this.node("strong",stamp(next.start)+" – "+next.end.slice(11,16)+" · "+fmt(next.target," °C"),nextBox);
+      this.button("Change next session",nextBox,()=>this.editNextSession(next),p.paused||next.movable!==true);
+    }
+    const hold=p.controller?.automatic_demand;
+    if(hold?.manual_hold===true&&p.controller?.automatic_controller?.armed===true){
+      const remaining=Number.isFinite(hold.manual_hold_remaining_seconds)?Math.ceil(hold.manual_hold_remaining_seconds/60):null;
+      this.node("p","Manual adjustment: "+fmt(hold.external_target," °C")+" · "+(remaining===null?"30-minute hold":remaining>0?remaining+" min until automatic plan resumes":"Waiting for a safe current plan"),card,"muted");
+    }
     const versions=this.node("div",null,card);
     this.node("small","Integration: "+(t.integration_version||"Unknown")+" · Dashboard JS: "+HOTTUB_MANAGER_CARD_VERSION,versions,"muted");
     this.node("small",!t.expected_card_version?"Integration version not reported":t.expected_card_version===HOTTUB_MANAGER_CARD_VERSION?"Versions match":"Dashboard version mismatch — expected "+t.expected_card_version,versions);
@@ -464,9 +499,9 @@ class HotTubManagerCard extends HTMLElement {
         }else if(demand.review_required===true){
           this.node("small","Control stopped with a previous heating target recorded. Check the current thermostat before resuming.",section,"error");
         }else if(demand.manual_hold===true&&automatic?.armed===true){
-          this.node("small","Manual turn-down to "+fmt(demand.external_target," °C")+". Automatic schedule remains enabled; waiting for the next eligible booking.",section,"muted");
+          this.node("small","Manual adjustment to "+fmt(demand.external_target," °C")+". Automatic schedule remains enabled; the current plan resumes after a 30-minute hold when checks pass.",section,"muted");
         }else if(demand.state==="external_override"){
-          this.node("small","A different thermostat target was observed: "+fmt(demand.external_target," °C")+". Automatic ownership was released.",section,"muted");
+          this.node("small",automatic?.armed===true?"Current target matches the plan without a new command acknowledgement.":"A different thermostat target was observed: "+fmt(demand.external_target," °C")+". Automatic ownership was released.",section,"muted");
         }
         if(demand.observation_deferred===true)this.node("small","Waiting for the current planning update; no command is being sent.",section,"muted");
       }
@@ -588,12 +623,12 @@ class HotTubManagerCard extends HTMLElement {
       const tr=this.node("tr",null,body);this.node("th",new Intl.DateTimeFormat(undefined,{timeZone:"UTC",weekday:"short",day:"numeric",month:"short"}).format(new Date(day.date+"T12:00:00Z")),tr);
       for(const slot of day.slots){
         const cell=this.node("td",null,tr,"slot");
-        const tick=this.node("input",null,cell);tick.type="checkbox";tick.checked=slot.enabled&&!slot.cancelled;tick.disabled=this.busy||slot.cancelled;tick.setAttribute("aria-label",day.date+" "+(slot.index?"evening":"morning")+" enabled");
+        const tick=this.node("input",null,cell);tick.type="checkbox";tick.checked=slot.enabled&&!slot.cancelled;tick.disabled=this.busy||slot.cancelled||slot.rescheduled===true;tick.setAttribute("aria-label",day.date+" "+(slot.index?"evening":"morning")+" enabled");
         tick.addEventListener("change",()=>this.saveSlot("date",day.date,slot.index,{enabled:tick.checked},p.schedule_revision));
-        this.node("div",slot.start+" – "+slot.end,cell);
-        this.node("small",slot.target+" °C"+(slot.cancelled?" · Cancelled":!slot.enabled?" · Off":slot.overridden?" · Date override":""),cell,"muted");
-        if(slot.effective_end)this.node("small","Ends "+slot.effective_end.slice(11,16),cell,"muted");
-        this.button("Edit date",cell,()=>this.editSlot(slot,day.date,"date"));
+        this.node("div",slot.rescheduled===true&&slot.effective_start&&slot.effective_end?"Moved to "+stamp(slot.effective_start)+" – "+slot.effective_end.slice(11,16):slot.start+" – "+slot.end,cell);
+        this.node("small",slot.target+" °C"+(slot.cancelled?" · Cancelled":slot.rescheduled?" · One-off time change":!slot.enabled?" · Off":slot.overridden?" · Date override":""),cell,"muted");
+        if(slot.effective_end&&!slot.rescheduled)this.node("small","Ends "+slot.effective_end.slice(11,16),cell,"muted");
+        this.button("Edit date",cell,()=>this.editSlot(slot,day.date,"date"),slot.rescheduled===true);
         if(slot.can_restore===true)this.button("Restore booking",cell,()=>this.command("restore_booking",{booking_id:slot.id,schedule_revision:p.schedule_revision,revision:p.session_revision}),p.paused);
       }
       for(const extra of day.extra){
