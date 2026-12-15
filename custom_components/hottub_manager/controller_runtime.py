@@ -564,6 +564,39 @@ class ControllerRuntime:
                 self._revoke_automatic()
                 return False
 
+    def _standby_pause_current(self,generation):
+        """Only retain a reviewed, same-source, acknowledged standby epoch."""
+        record=self.acknowledged_demand
+        return (self.strategy=="native" and not self.closed
+                and generation==self.generation and self.automatic_epoch is not None
+                and self.automatic_actor is not None and self.gate.actor==self.automatic_actor
+                and self.automatic_baseline==28 and self.demand_state=="standby"
+                and record is not None and record.target==28
+                and record.source==self._source_identity()
+                and self.release_evidence is not None and self.release_current is not None
+                and not self.supervised.actuator.faulted)
+
+    async def _standby_source_paused(self,generation,actual=None):
+        """Retain intent, not write permission, while standby packets are lost.
+
+        Never adopt a changed target, a replacement source, an uncertain
+        command, or an elevated heating demand. All normal authorization and
+        program checks must pass again before a later cycle can write.
+        """
+        if not self._standby_pause_current(generation) or await self.journal.pending():
+            return False
+        if actual is None:
+            actual=await asyncio.wait_for(self.transport.read(),15)
+        if actual.available is not False and actual.fresh is not False:
+            return False
+        record=self.acknowledged_demand
+        actor=self.automatic_actor
+        evidence=await self.release_evidence(actor)
+        return (isinstance(evidence,ReleaseEvidence) and evidence.permits(record.source)
+                and not await self.journal.pending()
+                and self._standby_pause_current(generation)
+                and self.release_current(actor,record.source) is True)
+
     async def run_automatic(self,*,expected_epoch=None):
         """Apply at most one current target with the shared actuator.
 
@@ -579,7 +612,10 @@ class ControllerRuntime:
             generation=self.generation
             owned=self.acknowledged_demand
             try:
-                if not await self.gate.permits():
+                retain=self._standby_pause_current(generation)
+                if not await self.gate.permits(retain_on_failure=retain):
+                    if retain and await self._standby_source_paused(generation):
+                        return Result("source_paused")
                     return await self._stop_automatic(Result("authorization_changed"),generation)
                 if not self._automatic_authority_current():
                     return await self._pause_or_stop(Result("authorization_changed"),generation)
@@ -590,6 +626,8 @@ class ControllerRuntime:
                     return Result("awaiting_observation")
                 actual=await asyncio.wait_for(self.transport.read(),15)
                 if not valid(actual,baseline) or actual.native_mode!="ready":
+                    if await self._standby_source_paused(generation,actual):
+                        return Result("source_paused")
                     self._revoke_automatic()
                     return Result("automatic_source_unverified")
                 if actual.target!=baseline:
