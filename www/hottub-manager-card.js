@@ -1,5 +1,5 @@
 /* Hot Tub Manager advisory Lovelace card. No physical thermostat calls. */
-const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.61";
+const HOTTUB_MANAGER_CARD_VERSION = "0.1.0-dev.62";
 class HotTubManagerCard extends HTMLElement {
   constructor() {
     super();
@@ -290,7 +290,7 @@ class HotTubManagerCard extends HTMLElement {
     metric("Tariff source",t.rate_source==="native_repeating_projected"?"Octopus (tomorrow projected)":t.rate_source==="native"?"Octopus":t.rate_source==="not_configured"?"Configured rates":t.rate_source||"Configured rates");
     metric("Overnight rate",rate(t.cheap_rate));
     metric("Standard rate",rate(t.standard_rate));
-    metric("Activity",t.activity||"Unknown");
+    metric("Activity",t.activity==="probable_occupied"?"Probable usage":t.activity==="finish_unconfirmed"?"Closure unconfirmed":t.activity||"Unknown");
     metric("Lid",t.lid||"Unknown");
     if(!fresh)this.node("p","Telemetry unavailable or older than two minutes.",card,"muted");
     else {
@@ -387,6 +387,7 @@ class HotTubManagerCard extends HTMLElement {
       this.node("small","Shadow reason: "+(t.shadow_reason||"Unknown"),diagnostics,"muted");
       this.node("small","Target program: "+(t.target_program_status||"Unavailable")+" (not authorization)",diagnostics,"muted");
       this.node("small","Usage: "+(t.usage_advice||"Unknown")+" · "+(t.observed_minutes??"—")+" minutes",diagnostics);
+      if(t.usage_confidence) this.node("small","Usage evidence: "+t.usage_confidence+" · raw lid "+(t.raw_lid||"unknown")+(t.usage_support?" · "+t.usage_support:""),diagnostics);
       if(t.lid_warning==="check_lid")this.node("p","Check hot tub lid — left open after use",card,"error");
       this.node("small","Last 30 days: "+(t.usage_count??"—")+" observed sessions · "+(t.usage_total_minutes??"—")+" minutes",diagnostics);
       this.node("small","Spa communication: "+(t.spa_status||"Unknown")+" · packet age "+fmt(t.spa_packet_age,"s"),diagnostics);
