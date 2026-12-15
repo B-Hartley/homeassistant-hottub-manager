@@ -457,6 +457,7 @@ class DemandReleaseTests(unittest.IsolatedAsyncioTestCase):
 
     async def _native_standby_armed(self):
         self.runtime.strategy="native"
+        self.transport.target=28.5
         permit=await self.runtime.prepare("admin",28)
         self.assertEqual((await self.runtime.execute("admin",permit.token)).status,"acknowledged")
         self.program=replace(self.program,before=28,target=28,reason="standby",strategy="native")
