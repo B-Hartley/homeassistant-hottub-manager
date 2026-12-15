@@ -687,8 +687,28 @@ test("cooling anchor diagnostics distinguish reset from actual lost anchor",()=>
      automatic_controller:{enabled:true,armed:true,running:true,last_cycle:"manual_hold"},
      automatic_demand:{state:"external_override",last_acknowledged_target:28,external_target:26.5,manual_hold:true}}});
    const texts=descendants(card.shadowRoot).map(n=>n.textContent);
-   assert.ok(texts.some(t=>t.includes("Manual turn-down to 26.5 °C")));
+   assert.ok(texts.some(t=>t.includes("Manual adjustment to 26.5 °C")));
    assert.ok(texts.some(t=>t.includes("schedule remains enabled")));
    assert.ok(!texts.some(t=>t.includes("Automatic ownership was released")));
    assert.equal(requests.length,0);
  });
+
+test("change next session prefills actual time and sends only the exact occurrence and revisions",()=>{
+  const next={id:"2030-06-12:2:0",start:"2030-06-12T06:00:00+01:00",end:"2030-06-12T06:30:00+01:00",target:38.5,movable:true};
+  const {card,requests}=createCard({next_session:next,session_revision:7,schedule_revision:9});
+  button(card,"Change next session").dispatch("click");
+  const dialog=descendants(card.shadowRoot).find(n=>n.tagName==="dialog");
+  assert.ok(dialog.open);
+  const time=descendants(dialog).find(n=>n.type==="datetime-local");
+  assert.equal(time.value,"2030-06-12T06:00");
+  time.value="2030-06-12T07:15";
+  button(card,"Save time").dispatch("click");
+  const data=requests.find(r=>r.service==="session_command").service_data;
+  assert.equal(data.command,"move_next");
+  assert.equal(data.booking_id,next.id);
+  assert.equal(data.local_start,"2030-06-12T07:15");
+  assert.equal(data.revision,7);
+  assert.equal(data.schedule_revision,9);
+  assert.equal(data.target,undefined);
+  assert.equal(data.minutes,undefined);
+});
