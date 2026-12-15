@@ -112,10 +112,11 @@ class ControllerOwner:
             last_cycle=getattr(getattr(self.automatic_driver,"last_result",None),"status",None)
             state=("recovery_required" if faulted or (pending and not running)
                    else "automatic_releasing" if releasing else "automatic_grid_paused" if armed and last_cycle=="grid_paused"
+                   else "automatic_source_paused" if armed and last_cycle=="source_paused"
                    else "automatic_armed" if armed
                    else "automatic_draining" if running else "disarmed")
             return {"state":state,
-                    "physical_commands_enabled":bool(armed or releasing),
+                    "physical_commands_enabled":bool((armed and last_cycle!="source_paused") or releasing),
                     "last_acknowledged_command":acknowledged,
                     "automatic_demand":demand,
                     "automatic_controller":{"running":running,"armed":bool(armed),
