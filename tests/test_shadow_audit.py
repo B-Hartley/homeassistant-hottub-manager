@@ -44,3 +44,12 @@ class AuditTests(unittest.TestCase):
         a.observe(120,Shadow(35,"match","match"),p)
         self.assertEqual(a.summary(120)["shadow_withheld_reasons"],{"grid_evidence_unknown":1.0,"physical_readback_unverified":0.5})
         self.assertEqual(a.summary(86520)["shadow_withheld_reasons"],{})
+
+    def test_only_valid_nonoverlapping_intervals_survive_reload(self):
+        audit = ShadowAudit()
+        row = dict(end=100, seconds=30, comparison="match", reason="ok", difference=0)
+        audit.restore([None, dict(row, seconds=True), dict(row, comparison="invalid"),
+                       dict(row, difference=99), row, dict(row, end=105)], 110)
+        self.assertEqual(audit.export(), [row])
+        audit.observe(86500, Shadow(35, "match", "match"), {"spa_physical_target": 35})
+        self.assertEqual(audit.export(), [])

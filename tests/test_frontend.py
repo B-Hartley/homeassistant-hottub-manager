@@ -118,3 +118,23 @@ class FrontendTests(unittest.IsolatedAsyncioTestCase):
         f.register_dashboard(None, lovelace)
         f.register_dashboard(None, lovelace)
         self.panel.async_register_built_in_panel.assert_called_once()
+
+    async def test_deferred_resources_load_once_and_fail_independently(self):
+        from unittest.mock import Mock
+
+        f = self.frontend
+        for available in (True, False):
+            resources = SimpleNamespace(loaded=False, async_load=AsyncMock(), async_items=lambda: [],
+                                        async_create_item=AsyncMock(side_effect=OSError("storage")))
+            hass = SimpleNamespace(data={}, state="starting", bus=SimpleNamespace(async_listen_once=Mock()),
+                                   http=SimpleNamespace(async_register_static_paths=AsyncMock()))
+            if available:
+                hass.data["lovelace"] = SimpleNamespace(resources=resources, dashboards={})
+            await f.async_setup_frontend(hass)
+            await f.async_setup_frontend(hass)
+            hass.bus.async_listen_once.assert_called_once()
+            resources.async_load.assert_not_awaited()
+            with self.assertLogs(f.__name__, level="WARNING"):
+                await hass.bus.async_listen_once.call_args.args[1](None)
+            self.assertEqual(resources.loaded, available)
+            self.assertEqual(resources.async_load.await_count, int(available))

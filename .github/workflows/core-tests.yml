@@ -39,7 +39,4 @@ jobs:
           cache: pip
           cache-dependency-path: tests/ha/requirements.txt
       - run: python -m pip install -r tests/ha/requirements.txt
-      - run: >-
-          python -m pytest --asyncio-mode=auto tests/ha
-          --cov=custom_components.hottub_manager.config_flow
-          --cov-branch --cov-report=term-missing --cov-fail-under=100
+      - run: bash scripts/check_coverage.sh

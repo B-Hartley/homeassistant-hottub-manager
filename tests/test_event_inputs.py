@@ -73,3 +73,24 @@ class EventTests(unittest.TestCase):
         for margin in (-1,61,True,2.5):
             with self.assertRaises(ValueError):
                 control_events((),margin)
+
+    def test_invalid_or_missing_event_never_qualifies(self):
+        from unittest.mock import patch
+
+        self.assertEqual(read_events({}, self.options, self.now).status, "unavailable")
+        for obj, changes in (
+            (self.attrs, {"events": [self.row] * 101}),
+            (self.row, {"confirmed": 1}),
+            (self.row, {"end": self.row["start"]}),
+            (self.row, {"start": self.now.replace(tzinfo=None)}),
+        ):
+            with self.subTest(fields=list(changes)), patch.dict(obj, changes):
+                self.assertEqual(self.read().status, "invalid")
+
+    def test_invalid_tariff_and_overlays(self):
+        with self.assertRaises(ValueError):
+            tariff_at(self.now, -.1, .2, [])
+        with self.assertRaises(ValueError):
+            Event(self.now, self.now, "down")
+        with self.assertRaises(ValueError):
+            Event(self.now, self.now+timedelta(hours=1), "up", True, -1)

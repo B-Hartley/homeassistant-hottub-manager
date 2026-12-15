@@ -52,3 +52,30 @@ class EditTests(unittest.TestCase):
         for target in (38.2,True,float("nan"),"39"):
             with self.subTest(target=target),self.assertRaises(ValueError):
                 self.edit("week",0,1,{"target":target})
+
+    def test_reject_noncanonical_or_ambiguous_edits(self):
+        for args in (("week", 0, True, {}), ("week", 7, 0, {}),
+                     ("date", "20261207", 0, {}), ("date", "2026-12-07", 0, {}),
+                     ("all", 0, 0, {})):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                self.edit(*args)
+        with self.assertRaises(ValueError):
+            prune_overrides(self.s, datetime(2026, 1, 1), "UTC")
+
+    def test_week_boundary_and_duration(self):
+        from dataclasses import replace
+        from datetime import time
+        from custom_components.hottub_manager.schedule import default_week, validate_week, materialize
+
+        slots = list(default_week(38))
+        with self.assertRaises(ValueError):
+            validate_week(slots[:-1], 35, 40)
+        with self.assertRaises(ValueError):
+            materialize(slots, date(2026, 1, 1), 15, "UTC")
+        for changes in ({"enabled": 1}, {"target": 41}, {"end": slots[0].start}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                validate_week([replace(slots[0], **changes), *slots[1:]], 35, 40)
+        slots[0] = replace(slots[0], enabled=True, start=time(0), end=time(1))
+        slots[-1] = replace(slots[-1], enabled=True, start=time(23), end=time(1), end_day_offset=1)
+        with self.assertRaisesRegex(ValueError, "Sunday/Monday"):
+            validate_week(slots, 35, 40)

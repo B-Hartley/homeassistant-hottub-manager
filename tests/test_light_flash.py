@@ -351,3 +351,43 @@ class HATransportRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.runner.run(self.request),"pre_transmission_rejected")
         self.assertEqual(self.calls,[])
         self.assertFalse(await self.journal.pending())
+
+    async def test_late_replacement_or_changed_light_blocks_delivery(self):
+        await self.transport.read()
+        self.hass.states["light.spa"].state = "on"
+        with self.assertRaises(PreTransmissionRejected):
+            await self.transport.send(True)
+        self.hass.states["light.spa"].state = "off"
+        self.client = None
+        with self.assertRaises(PreTransmissionRejected):
+            await self.transport.send(True)
+        self.assertFalse(self.calls)
+
+    def test_reject_invalid_mapping_or_unrecognised_channel(self):
+        self.light.unique_id = "unknown"
+        for entity in ("switch.spa", "light.spa"):
+            with self.subTest(entity=entity), self.assertRaises(ValueError):
+                create_light_transport(self.hass, self.registry, "climate.spa", entity,
+                                       self.frames, lambda: self.now, object())
+
+    async def test_wrong_review_keeps_pending_intent(self):
+        await self.journal.begin(self.request, self.now)
+        with self.assertRaises(ValueError):
+            await self.journal.begin(self.request, self.now)
+        with self.assertRaises(ValueError):
+            await self.journal.complete("different", "not_sent")
+        with self.assertRaises(ValueError):
+            await self.journal.resolve_reviewed(self.request.event_id, "other", "admin", False, self.now)
+        self.assertTrue(await self.journal.pending())
+        self.assertFalse(self.calls)
+
+    async def test_corrupt_or_full_journal_cannot_authorize_flash(self):
+        from custom_components.hottub_manager.light_journal import MAX_RECEIPTS
+
+        for raw in ({}, {"pending": None, "receipts": {}, "last_review": {"observed": True}}):
+            with self.assertRaises(ValueError):
+                decode(raw)
+        self.store.raw = {"pending": None, "receipts": {str(i): self.now for i in range(MAX_RECEIPTS)}}
+        with self.assertRaisesRegex(ValueError, "capacity"):
+            await self.journal.begin(self.request, self.now)
+        self.assertFalse(self.calls)

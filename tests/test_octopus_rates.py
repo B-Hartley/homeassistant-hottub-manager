@@ -26,3 +26,24 @@ class OctopusTests(unittest.TestCase):
         self.assertEqual(read_octopus(self.states,self.options,self.now)[1],"native_unavailable")
     def test_unconfigured(self):
         self.assertEqual(read_octopus({}, {},self.now),((),"not_configured"))
+
+    def test_untrusted_tariff_cannot_supply_partial_prices(self):
+        from unittest.mock import patch
+
+        current, today = self.states["current"], self.states["today"]
+        row = today.attributes["rates"][0]
+        for obj, changes in (
+            (self.options, {"currency": "EUR"}),
+            (current.attributes, {"mpan": None}),
+            (today.attributes, {"tariff_code": "other"}),
+            (today.attributes, {"rates": None}),
+            (today.attributes, {"rates": [row, dict(row, value_inc_vat=.4)]}),
+            (today.attributes, {"rates": [row, dict(row, start=self.now+timedelta(minutes=1))]}),
+            (row, {"start": self.now.replace(tzinfo=None)}),
+            (row, {"end": self.now}),
+        ):
+            with self.subTest(changes=changes), patch.dict(obj, changes):
+                self.assertEqual(read_octopus(self.states, self.options, self.now), ((), "native_unavailable"))
+        for obj, value in ((current, "unknown"), (today, self.now-timedelta(days=3))):
+            with patch.object(obj, "state", value):
+                self.assertEqual(read_octopus(self.states, self.options, self.now), ((), "native_unavailable"))

@@ -49,3 +49,7 @@ class LightEvidenceTests(unittest.TestCase):
             self.telemetry[field]=old
         self.states["light.spa"].state="unavailable"
         self.assertEqual(self.check()["status"],"entity_unavailable")
+
+    def test_non_string_channel_identity_is_untrusted(self):
+        self.light.unique_id = None
+        self.assertEqual(self.check()["status"], "source_unverified")

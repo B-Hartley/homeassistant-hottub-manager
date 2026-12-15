@@ -27,3 +27,25 @@ class TelegramTests(unittest.TestCase):
     def test_dst_gap(self):
         now=datetime(2026,3,29,0,tzinfo=timezone.utc)
         with self.assertRaises(ValueError): parse("set the hot tub to 38C at 01:30",now,"Europe/London")
+
+    def test_dispatch_rejects_invalid_metadata(self):
+        from dataclasses import replace
+
+        request = self.parse("/tub_time_19")
+        for req, ident, revision in (
+            (request, "abc", True), (request, "a b", 0),
+            (replace(request, start=None), "abc", 0),
+        ):
+            with self.subTest(identity=ident, revision=revision), self.assertRaises(ValueError):
+                planner_args(req, request_id=ident, revision=revision)
+        with self.assertRaises(ValueError):
+            self.parse("x" * 161)
+        with self.assertRaises(ValueError):
+            self.parse("/tub", minimum=float("nan"))
+        with self.assertRaises(ValueError):
+            parse("/tub_time_19", self.now.replace(tzinfo=None), "UTC")
+
+    def test_past_dst_gap_uses_next_calendar_day(self):
+        now = datetime(2026, 3, 29, 12, tzinfo=timezone.utc)
+        result = parse("set the hot tub to 38C at 01:30", now, "Europe/London")
+        self.assertEqual((result.start.day, result.start.hour, result.start.minute), (30, 1, 30))

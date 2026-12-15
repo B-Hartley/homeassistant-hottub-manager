@@ -30,14 +30,14 @@ rules:
   test-before-setup: done
   unique-config-entry: done
 
-  # Silver and above are a backlog, with no tier claimed.
+  # Silver self-assessment. The per-module coverage requirement remains open.
   action-exceptions: done
   config-entry-unloading: done
-  docs-configuration-parameters: todo
+  docs-configuration-parameters: done
   docs-installation-parameters: done
-  entity-unavailable: todo
+  entity-unavailable: done
   integration-owner: done
-  log-when-unavailable: todo
+  log-when-unavailable: done
   parallel-updates: done
   reauthentication-flow:
     status: exempt

@@ -123,3 +123,10 @@ class FrameTests(unittest.IsolatedAsyncioTestCase):
         fresh=provider(lambda:clients[0])
         self.assertIsNotNone(await fresh())
         self.assertFalse(fresh.source_replaced())
+
+    def test_malformed_snapshot_is_not_readback(self):
+        raw = Client().raw
+        for sample in ({}, dict(raw, sequence=True), dict(raw, received=float("inf")),
+                       dict(raw, scale="Fahrenheit"), dict(raw, connected=1)):
+            with self.subTest(sample=sample):
+                self.assertIsNone(decode_frame(sample))

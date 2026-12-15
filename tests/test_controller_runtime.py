@@ -131,3 +131,39 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await execute).status,"authorization_changed")
         await cancel
         self.assertEqual(self.transport.sent,[])
+
+    async def test_review_is_read_only_and_rechecks_identity_after_readback(self):
+        from unittest.mock import AsyncMock
+
+        self.journal.record = {"operation": "pending", "target": 36}
+        self.journal.resolve_reviewed = AsyncMock(return_value="reviewed")
+        result = await self.runtime.inspect_recovery()
+        self.assertEqual(result.status, "recovery_target_matches")
+        for expected, approvals, status in (
+            (36, [False], "recovery_unauthorized"),
+            (37, [True], "recovery_target_changed"),
+            (36, [True, False], "recovery_unauthorized"),
+        ):
+            with self.subTest(expected=expected, approvals=approvals):
+                result = await self.runtime.review_recovery(
+                    "pending", expected, "admin", AsyncMock(side_effect=approvals)
+                )
+                self.assertEqual(result.status, status)
+                self.journal.resolve_reviewed.assert_not_awaited()
+        result = await self.runtime.review_recovery(
+            "pending", 36, "admin", AsyncMock(return_value=True)
+        )
+        self.assertEqual(result.status, "reviewed")
+        self.journal.resolve_reviewed.assert_awaited_once_with("pending", 36, "admin")
+        self.assertFalse(self.transport.sent)
+
+    async def test_close_prevents_recovery_inspection_or_approval(self):
+        from unittest.mock import AsyncMock
+
+        await self.runtime.close()
+        approve = AsyncMock(return_value=True)
+        self.assertEqual((await self.runtime.inspect_recovery()).status, "controller_closed")
+        result = await self.runtime.review_recovery("pending", 36, "admin", approve)
+        self.assertEqual(result.status, "controller_closed")
+        approve.assert_not_awaited()
+        self.assertFalse(self.transport.sent)
