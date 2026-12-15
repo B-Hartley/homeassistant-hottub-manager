@@ -288,8 +288,8 @@ class AuthorityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.runtime.run_automatic()).status,"grid_paused")
         self.transport.target=37
         self.states["climate.spa"].attributes["temperature"]=37
-        self.assertEqual((await self.runtime.run_automatic()).status,"external_target_changed")
-        self.assertIsNone(self.runtime.automatic_epoch)
+        self.assertEqual((await self.runtime.run_automatic()).status,"source_paused")
+        self.assertIsNotNone(self.runtime.automatic_epoch)
         self.assertEqual(self.transport.sent,[35.5,38.5,28])
 
     async def test_planned_pause_failed_release_disarms_and_is_not_retried(self):
@@ -482,7 +482,11 @@ class AuthorityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.runtime.demand_status()["last_acknowledged_target"],28)
         self.assertEqual(self.runtime.demand_status()["external_target"],26.5)
         self.assertEqual(self.transport.sent,[])
-        self.program=replace(self.program,target=38.5,reason="planned_preheat",booking="next")
+        self.clock+=1800
+        self.now+=timedelta(seconds=1800)
+        for entity in ("binary_sensor.outage","binary_sensor.down"):
+            self.states[entity].attributes["source_updated_at"]=self.now.isoformat()
+        self.program=replace(self.program,target=38.5,reason="planned_preheat",booking="next",observed=self.clock)
         self.assertEqual((await self.runtime.run_automatic()).status,"acknowledged")
         self.assertEqual(self.transport.sent,[38.5])
 
@@ -496,7 +500,11 @@ class AuthorityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.runtime.run_automatic()).status,"manual_hold")
         self.assertEqual(self.runtime.demand_status()["last_acknowledged_target"],38.5)
         self.assertEqual(self.transport.sent,[35.5,38.5])
-        self.program=replace(self.program,target=38.5,reason="planned_preheat",booking="next")
+        self.clock+=1800
+        self.now+=timedelta(seconds=1800)
+        for entity in ("binary_sensor.outage","binary_sensor.down"):
+            self.states[entity].attributes["source_updated_at"]=self.now.isoformat()
+        self.program=replace(self.program,target=38.5,reason="planned_preheat",booking="next",observed=self.clock)
         self.assertEqual((await self.runtime.run_automatic()).status,"acknowledged")
         self.assertEqual(self.transport.sent,[35.5,38.5,38.5])
 
