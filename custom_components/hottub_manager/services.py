@@ -23,7 +23,7 @@ from .supervised_request import FIELDS, validate_automatic_request, validate_req
 from .telemetry import telemetry
 
 NEW_BOOKINGS = ("use_now", "ready_by")
-NAMED_BOOKINGS = ("edit_booking", "cancel_booking", "restore_booking")
+NAMED_BOOKINGS = ("edit_booking", "cancel_booking", "restore_booking", "move_next")
 CURRENT_ACTIONS = ("end", "extend", "boost", "skip_next")
 COMMANDS = (*NEW_BOOKINGS, *NAMED_BOOKINGS, *CURRENT_ACTIONS, "pause", "resume")
 
@@ -91,7 +91,7 @@ def _booking_arguments(command, data, entry, zone):
         data.setdefault("target", source_config(entry)["normal_target"])
     if command == "edit_booking" and not {"target", "minutes"} <= data.keys():
         raise ValueError("Edit requires target, duration and start")
-    if command in ("ready_by", "edit_booking"):
+    if command in ("ready_by", "edit_booking", "move_next"):
         data["start"] = _booking_start(data, zone)
     elif "local_start" in data or "start" in data:
         raise ValueError("Unexpected booking time")

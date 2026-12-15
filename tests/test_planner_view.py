@@ -81,3 +81,15 @@ class PlannerViewTests(unittest.TestCase):
         self.assertEqual(r["later_bookings"][0]["id"],"once:later")
         self.assertTrue(r["later_bookings"][0]["editable"])
         self.assertEqual(r["later_bookings"][0]["duration_minutes"],30)
+
+    def test_next_session_time_override_is_visible_without_changing_week(self):
+        original=self.view()["next_session"]
+        start=self.now.replace(hour=7).timestamp()
+        state=State(bookings=(Booking(original["id"],start,start+1800,38.5),))
+        result=self.view(state)
+        self.assertTrue(result["next_session"]["rescheduled"])
+        self.assertTrue(result["next_session"]["movable"])
+        self.assertEqual(result["next_session"]["start"],"2026-12-07T07:00:00+00:00")
+        self.assertTrue(result["days"][0]["slots"][0]["rescheduled"])
+        self.assertEqual(result["week"][0]["start"],"06:00")
+        self.assertEqual(result["days"][0]["slots"][0]["effective_start"],result["next_session"]["start"])

@@ -681,3 +681,53 @@ test("cooling anchor diagnostics distinguish reset from actual lost anchor",()=>
   assert.ok(texts.some(t=>t.includes("Cooling anchors lost since load: 1")&&t.includes("physical packet unavailable")));
   assert.equal(requests.length,0);
 });
+
+ test("manual hold retains the schedule without claiming write permission",()=>{
+   const {card,requests}=createCard({controller:{state:"automatic_manual_hold",physical_commands_enabled:false,
+     automatic_controller:{enabled:true,armed:true,running:true,last_cycle:"manual_hold"},
+     automatic_demand:{state:"external_override",last_acknowledged_target:28,external_target:26.5,manual_hold:true}}});
+   const texts=descendants(card.shadowRoot).map(n=>n.textContent);
+   assert.ok(texts.some(t=>t.includes("Manual adjustment to 26.5 °C")));
+   assert.ok(texts.some(t=>t.includes("schedule remains enabled")));
+   assert.ok(!texts.some(t=>t.includes("Automatic ownership was released")));
+   assert.equal(requests.length,0);
+ });
+
+test("change next session prefills actual time and sends only the exact occurrence and revisions",()=>{
+  const next={id:"2030-06-12:2:0",start:"2030-06-12T06:00:00+01:00",end:"2030-06-12T06:30:00+01:00",target:38.5,movable:true};
+  const {card,requests}=createCard({next_session:next,session_revision:7,schedule_revision:9});
+  button(card,"Change next session").dispatch("click");
+  const dialog=descendants(card.shadowRoot).find(n=>n.tagName==="dialog");
+  assert.ok(dialog.open);
+  const time=descendants(dialog).find(n=>n.type==="datetime-local");
+  assert.equal(time.value,"2030-06-12T06:00");
+  time.value="2030-06-12T07:15";
+  button(card,"Save time").dispatch("click");
+  const data=requests.find(r=>r.service==="session_command").service_data;
+  assert.equal(data.command,"move_next");
+  assert.equal(data.booking_id,next.id);
+  assert.equal(data.local_start,"2030-06-12T07:15");
+  assert.equal(data.revision,7);
+  assert.equal(data.schedule_revision,9);
+  assert.equal(data.target,undefined);
+  assert.equal(data.minutes,undefined);
+});
+
+test("compact daily card offers next session and use now without detailed planning controls",()=>{
+  const next={id:"2030-06-12:2:0",start:"2030-06-12T06:00:00+01:00",end:"2030-06-12T06:30:00+01:00",target:38.5,movable:true};
+  const {card,requests}=createCard({next_session:next});
+  card.config={...card.config,compact:true,planner_path:"/hot-tub-manager/planner"};
+  card.render();
+  assert.ok(button(card,"Change next session"));
+  assert.ok(button(card,"Use now"));
+  assert.ok(!button(card,"Ready by"));
+  assert.ok(!button(card,"Skip next"));
+  const nodes=descendants(card.shadowRoot);
+  assert.ok(nodes.some(n=>n.tagName==="a"&&n.href==="/hot-tub-manager/planner"));
+  assert.ok(!nodes.some(n=>n.textContent==="Controller commissioning (read-only)"));
+  button(card,"Use now").dispatch("click");
+  const data=requests.find(r=>r.service==="session_command").service_data;
+  assert.equal(data.command,"use_now");
+  assert.equal(data.target,38.5);
+  assert.equal(data.minutes,30);
+});
