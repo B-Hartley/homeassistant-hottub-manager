@@ -65,7 +65,11 @@ class CommissioningGate:
                 self.disarm()
                 return False
 
-    async def permits(self):
+    async def permits(self,*,retain_on_failure=False):
+        """A failed sample never permits a write. Standby callers may evaluate
+        a strictly no-command pause before explicitly disarming the gate.
+        All command-boundary callers retain the default fail-closed behavior.
+        """
         async with self.lock:
             actor=self.actor
             generation=self.generation
@@ -81,5 +85,6 @@ class CommissioningGate:
                 raise
             except Exception:
                 pass
-            self.disarm()
+            if not retain_on_failure or generation!=self.generation:
+                self.disarm()
             return False
