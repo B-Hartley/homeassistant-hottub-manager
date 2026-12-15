@@ -493,46 +493,72 @@ class DemandReleaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.runtime.automatic_epoch)
         self.assertEqual(self.transport.sent,[28])
 
-    async def test_native_standby_manual_turn_down_waits_for_next_booking(self):
+    async def test_native_standby_manual_turn_down_resumes_current_plan_after_thirty_minutes(self):
         await self._native_standby_armed()
         epoch=self.runtime.automatic_epoch
         self.transport.target=26.5
-        self.program=replace(self.program,before=26.5,target=28,reason="standby_restore",booking="next")
+        self.program=replace(self.program,before=26.5,target=28,reason="standby_restore")
         self.assertEqual((await self.runtime.run_automatic()).status,"manual_hold")
+        self.assertEqual(self.runtime.demand_status()["manual_hold_remaining_seconds"],1800)
+        self.now+=1799
+        self.program=replace(self.program,observed=self.now)
         self.assertEqual((await self.runtime.run_automatic()).status,"manual_hold")
-        self.assertIs(self.runtime.automatic_epoch,epoch)
         self.assertEqual(self.runtime.demand_status()["last_acknowledged_target"],28)
-        self.assertEqual(self.runtime.demand_status()["external_target"],26.5)
         self.assertEqual(self.transport.sent,[28])
-        self.program=replace(self.program,target=38.5,reason="planned_preheat")
+        self.now+=1
+        self.program=replace(self.program,observed=self.now)
         self.assertEqual((await self.runtime.run_automatic()).status,"acknowledged")
-        self.assertEqual(self.transport.sent,[28,38.5])
+        self.assertEqual(self.transport.sent,[28,28])
         self.assertIs(self.runtime.automatic_epoch,epoch)
         self.assertFalse(self.runtime.demand_status()["manual_hold"])
 
-    async def test_native_manual_turn_up_still_relinquishes_authority(self):
+    async def test_native_manual_turn_up_and_second_adjustment_reset_timer(self):
         await self._native_standby_armed()
         self.transport.target=37
-        self.assertEqual((await self.runtime.run_automatic()).status,"external_target_changed")
-        self.assertIsNone(self.runtime.automatic_epoch)
+        self.program=replace(self.program,before=37)
+        self.assertEqual((await self.runtime.run_automatic()).status,"manual_hold")
+        self.now+=1700
+        self.transport.target=36
+        self.program=replace(self.program,before=36,observed=self.now)
+        self.assertEqual((await self.runtime.run_automatic()).status,"manual_hold")
+        self.assertEqual(self.runtime.demand_status()["manual_hold_remaining_seconds"],1800)
+        self.now+=100
+        self.program=replace(self.program,observed=self.now)
+        self.assertEqual((await self.runtime.run_automatic()).status,"manual_hold")
         self.assertEqual(self.transport.sent,[28])
+        self.now+=1700
+        self.program=replace(self.program,observed=self.now)
+        self.assertEqual((await self.runtime.run_automatic()).status,"acknowledged")
+        self.assertEqual(self.transport.sent,[28,28])
 
-    async def test_native_manual_hold_blocks_current_booking_even_after_stale_plan(self):
+    async def test_native_manual_hold_waits_for_fresh_current_plan(self):
         await self._native_standby_armed()
         self.program=replace(self.program,target=38.5,reason="planned_preheat",booking="current")
         self.assertEqual((await self.runtime.run_automatic()).status,"acknowledged")
         self.transport.target=28
         self.program=replace(self.program,before=28)
         self.assertEqual((await self.runtime.run_automatic()).status,"manual_hold")
-        self.assertEqual((await self.runtime.run_automatic()).status,"manual_hold")
+        self.now+=1800
         self.program=None
         self.assertEqual((await self.runtime.run_automatic()).status,"manual_hold")
         self.assertEqual(self.transport.sent,[28,38.5])
         self.assertEqual(self.runtime.demand_status()["last_acknowledged_target"],38.5)
-        self.program=replace(TargetProgram("climate.spa",100,28,38.5,"planned_preheat",1,2,"next"),strategy="native")
+        self.program=TargetProgram("climate.spa",self.now,28,38.5,"planned_preheat",1,2,"current","native")
         self.assertEqual((await self.runtime.run_automatic()).status,"acknowledged")
         self.assertEqual(self.transport.sent,[28,38.5,38.5])
 
+    async def test_manual_matching_plan_does_not_fabricate_acknowledged_command(self):
+        await self._native_standby_armed()
+        self.transport.target=38.5
+        self.program=replace(self.program,before=38.5,target=38.5,reason="planned_preheat",booking="current")
+        self.assertEqual((await self.runtime.run_automatic()).status,"manual_hold")
+        self.now+=1800
+        self.program=replace(self.program,observed=self.now)
+        self.assertEqual((await self.runtime.run_automatic()).status,"already_set")
+        self.assertEqual(self.runtime.demand_status()["last_acknowledged_target"],28)
+        self.assertFalse(self.runtime.demand_status()["manual_hold"])
+        self.assertEqual(self.transport.sent,[28])
+        
     async def test_native_manual_hold_cannot_write_after_explicit_cancel(self):
         await self._native_standby_armed()
         self.transport.target=26.5
