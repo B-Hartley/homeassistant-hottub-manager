@@ -1,0 +1,27 @@
+name: Attach verified 0.1.1 release files
+on:
+  push:
+    branches: [release-assets-v0.1.1]
+permissions:
+  contents: write
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: fcda674b82c4678d1ce0fa3a9aa7ec4fd1eaa91e
+          persist-credentials: false
+      - name: Build from the tested commit and verify the release draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = fcda674b82c4678d1ce0fa3a9aa7ec4fd1eaa91e
+          test "$(gh release view v0.1.1 --json targetCommitish,isDraft --jq 'select(.isDraft) | .targetCommitish')" = "$(git rev-parse HEAD)"
+          python3 scripts/build_observer_preview.py
+          cd dist
+          cp hottub-manager-observer-preview.zip hottub-manager-0.1.1.zip
+          unzip -tq hottub-manager-0.1.1.zip
+          sha256sum hottub-manager-0.1.1.zip | tee SHA256SUMS
+          gh release upload v0.1.1 hottub-manager-0.1.1.zip SHA256SUMS
