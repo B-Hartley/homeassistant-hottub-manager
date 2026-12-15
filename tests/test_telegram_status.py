@@ -18,3 +18,9 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(chlorine_status(0,259200)["status"],"due")
         self.assertEqual(chlorine_status(0,100)["status"],"recorded")
         self.assertEqual(chlorine_status(200,100)["status"],"unknown")
+
+    def test_empty_calendar_requires_aware_clock(self):
+        now = datetime(2026, 12, 5, tzinfo=timezone.utc)
+        self.assertIn("No upcoming booking", status(State(), (), now, "UTC", {}, available=False))
+        with self.assertRaises(ValueError):
+            status(State(), (), now.replace(tzinfo=None), "UTC", {}, available=False)

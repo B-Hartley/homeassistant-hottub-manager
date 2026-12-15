@@ -70,3 +70,30 @@ class GateTests(unittest.IsolatedAsyncioTestCase):
         self.store.async_save=save
         self.assertFalse(await self.gate.arm("admin"))
         self.assertFalse(await self.gate.permits())
+
+    async def test_cancelled_evidence_propagates_and_revokes(self):
+        from unittest.mock import AsyncMock
+
+        for check in (False, True):
+            self.gate.evidence = self.evidence
+            self.assertTrue(await self.gate.arm("admin"))
+            self.gate.evidence = AsyncMock(side_effect=asyncio.CancelledError())
+            with self.assertRaises(asyncio.CancelledError):
+                if check:
+                    await self.gate.permits()
+                else:
+                    await self.gate.arm("admin")
+            self.assertIsNone(self.gate.actor)
+
+    async def test_invalid_reviews_and_failed_recheck(self):
+        from unittest.mock import AsyncMock
+
+        self.assertFalse(await self.gate.arm(" "))
+        self.gate.clock = lambda: float("nan")
+        self.assertFalse(await self.gate.arm("admin"))
+        self.assertIsNone(self.store.data)
+        self.gate.clock = lambda: 100
+        self.assertTrue(await self.gate.arm("admin"))
+        self.gate.evidence = AsyncMock(side_effect=OSError())
+        self.assertFalse(await self.gate.permits())
+        self.assertIsNone(self.gate.actor)

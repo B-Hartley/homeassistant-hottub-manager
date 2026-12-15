@@ -83,3 +83,14 @@ class AdapterTests(unittest.TestCase):
             self.assertIsNotNone(self.adapter.menu("status",e,NOW)[0])
         self.assertEqual(self.adapter.menu("status",e,NOW),(None,None))
         self.assertIsNotNone(self.adapter.menu("status",e,NOW+121)[0])
+
+    def test_malformed_payloads_and_scoped_menu_choices(self):
+        with self.assertRaises(ValueError):
+            normalize_options({"telegram_planner_enabled": "true"})
+        self.assertEqual(normalize_options({"telegram_allowed_pairs": "  "}), normalize_options({}))
+        for invalid in (None, self.callback(data=123)):
+            self.assertIsNone(self.adapter.receive("telegram_callback", invalid, NOW))
+        event = Event("bot", -20, 7, "msg:-20:12", NOW, "/tub")
+        for action, first in (("time_menu", "08:00"), ("temperature_menu", "39°C")):
+            _, rows = self.adapter.menu(action, event, NOW, minimum=39)
+            self.assertEqual(rows[0][0][0], first)

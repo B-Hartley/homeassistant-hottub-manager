@@ -43,3 +43,23 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(state.chlorine_added_at,event.timestamp)
         self.assertEqual(r.status,"accepted")
         self.assertEqual(self.run_event(decode(encode(state)),event=event)[1].status,"duplicate")
+
+    def test_malformed_identity_or_timestamp_cannot_change_planner(self):
+        for fields in ({"bot": ""}, {"chat": True}, {"sender": 0}, {"update_id": ""},
+                       {"timestamp": float("nan")}):
+            with self.subTest(fields=fields):
+                state, outcome = self.run_event(event=replace(self.event, **fields))
+                self.assertEqual(state, State())
+                self.assertEqual(outcome.status, "unauthorized_or_stale")
+        with self.assertRaises(ValueError):
+            self.run_event(now=self.now.replace(tzinfo=None))
+
+    def test_full_receipt_ledger_rejects_new_mutation(self):
+        from custom_components.hottub_manager.telegram_dispatch import MAX_RECEIPTS
+
+        full = State(telegram_receipts=tuple(
+            (f"{i:064x}", self.now.timestamp()) for i in range(MAX_RECEIPTS)
+        ))
+        state, outcome = self.run_event(full)
+        self.assertIs(state, full)
+        self.assertEqual(outcome.status, "receipt_capacity")

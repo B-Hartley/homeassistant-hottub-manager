@@ -158,3 +158,29 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(ended.cancelled,(self.morning.id,))
         skipped=self.command(state,"skip_next",id=self.evening.id)
         self.assertEqual(skipped.cancelled,(self.evening.id,))
+
+    def test_invalid_recovered_records_cannot_grant_a_session(self):
+        row = encode(State(bookings=(self.morning,)))["bookings"][0]
+        for raw in (
+            {"bookings": [row, row]}, {"bookings": [{**row, "id": ""}]},
+            {"bookings": [{**row, "original_end": 0}]},
+            {"revision": True}, {"cancelled": ["x", "x"]},
+            {"scheduled_pulse_consumed": ["x", "x"]}, {"telegram_receipts": [["x", 5]]},
+            {"pulse_id": "missing_deadline"}, {"chlorine_added_at": -1},
+        ):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                decode(raw)
+
+    def test_invalid_actions_leave_state_unchanged(self):
+        for name, args in (
+            ("extend", {"minutes": 61}), ("use_now", {"id": "morning"}),
+            ("ready_by", {"id": "late", "start": self.now-1}),
+            ("use_now", {"id": "test", "target": 37.25}),
+            ("interrupt_pulse", {}), ("gesture_finish", {"verified": False}),
+            ("unknown", {}),
+        ):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                self.command(State(), name, **args)
+        for name in ("extend", "use_now"):
+            with self.assertRaises(ValueError):
+                self.command(State(paused=True), name)

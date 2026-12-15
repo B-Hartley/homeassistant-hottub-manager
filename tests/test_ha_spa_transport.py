@@ -253,3 +253,13 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(journal.complete.await_args.args[1],"not_sent")
                 self.assertIsNone(runtime.automatic_baseline)
                 self.assertIsNone(gate.actor)
+
+    def test_invalid_registry_source_or_units_never_reach_transport(self):
+        for obj, key, invalid in ((self.entity, "unique_id", None),
+                                  (self.entity, "platform", "template"),
+                                  (self.hass.config.units, "temperature_unit", "°F")):
+            with self.subTest(key=key), patch.object(obj, key, invalid), self.assertRaises(ValueError):
+                self.transport()
+        with self.assertRaises(ValueError):
+            self.create_transport(self.hass, "sensor.hot_tub", self.frames, lambda: 100)
+        self.hass.services.async_call.assert_not_awaited()

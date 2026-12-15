@@ -2,11 +2,11 @@
 
 A Home Assistant custom integration in development for booking hot-tub sessions and managing thermostat demand through **Spa Client**.
 
-**Development preview · 0.1.0-dev.59**
+**[Version 0.1.0](https://github.com/B-Hartley/homeassistant-hottub-manager/releases/tag/v0.1.0) · Local observation and planning**
 
 Normal operation remains observation-only. A separate, disabled-by-default administrator acceptance workflow now connects the automatic controller after an explicitly confirmed downward test, readiness review and verification of competing writers. It never arms on startup or reload. The automatic thermostat controller has not been physically commissioned.
 
-[Install, configure or remove the integration](docs/observer-install.md) · [Action reference](docs/actions.md) · [Bronze self-assessment and verification](docs/quality-review.md)
+[Install, configure or remove the integration](docs/observer-install.md) · [Action reference](docs/actions.md) · [Quality review and Silver progress](docs/quality-review.md)
 
 Start with the [current implementation status](docs/development-status.md), [8 December bug review](docs/design-review-2026-12-08.md) and [first-release scope](docs/design-review-2026-12-05.md). They distinguish connected behavior, test evidence and remaining release blockers. Older preview notes describe intermediate milestones and are not a cumulative list of completed features.
 

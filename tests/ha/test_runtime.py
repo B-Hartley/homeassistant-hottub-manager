@@ -261,19 +261,26 @@ async def test_storage_error_is_private(hass, manager, hass_admin_user):
     assert "private-storage-path" not in str(failure.value)
 
 
-async def test_source_outage_recovers_without_rearming(hass, manager, spa):
+async def test_source_outage_recovers_without_rearming(hass, manager, spa, caplog):
+    caplog.set_level("INFO", logger="custom_components.hottub_manager.coordinator")
     registry = er.async_get(hass)
     water = registry.async_get_entity_id("sensor", DOMAIN, f"{manager.entry_id}_water")
     observer = manager.runtime_data
     owner = observer.controller_owner
     hass.states.async_set(spa.entity_id, "unavailable")
     await observer.async_refresh()
+    await observer.async_refresh()
+    assert caplog.text.count("Error fetching Hot Tub Manager data") == 1
     assert hass.states.get(water).state == "unavailable"
     assert not owner.source_current()
     assert observer.target_program is None
-    hass.states.async_set(spa.entity_id, "heat", {"temperature": 38, "current_temperature": 37})
+    hass.states.async_set(
+        spa.entity_id, "heat", {"temperature": 38, "current_temperature": 37}
+    )
     await observer.async_refresh()
     assert hass.states.get(water).state == "37.0"
+    await observer.async_refresh()
+    assert caplog.text.count("Fetching Hot Tub Manager data recovered") == 1
     assert owner.source_current()
     assert owner.runtime is None and owner.automatic_task is None
 
@@ -285,3 +292,54 @@ async def test_cancel_during_source_outage(hass, manager, spa, hass_admin_user):
     )
     assert result["status"] == "cancelled"
     assert manager.runtime_data.controller_owner.runtime is None
+
+
+async def test_action_boundaries(hass, manager, hass_admin_user):
+    async def invoke(action, **fields):
+        return await call(
+            hass, hass_admin_user, action, entry_id=manager.entry_id, **fields
+        )
+
+    with pytest.raises(ServiceValidationError, match="not loaded"):
+        await call(hass, hass_admin_user, "planner_snapshot", entry_id="missing")
+    with pytest.raises(ServiceValidationError, match="thermal learning"):
+        await invoke("history_import", dry_run=True)
+    with pytest.raises(ServiceValidationError, match="not enabled"):
+        await invoke(
+            "maintenance_command",
+            command="record",
+            revision=0,
+            confirm=True,
+            kind="filter",
+        )
+    with pytest.raises(ServiceValidationError, match="Stale schedule"):
+        await invoke(
+            "schedule_edit", scope="week", day=0, index=0, revision=1, patch={}
+        )
+
+    observer = manager.runtime_data
+    with patch.object(observer, "maintenance_snapshot", side_effect=OSError("private")):
+        snapshot = await invoke("planner_snapshot")
+        assert snapshot["maintenance"] == {
+            "status": "unavailable",
+            "logging_enabled": False,
+        }
+    with (
+        patch.object(observer, "controller_owner", None),
+        pytest.raises(HomeAssistantError, match="Controller unavailable"),
+    ):
+        await invoke("automatic_control", command="status")
+    with patch.object(
+        observer, "session_command", side_effect=PermissionError("private")
+    ), pytest.raises(Unauthorized):
+        await invoke("session_command", command="pause", revision=0)
+    for command, fields, reason in (
+        ("pause", {"booking_id": "bogus"}, "Unexpected booking identity"),
+        ("pause", {"local_start": "10:00"}, "Unexpected booking time"),
+        ("ready_by", {}, "Provide a local time"),
+        ("edit_booking", {"booking_id": "x", "schedule_revision": 0}, "Edit requires"),
+        ("use_now", {"target": 28}, "outside configured"),
+    ):
+        with pytest.raises(ServiceValidationError, match=reason):
+            await invoke("session_command", command=command, revision=0, **fields)
+    assert observer.session_store.state.revision == 0

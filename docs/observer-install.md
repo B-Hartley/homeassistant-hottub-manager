@@ -1,6 +1,6 @@
 # Install or remove Hot Tub Manager
 
-Hot Tub Manager reads a spa thermostat provided by [Spa Client](https://github.com/B-Hartley/Hass.io-custom-component-spaclient). It provides a local booking calendar, temperature and cost estimates and read-only sensors. Observation is the default. **Leave physical commissioning off and existing controllers in place during evaluation.** The preview has no physical acceptance certification.
+Hot Tub Manager reads a spa thermostat provided by [Spa Client](https://github.com/B-Hartley/Hass.io-custom-component-spaclient). It provides a local booking calendar, temperature and cost estimates and read-only sensors. Observation is the default. **Leave physical commissioning off and existing controllers in place during evaluation.** Physical control has not been commissioned.
 
 ## Before installing
 
@@ -11,15 +11,112 @@ Hot Tub Manager reads a spa thermostat provided by [Spa Client](https://github.c
 
 ## Install and verify
 
-1. From the preview ZIP or repository, copy the complete `custom_components/hottub_manager` folder into the Home Assistant configuration directory. The card and dashboard are bundled. Replace the previous component folder as a unit and leave `.storage` intact.
+1. In Marketplace, open **Hot Tub Manager** and select **0.1.0**. If missing, add `https://github.com/B-Hartley/homeassistant-hottub-manager` as a custom **Integration** repository. If you previously selected the `main` branch, switch to the numbered release. For manual installation, download [the release ZIP](https://github.com/B-Hartley/homeassistant-hottub-manager/releases/download/v0.1.0/hottub-manager-0.1.0.zip) and copy the complete `custom_components/hottub_manager` folder into the Home Assistant configuration directory. The card and dashboard are bundled. Replace the previous component folder as a unit and leave `.storage` intact.
 2. Restart Home Assistant. In **Settings → Devices & services → Add integration**, choose **Hot Tub Manager**. Select the Spa Client thermostat and optional outdoor sensor.
 3. Set the normal target in 0.5 °C increments from 28 to 40 °C. Set the manual finish threshold from 28 °C through the target. This is also the lower limit for bookings. Enter the initial net warming rate (0.1–10 °C per hour). Leave thermal learning off until the heater indication and cover and pump inputs have been verified.
 4. Submit and open **Configure** for additional activity, tariff, maintenance or other mappings. Prices must use whole currency units per kWh. Start with automatic adjustments and commissioning disabled. Clear an optional source to remove its mapping. Saving does not rewrite existing slot targets.
 5. Open **Hot Tub Manager** in the sidebar as an administrator. Storage-mode Lovelace resources are managed automatically. For YAML resources, add `/hottub_manager_static/hottub-manager-card.js` as a JavaScript module and use a `custom:hottub-manager-card` card. Set the card's `entry_id` for multiple managers.
-6. Verify that the Python version sensor and card both report **0.1.0-dev.59**, the planner reports observation mode and the water and target readings agree with the source. The observer refreshes every 30 seconds. Every 5 seconds it also samples the already received Spa Client packet cache without requesting another device poll. A separate health sensor checks ownership on Home Assistant's sensor polling schedule.
+6. Verify that the Python version sensor and card both report **0.1.0**, the planner reports observation mode and the water and target readings agree with the source. The observer refreshes every 30 seconds. Every 5 seconds it also samples the already received Spa Client packet cache without requesting another device poll. A separate health sensor checks ownership on Home Assistant's sensor polling schedule.
 7. If importing history, start with a read-only preview. Review the [action reference](actions.md) before making changes. The integration adds no custom automation triggers or conditions.
 
 An unavailable thermostat causes Home Assistant to retry setup. Restore the source or correct its Celsius settings before reloading. A registry rename follows the same source on reload. An unrelated device reusing the old name cannot inherit that source's authority. Keep backups and review unresolved journal entries before replacing a spa.
+
+## Configuration options
+
+Go to **Settings → Devices & services → Hot Tub Manager → Configure**. Each manager follows one registered thermostat. Clear an optional mapping to stop using it. The initial values below apply to a new entry. Saving options clears unchecked writer reviews, test permissions, automatic acceptance and Telegram access. Reconfirm only the permissions you intend to keep.
+
+Prices range from 0 to 10 currency units per kWh. Reminder intervals range from 0 to 730 days. Automatic session adjustments edit the plan. Enabling physical tests requires separate administrator actions described in the [action reference](actions.md).
+
+### Source and temperature
+
+| Setting | Initial value | Purpose |
+| --- | --- | --- |
+| Spa thermostat | Required | Keep the original thermostat. You can follow a rename when the entity registry ID still matches. |
+| Outside temperature | Unset | Optional numeric outdoor temperature in °C. Leave blank to use only the configured warming rate. |
+| Normal temperature | 38 °C | New bookings use this value. Existing slots and bookings keep their own targets. |
+| Manual finish threshold | 35.5 °C | Minimum booking temperature and threshold for recognising a manual finish. Choose 28 °C or higher, up to the normal target. |
+| Initial net warming rate | 1.8 °C/h | Estimated temperature rise per hour before enough history is available. Enter 0.1 to 10. |
+| Enable thermal learning | Off | Leave off until you have verified heater activity and the cover and pump mappings. Ready mode alone does not indicate heating. |
+
+### Activity and verified observations
+
+| Setting | Initial value | Purpose |
+| --- | --- | --- |
+| Lid classification | Unset | Select a sensor reporting closed, half open or open. Unknown classifications cannot confirm closure. |
+| People detection | Unset | Select a binary source reporting on when someone is in the tub. |
+| Jet pump 1 active | Unset | Select the first jet pump. On means the pump is running. |
+| Tub lights | Unset | Map the spa light for activity detection. Commissioning also requires a verified Spa Client channel on this spa. |
+| Patio motion | Unset | Select the patio motion source used to recognise possible session preparation. |
+| Outside garage motion | Unset | Select the outside motion source used to recognise possible session preparation. |
+| Conservatory door | Unset | Choose the door contact that reports on while open. |
+| Garage door | Unset | Choose the garage door contact that reports on while open. |
+| Circulation pump | Unset | Choose the circulation pump for advisory sampling if packet circulation is unavailable. |
+| Jet pump 2 active | Unset | Map the second jet pump if installed. Both mapped pumps must report off for idle use. |
+| Optional source-frame occupancy JSON sensor | Unset | Choose a dedicated MQTT sensor with timestamped occupancy data alongside the ordinary people sensor. |
+| Optional source-frame lid classification JSON sensor | Unset | Choose a separate timestamped MQTT source alongside the ordinary lid sensor. |
+| Automatically extend advisory bookings | Off | Allow bounded booking extensions when fresh occupancy evidence and grid conditions permit. |
+| Automatically finish advisory bookings | Off | Allow early booking completion only with fresh evidence that use has ended. |
+
+### Prices, grid and events
+
+| Setting | Initial value | Purpose |
+| --- | --- | --- |
+| Overnight price | 0 | Enter the overnight import price in whole currency units per kWh. |
+| Standard price | 0 | Enter the daytime import price in the same currency units per kWh. |
+| Heating power | 0 | Enter measured or rated heater power, up to 20 kW. Leave zero to skip cost optimisation. |
+| Overnight rate sensor | Unset | Map a sensor reporting the overnight import price in currency units per kWh. |
+| Standard rate sensor | Unset | Map a sensor reporting the standard import price in currency units per kWh. |
+| Confirmed active Power Down binary sensor | Unset | On means import should be curtailed. Missing data cannot verify clearance. |
+| Active outage binary sensor | Unset | Select the grid outage indicator. Check the inversion setting against the current grid state. |
+| Tariff currency | GBP | Use the same currency as your tariff sensors. Prices are never converted between currencies. |
+| Use explicitly configured fixed rates when no sensor is mapped | Off | Confirm the prices above before using them for a rate with no mapped sensor. |
+| Normalized confirmed electricity event feed | Unset | Choose a normalised event feed with confirmation and expiry information. |
+| Invert outage sensor | Off | Enable if the grid indicator is on when connected and off during an outage. |
+
+### Octopus Energy
+
+| Setting | Initial value | Purpose |
+| --- | --- | --- |
+| Octopus electricity import current rate | Unset | Select the current electricity import rate from the same meter as the rates events. |
+| Octopus import current day rates event | Unset | Choose the current-day import rates event for the selected meter. |
+| Octopus import next day rates event | Unset | Choose the next-day import rates event when using published rates for tomorrow. |
+| Repeat normal Octopus day/night tariff tomorrow | Off | Use only the current-day event for a verified repeating two-rate tariff. Leave current rate and tomorrow empty. |
+| Octoplus Power Down events | Unset | Use joined events to restrict demand before and during a Power Down period. |
+| Octoplus Power Up events | Unset | Use joined Power Up events from this account. Check the actual marginal price. |
+
+### Maintenance
+
+| Setting | Initial value | Purpose |
+| --- | --- | --- |
+| Existing chlorine acknowledgement input button | Unset | Optional input button whose last press recorded a chlorine addition. |
+| Existing filter-change input button | Unset | Optional input button whose last press recorded a filter change. |
+| Existing water-change input button | Unset | Optional input button whose last press recorded a water change. |
+| Chlorine reminder interval in days | 3 days | Days between reminders for a chlorine addition. Set to zero to disable reminders. |
+| Filter reminder interval in days | 0 days | Days between reminders for a filter change. Set to zero to disable reminders. |
+| Water reminder interval in days | 0 days | Days between reminders for a water change. Set to zero to disable reminders. |
+| Enable local maintenance logging after reviewing legacy reminder migration | Off | Allow manual local records after reviewing existing reminders. No input buttons are pressed. |
+
+### Telegram planner
+
+| Setting | Initial value | Purpose |
+| --- | --- | --- |
+| Enable separate /htm Telegram planner commands | Off | Enable only after reviewing bot permissions and allowed senders. Commands can change the plan. |
+| Telegram bot event or notify entity | Unset | Choose the event or notify entity belonging to the trusted bot. |
+| Allowed chat_id | Unset | Enter one numeric `chat_id:sender_id` per line, up to 32 pairs. Never paste a bot token. |
+
+### Comparison and commissioning
+
+| Setting | Initial value | Purpose |
+| --- | --- | --- |
+| Competing thermostat automations and scripts | Unset | Include scripts and automations that can directly or indirectly change this thermostat. |
+| I have reviewed the complete list of direct and indirect thermostat writers | Off | Review every competing writer before checking this box. Nothing is suspended automatically. |
+| Allow explicitly confirmed supervised commissioning tests | Off | Leave off for observation. A separate confirmed action can physically change the thermostat. |
+| Allow separately confirmed automatic heating acceptance after successful commissioning | Off | Leave off for observation. Requires supervised testing, writer review and separate administrator acceptance. |
+| Existing Celsius target sensor or numeric helper | Unset | Choose an existing numeric temperature target for read-only comparison. |
+| Automatic acceptance strategy | Optimized | Native uses full scheduled targets. Optimized uses the thermal and tariff forecast. |
+| Competing spa light automations and scripts | Unset | List all automations and scripts that can change the spa light. |
+| I have reviewed all light writers and will prevent external/manual light changes during testing | Off | Confirm the complete lighting inventory independently of any thermostat review. |
+| Enable explicit supervised one-flash test | Off | A confirmed test can flash the mapped light. Disable thermostat testing before selecting this. |
 
 ## Remove the integration
 

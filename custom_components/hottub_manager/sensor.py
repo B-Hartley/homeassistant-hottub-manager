@@ -189,7 +189,7 @@ class ControlHealthSensor(HotTubEntity, SensorEntity):
     def __init__(self, entry):
         self.entry = entry
         self._set_identity(entry, "control_health", "Control health")
-        self._attr_native_value = "unavailable"
+        self._attr_native_value = None
         self._attr_extra_state_attributes = {"attention_required": True}
         self.handover_monitor = HandoverMonitor()
 
@@ -204,10 +204,15 @@ class ControlHealthSensor(HotTubEntity, SensorEntity):
             if getattr(self.entry, "runtime_data", None) is not observer or observer.closed:
                 raise RuntimeError("Controller replaced")
             value, attrs = control_health(status)
-        except Exception as err:  # noqa: BLE001 - any polling failure must signal uncertainty.
-            _LOGGER.debug("Controller health unavailable (%s)", type(err).__name__)
+        except Exception:  # noqa: BLE001 - any polling failure makes health uncertain.
             value, attrs = "unavailable", {"attention_required": True}
-        self._attr_native_value = value
+        available = value != "unavailable"
+        if not available and self.available:
+            _LOGGER.warning("Hot Tub Manager control health unavailable for %s", self.entity_id)
+        elif available and not self.available:
+            _LOGGER.info("Hot Tub Manager control health recovered for %s", self.entity_id)
+        self._attr_available = available
+        self._attr_native_value = value if available else None
         self._attr_extra_state_attributes = attrs
         # Monitoring must never affect the physical authority or sensor state.
         # A retired observer cannot publish a fresh handover notification.

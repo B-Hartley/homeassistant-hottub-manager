@@ -38,3 +38,22 @@ class RepeatingTests(unittest.TestCase):
     def test_stale_day(self):
         self.now+=timedelta(days=1)
         self.assertEqual(self.read()[1],"native_unavailable")
+
+    def test_invalid_day_is_never_projected(self):
+        from unittest.mock import patch
+
+        event = self.states[self.key]
+        flat = [dict(row, value_inc_vat=.3) for row in self.rows]
+        for obj, changes in (
+            (self.options, {"currency": "EUR"}),
+            (self.options, {"octopus_today_rates": "event.other"}),
+            (self.states, {self.key: None}),
+            (event.attributes, {"serial_number": None}),
+            (event.attributes, {"rates": []}),
+            (event.attributes, {"rates": flat}),
+            (self.rows[0], {"value_inc_vat": None}),
+        ):
+            with self.subTest(fields=list(changes)), patch.dict(obj, changes):
+                self.assertEqual(self.read()[1], "native_unavailable")
+        event.state = (self.now-timedelta(hours=49)).isoformat()
+        self.assertEqual(self.read()[1], "native_unavailable")

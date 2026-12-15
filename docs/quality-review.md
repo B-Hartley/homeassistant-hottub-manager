@@ -1,6 +1,6 @@
 # Hot Tub Manager quality review
 
-This is a self-assessment of the custom integration against the [Home Assistant integration quality scale](https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/). The [checklist](../custom_components/hottub_manager/quality_scale.yaml) covers the 20 Bronze rules and records higher-tier work separately. Home Assistant assigns official tiers to Core integrations. This preview makes no tier declaration in its manifest.
+This is a self-assessment of the custom integration against the [Home Assistant integration quality scale](https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/). The [checklist](../custom_components/hottub_manager/quality_scale.yaml) covers the 20 Bronze rules and records higher-tier work separately. Home Assistant assigns official tiers to Core integrations. This custom integration makes no tier declaration in its manifest.
 
 ## Findings and changes
 
@@ -21,6 +21,13 @@ This is a self-assessment of the custom integration against the [Home Assistant 
 - **Branding and dependencies.** The [custom integration branding convention](https://github.com/home-assistant/brands#readme) uses bundled icons. The 256 and 512 pixel PNGs ship in the archive. The Core rule refers to upstream brand assets. The manifest declares no separate Python packages. Spa Client and optional data providers are installed and managed independently.
 - **Documentation.** The [installation guide](observer-install.md) covers prerequisites, setup, update behaviour and removal. The [action reference](actions.md) documents every action, field and response. No custom triggers or conditions are registered. Core publication would require upstream documentation and branding review.
 
+## Silver progress in 0.1.0
+
+- **Availability and logs.** Home Assistant's coordinator marks observation entities unavailable when the thermostat cannot be verified. A valid source with no water measurement gives an unknown reading. Control health polls separately and now uses Home Assistant availability. Each failure and recovery is logged once per outage without raw controller exceptions.
+- **Lifecycle and actions.** Tests exercise reload, retirement during a health check, removal of short-lived door and lid listeners, authorisation, invalid parameters and recovery. The sensor platform declares its concurrency policy. Upstream integrations handle authentication.
+- **Documentation.** The [options table](observer-install.md#configuration-options) covers the 56 setup and configuration fields. The manifest identifies the integration owner.
+- **Coverage remains open.** The combined Python 3.14 runs measured 96.30% statement coverage and 95.32% with branches. Config flow and sensors reached 100%. Of 105 modules, 34 still measured 95% or less with branches. The [Silver coverage rule](https://developers.home-assistant.io/docs/core/integration-quality-scale/rules/test-coverage/) applies to each module. Prioritise controller interruption and restart paths, economic scheduling, shadow decisions and forecast fallback cases. CI enforces the aggregate floor and prints missing lines and branches by module.
+
 ## Reproduce the checks
 
 Run the fast suite from the repository root using Python 3.13 and Node.js.
@@ -37,7 +44,7 @@ Use a separate Python 3.14 virtual environment for the Home Assistant tests. The
 
 ```sh
 python -m pip install -r tests/ha/requirements.txt
-python -m pytest --asyncio-mode=auto tests/ha --cov=custom_components.hottub_manager.config_flow --cov-branch --cov-report=term-missing --cov-fail-under=100
+bash scripts/check_coverage.sh
 ```
 
 For the complexity comparison, run `radon cc -s custom_components/hottub_manager` on the baseline and this change. Radon measures decision paths per function. The main observation method fell from 270 to 48 and the options step from 49 to 10. The coordinator is still the largest orchestration point. Further work should separate session command handling and the tariff optimiser with dedicated behavioural tests.
