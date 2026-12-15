@@ -7,7 +7,7 @@ import asyncio
 from dataclasses import dataclass
 from .actuator import Result,valid,packet_thermal_ready,packet_native_ready
 from .policy import Decision
-from .target_program import TargetProgram,MAX_AGE
+from .target_program import TargetProgram,MAX_AGE,native_baseline
 from .observation_cycle import ProgramSnapshot
 from .demand_release import ReleaseClaim,ReleaseEvidence,RELEASE_SECONDS
 from .supervised_test import SupervisedTest,Evidence as SupervisedEvidence
@@ -60,10 +60,14 @@ class ControllerRuntime:
         self.automatic_program=None
         self.supervised_pass=None
         self.restart_pass=None
+        self.restart_observed_record=None
         self.reacceptance_blocker=None
         self.acknowledged_demand=None
         self.demand_state="none"
         self.external_target=None
+        self.manual_hold=False
+        self.manual_plan_seen=False
+        self.manual_blocked_booking=None
         # One actuator, fault latch and journal for both execution paths.
         self.supervised.actuator.authorize=self._authorize_decision
 
@@ -74,6 +78,8 @@ class ControllerRuntime:
         self.automatic_actor=None
         self.supervised_pass=None
         self.restart_pass=None
+        self.restart_observed_record=None
+        self._clear_manual_hold()
         self.refresh_deadline=None
         self.baseline_deadline=None
         self._withhold_demand()
@@ -96,6 +102,7 @@ class ControllerRuntime:
         if source is None:
             source=self._source_identity()
         self.acknowledged_demand=AcknowledgedDemand(operation,target,source)
+        self._clear_manual_hold()
         self.external_target=None
         self.demand_state=("standby" if target==28 else "owned" if authorized else "review_required")
 
@@ -107,6 +114,8 @@ class ControllerRuntime:
                 "operation":record.operation if record is not None else None,
                 "source":record.source if record is not None else None,
                 "external_target":self.external_target,
+                "manual_hold":self.manual_hold,
+                "manual_blocked_booking":self.manual_blocked_booking,
                 "observation_deferred":(self.refresh_deadline is not None or
                                         self.baseline_deadline is not None),
                 "review_required":self.demand_state in ("review_required","uncertain"),
@@ -447,10 +456,10 @@ class ControllerRuntime:
     async def prepare_reacceptance(self,actor,*,locally_witnessed=False):
         """Explicit owner path after checking a separate stored review.
 
-        Require the exact last acknowledged setpoint, fresh independent
-        physical agreement and the current native program. An elevated
-        baseline may be retained for the same scheduled target or lowered
-        to standby, never adopted from an unrelated manual adjustment.
+        Require the last acknowledged command and fresh independent physical
+        agreement. A different, lower setpoint at or below standby may be
+        accepted as a manual hold, never as a command acknowledgement.
+        An elevated baseline still requires the exact acknowledged target.
         This method neither sends a command nor arms the controller.
         """
         async with self.lock:
@@ -489,9 +498,14 @@ class ControllerRuntime:
                 actual=await asyncio.wait_for(self.transport.read(),15)
                 if (self.closed or generation!=self.generation or source!=self._source_identity()):
                     return blocked("authorization_changed")
-                if (not valid(actual,before) or actual.target!=before
+                if (not native_baseline(actual.target) or not valid(actual,actual.target)
                         or actual.step!=.5 or not packet_native_ready(actual)):
                     return blocked("physical_setpoint_does_not_match_acknowledgement")
+                manual=(actual.target<before and actual.target<=28)
+                if actual.target!=before and not manual:
+                    return blocked("physical_setpoint_does_not_match_acknowledgement")
+                if manual:
+                    before=actual.target
                 if (p is None or p.strategy!="native" or p.before!=before
                         or not self._program_current(p) or not p.usable(self.clock())):
                     return blocked("current_native_program_unverified")
@@ -502,6 +516,7 @@ class ControllerRuntime:
                         or self.closed or generation!=self.generation
                         or source!=self._source_identity() or not self._program_current(p)):
                     return blocked("authorization_or_journal_changed")
+                self.restart_observed_record=dict(record) if manual else None
                 self.restart_pass=(actor,before,record["operation"])
                 return True
             except asyncio.CancelledError:
@@ -518,6 +533,7 @@ class ControllerRuntime:
                 return False
             generation=self.generation
             before=proof[1]
+            observed_record=self.restart_observed_record
             self.gate.disarm()
             self.automatic_epoch=None
             self.automatic_baseline=None
@@ -541,6 +557,10 @@ class ControllerRuntime:
                     return False
                 latest=await self._program()
                 actual=await asyncio.wait_for(self.transport.read(),15)
+                if observed_record is not None and (await self.journal.pending()
+                        or await self.journal.acknowledged_record()!=observed_record):
+                    self._revoke_automatic()
+                    return False
                 if (self.closed or generation!=self.generation or latest!=p
                         or self.acceptance_proof!=proof or self.gate.actor!=actor or self._source_identity()!=source
                         or not self._authority_current(actor,source)
@@ -554,7 +574,13 @@ class ControllerRuntime:
                 self.automatic_epoch=object()
                 self.release_reason=None
                 self.release_status=None
-                self._record_demand(proof[2],before,authorized=True)
+                if observed_record is not None:
+                    self._record_demand(proof[2],observed_record["target"],authorized=False,
+                                        source=observed_record["source"])
+                    self._begin_manual_hold(before,p)
+                else:
+                    self._record_demand(proof[2],before,authorized=True)
+                self.restart_observed_record=None
                 self.restart_pass=None
                 return True
             except asyncio.CancelledError:
@@ -564,37 +590,98 @@ class ControllerRuntime:
                 self._revoke_automatic()
                 return False
 
-    def _standby_pause_current(self,generation):
-        """Only retain a reviewed, same-source, acknowledged standby epoch."""
+    def _clear_manual_hold(self):
+        self.manual_hold=False
+        self.manual_plan_seen=False
+        self.manual_blocked_booking=None
+
+    def _begin_manual_hold(self,target,program=None):
+        """Use observed low target as baseline, not as an acknowledged write."""
+        self.automatic_baseline=target
+        self.demand_state="external_override"
+        self.external_target=target
+        self.manual_hold=True
+        self.manual_plan_seen=False
+        self.manual_blocked_booking=None
+        self.refresh_deadline=self.baseline_deadline=None
+        self.release_reason=self.release_status=None
+        self._manual_booking_ready(program)
+
+    def _manual_booking_ready(self,program):
+        """Wait for a new heating booking; never restore standby during a hold.
+
+        The first matching fresh program establishes whether the manual
+        adjustment interrupted an already-eligible booking. Even that first
+        program cannot command the thermostat.
+        """
+        if program is None or program.before!=self.automatic_baseline:
+            return False
+        heating=(program.reason in ("planned_preheat","authorized_session")
+                 and program.target>28 and bool(program.booking))
+        if not self.manual_plan_seen:
+            self.manual_plan_seen=True
+            self.manual_blocked_booking=program.booking if heating else None
+            return False
+        return heating and program.booking!=self.manual_blocked_booking
+
+    def _native_epoch_current(self,generation):
         record=self.acknowledged_demand
         return (self.strategy=="native" and not self.closed
                 and generation==self.generation and self.automatic_epoch is not None
                 and self.automatic_actor is not None and self.gate.actor==self.automatic_actor
-                and self.automatic_baseline==28 and self.demand_state=="standby"
-                and record is not None and record.target==28
-                and record.source==self._source_identity()
-                and self.release_evidence is not None and self.release_current is not None
+                and record is not None and record.source==self._source_identity()
                 and not self.supervised.actuator.faulted)
 
-    async def _standby_source_paused(self,generation,actual=None):
-        """Retain intent, not write permission, while standby packets are lost.
+    async def _accept_manual_setback(self,actual,generation):
+        """Only adopt a fresh, independently agreed non-heating manual target."""
+        if (not self._native_epoch_current(generation)
+                or not native_baseline(actual.target) or actual.target>28
+                or not (self.manual_hold or actual.target<self.automatic_baseline)
+                or actual.step!=.5 or not valid(actual,actual.target)
+                or not packet_native_ready(actual)
+                or not self._automatic_authority_current()
+                or await self.journal.pending()
+                or not self._native_epoch_current(generation)
+                or not self._automatic_authority_current()):
+            return False
+        self._begin_manual_hold(actual.target)
+        # Only a matching fresh observation can establish the booking hold.
+        program=await self._program()
+        if not self._native_epoch_current(generation):
+            return False
+        self._manual_booking_ready(program)
+        return True
 
-        Never adopt a changed target, a replacement source, an uncertain
-        command, or an elevated heating demand. All normal authorization and
-        program checks must pass again before a later cycle can write.
+    async def _standby_source_paused(self,generation,actual=None):
+        """Retain reviewed intent without write permission during missing evidence.
+
+        Stale packets are deferrable only at a previously verified low target.
+        Fresh low readback while HA catches up also permits a no-command pause.
+        Independent identity, administrator, writer and journal checks remain
+        mandatory. Elevated or uncertain physical demand is not adopted.
         """
-        if not self._standby_pause_current(generation) or await self.journal.pending():
+        if (not self._native_epoch_current(generation)
+                or self.release_evidence is None or self.release_current is None
+                or await self.journal.pending()):
             return False
         if actual is None:
             actual=await asyncio.wait_for(self.transport.read(),15)
-        if actual.available is not False and actual.fresh is not False:
+        idle=(self.automatic_baseline==28 and self.demand_state=="standby"
+              or self.manual_hold and self.external_target==self.automatic_baseline)
+        if actual.available is False or actual.fresh is False:
+            if not idle:
+                return False
+        elif (not packet_native_ready(actual) or actual.step!=.5
+                or not native_baseline(actual.target) or actual.target>28
+                or not valid(actual,actual.target)
+                or not (self.manual_hold or actual.target<self.automatic_baseline)):
             return False
         record=self.acknowledged_demand
         actor=self.automatic_actor
         evidence=await self.release_evidence(actor)
         return (isinstance(evidence,ReleaseEvidence) and evidence.permits(record.source)
                 and not await self.journal.pending()
-                and self._standby_pause_current(generation)
+                and self._native_epoch_current(generation)
                 and self.release_current(actor,record.source) is True)
 
     async def run_automatic(self,*,expected_epoch=None):
@@ -612,17 +699,19 @@ class ControllerRuntime:
             generation=self.generation
             owned=self.acknowledged_demand
             try:
-                retain=self._standby_pause_current(generation)
+                retain=self._native_epoch_current(generation)
                 if not await self.gate.permits(retain_on_failure=retain):
                     if retain and await self._standby_source_paused(generation):
                         return Result("source_paused")
                     return await self._stop_automatic(Result("authorization_changed"),generation)
                 if not self._automatic_authority_current():
+                    if retain and await self._standby_source_paused(generation):
+                        return Result("source_paused")
                     return await self._pause_or_stop(Result("authorization_changed"),generation)
                 baseline=self.automatic_baseline
                 if baseline is None or generation!=self.generation:
                     return Result("authorization_changed")
-                if self._observation_can_defer():
+                if not self.manual_hold and self._observation_can_defer():
                     return Result("awaiting_observation")
                 actual=await asyncio.wait_for(self.transport.read(),15)
                 if not valid(actual,baseline) or actual.native_mode!="ready":
@@ -631,11 +720,20 @@ class ControllerRuntime:
                     self._revoke_automatic()
                     return Result("automatic_source_unverified")
                 if actual.target!=baseline:
+                    if await self._accept_manual_setback(actual,generation):
+                        return Result("manual_hold")
                     self.demand_state="external_override"
                     self.external_target=actual.target
                     self._revoke_automatic()
                     return Result("external_target_changed")
+                if self.manual_hold:
+                    if await self.journal.pending() or self.supervised.actuator.faulted:
+                        self._revoke_automatic()
+                        return Result("unresolved_operation")
+                    self.refresh_deadline=self.baseline_deadline=None
                 p=await self._program()
+                if self.manual_hold and not self._manual_booking_ready(p):
+                    return Result("manual_hold")
                 if p is None:
                     if self._observation_can_defer():
                         return Result("awaiting_observation")
@@ -675,6 +773,17 @@ class ControllerRuntime:
                 else:
                     if await self._defer_unsent(result,p,generation):
                         return Result("awaiting_observation",result.operation)
+                    # The actuator has positively classified these outcomes as
+                    # unsent. A racing low manual adjustment can be handled by
+                    # a later fresh observation, never by replaying this write.
+                    if (result.status in ("physical_target_changed","pre_transmission_rejected","authorization_changed")
+                            and self._native_epoch_current(generation) and not await self.journal.pending()):
+                        if await self.gate.permits(retain_on_failure=True):
+                            actual=await asyncio.wait_for(self.transport.read(),15)
+                            if actual.target!=self.automatic_baseline and await self._accept_manual_setback(actual,generation):
+                                return Result("manual_hold",result.operation)
+                        elif await self._standby_source_paused(generation):
+                            return Result("source_paused",result.operation)
                     if self.supervised.actuator.faulted:
                         self.demand_state="uncertain"
                     if result.status=="authorization_changed":
