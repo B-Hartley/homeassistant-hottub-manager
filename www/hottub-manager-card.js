@@ -446,7 +446,7 @@ class HotTubManagerCard extends HTMLElement {
       this.node("small","Controller: "+(controller.state||"Unknown")+" · "+(controller.physical_commands_enabled===true?"automatic acceptance active (each write requires current evidence)":"automatic physical commands disabled"),section);
       const automatic=controller.automatic_controller;
       if(automatic){
-        this.node("small","Automatic acceptance: "+(automatic.enabled===true?"opt-in enabled; explicit start required":"opt-in disabled"),section,"muted");
+        this.node("small","Automatic acceptance: "+(automatic.armed===true?"enabled; schedule retained":automatic.enabled===true?"opt-in enabled; explicit start required":"opt-in disabled"),section,"muted");
         this.node("small","Same-runtime supervised test: "+(automatic.supervised_pass_available===true?"pass recorded":"pass required"),section,"muted");
         if(automatic.running===true)this.node("small","Scheduler running · "+(automatic.last_cycle||"starting"),section,"muted");
         if(automatic.last_outcome)this.node("small","Last automatic outcome: "+automatic.last_outcome,section,"muted");
@@ -463,6 +463,8 @@ class HotTubManagerCard extends HTMLElement {
           this.node("small","A command outcome is uncertain. Review the current thermostat and pending operation before resuming.",section,"error");
         }else if(demand.review_required===true){
           this.node("small","Control stopped with a previous heating target recorded. Check the current thermostat before resuming.",section,"error");
+        }else if(demand.manual_hold===true&&automatic?.armed===true){
+          this.node("small","Manual turn-down to "+fmt(demand.external_target," °C")+". Automatic schedule remains enabled; waiting for the next eligible booking.",section,"muted");
         }else if(demand.state==="external_override"){
           this.node("small","A different thermostat target was observed: "+fmt(demand.external_target," °C")+". Automatic ownership was released.",section,"muted");
         }
