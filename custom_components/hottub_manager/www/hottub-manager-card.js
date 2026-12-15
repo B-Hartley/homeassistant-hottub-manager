@@ -314,6 +314,20 @@ class HotTubManagerCard extends HTMLElement {
       const remaining=Number.isFinite(hold.manual_hold_remaining_seconds)?Math.ceil(hold.manual_hold_remaining_seconds/60):null;
       this.node("p","Manual adjustment: "+fmt(hold.external_target," °C")+" · "+(remaining===null?"30-minute hold":remaining>0?remaining+" min until automatic plan resumes":"Waiting for a safe current plan"),card,"muted");
     }
+    if(this.config.compact===true){
+      this.node("small",p.paused?"Weekly schedule paused":"Weekly schedule enabled",card,"muted");
+      const actions=this.node("div",null,card,"actions");
+      const active=p.active_session;
+      this.button("Use now",actions,()=>this.command("use_now",{target:p.normal_target,minutes:30}),p.paused||Boolean(active));
+      if(active)this.button("End session",actions,()=>{
+        if(window.confirm("End session?"))this.command("end",{booking_id:active.id,revision:p.session_revision,schedule_revision:p.schedule_revision});
+      });
+      if(this.config.planner_path){
+        const link=this.node("a","Weekly planner and settings",card);
+        link.href=this.config.planner_path;
+      }
+      return;
+    }
     const versions=this.node("div",null,card);
     this.node("small","Integration: "+(t.integration_version||"Unknown")+" · Dashboard JS: "+HOTTUB_MANAGER_CARD_VERSION,versions,"muted");
     this.node("small",!t.expected_card_version?"Integration version not reported":t.expected_card_version===HOTTUB_MANAGER_CARD_VERSION?"Versions match":"Dashboard version mismatch — expected "+t.expected_card_version,versions);
@@ -592,7 +606,7 @@ class HotTubManagerCard extends HTMLElement {
         || (cmd==="skip_next" && !upcoming));
     }
     this.button("Refresh",controls,()=>this.refresh());
-    const form=this.node("div",null,card);
+    const form=this.disclosure(card,"extra-booking","Extra booking or different temperature");
     const targetLabel=this.node("label","Target °C ",form,"field");
     const target=this.node("input",null,targetLabel);
     target.type="number";target.min=p.minimum_target??35.5;target.max=40;target.step=.5;target.value=this.bookingDraft.target??String(p.normal_target);
@@ -613,9 +627,9 @@ class HotTubManagerCard extends HTMLElement {
       if(!time.value||!time.checkValidity())throw new Error("Choose a future date and time in "+p.timezone);
       this.command("ready_by",{...args(),local_start:time.value,schedule_revision:p.schedule_revision});
     }),p.paused);
-    this.node("h3","Next seven days",card);
-    this.node("small","Schedule timezone: "+p.timezone,card,"muted");
-    const table=this.node("table",null,card);
+    const calendar=this.disclosure(card,"calendar","Next seven days");
+    this.node("small","Schedule timezone: "+p.timezone,calendar,"muted");
+    const table=this.node("table",null,calendar);
     const head=this.node("tr",null,this.node("thead",null,table));
     for(const h of ["Date","Morning","Evening"])this.node("th",h,head);
     const body=this.node("tbody",null,table);
