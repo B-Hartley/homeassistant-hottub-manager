@@ -454,3 +454,47 @@ class DemandReleaseTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(self.journal.completed[-1],"not_sent")
                 self.assertFalse(await self.journal.pending())
                 self.assertEqual(self.runtime.demand_status()["last_acknowledged_target"],38.5)
+
+    async def _native_standby_armed(self):
+        self.runtime.strategy="native"
+        permit=await self.runtime.prepare("admin",28)
+        self.assertEqual((await self.runtime.execute("admin",permit.token)).status,"acknowledged")
+        self.program=replace(self.program,before=28,target=28,reason="standby",strategy="native")
+        self.assertTrue(await self.runtime.arm_automatic("admin"))
+
+    async def test_native_standby_source_pause_recovers_without_recommissioning(self):
+        await self._native_standby_armed()
+        epoch=self.runtime.automatic_epoch
+        read=self.transport.read
+        async def stale():
+            return replace(await read(),fresh=False)
+        self.transport.read=stale
+        self.gate_clear=False
+        for _ in range(3):
+            self.assertEqual((await self.runtime.run_automatic()).status,"source_paused")
+            self.assertIs(self.runtime.automatic_epoch,epoch)
+            self.assertEqual(self.transport.sent,[28])
+        self.transport.read=read
+        self.gate_clear=True
+        self.assertEqual((await self.runtime.run_automatic()).status,"already_set")
+        self.assertIs(self.runtime.automatic_epoch,epoch)
+        self.assertEqual(self.transport.sent,[28])
+
+    async def test_native_standby_pause_does_not_ignore_conflicting_authority(self):
+        await self._native_standby_armed()
+        read=self.transport.read
+        async def stale():
+            return replace(await read(),fresh=False)
+        self.transport.read=stale
+        self.gate_clear=False
+        self.release_clear=None
+        self.assertEqual((await self.runtime.run_automatic()).status,"authorization_changed")
+        self.assertIsNone(self.runtime.automatic_epoch)
+        self.assertEqual(self.transport.sent,[28])
+
+    async def test_native_standby_pause_never_adopts_manual_setpoint(self):
+        await self._native_standby_armed()
+        self.transport.target=26.5
+        self.assertEqual((await self.runtime.run_automatic()).status,"external_target_changed")
+        self.assertIsNone(self.runtime.automatic_epoch)
+        self.assertEqual(self.transport.sent,[28])
