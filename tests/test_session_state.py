@@ -158,3 +158,36 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(ended.cancelled,(self.morning.id,))
         skipped=self.command(state,"skip_next",id=self.evening.id)
         self.assertEqual(skipped.cancelled,(self.evening.id,))
+
+    def test_move_next_preserves_duration_target_and_following_occurrence(self):
+        following=Booking("later",self.evening.end+3600,self.evening.end+5400,38)
+        recurring=(*self.recurring,following)
+        moved=apply(State(),"move_next",self.now,recurring,expected_revision=0,
+                    id=self.evening.id,start=self.evening.start-3600)
+        updated=Booking(self.evening.id,self.evening.start-3600,self.evening.end-3600,39)
+        self.assertEqual(effective(moved,recurring,self.now),(self.morning,updated,following))
+        self.assertEqual(moved.bookings,(updated,))
+        self.assertEqual(moved.cancelled,())
+        self.assertEqual(decode(json.loads(json.dumps(encode(moved)))),moved)
+        again=apply(moved,"move_next",self.now,recurring,expected_revision=1,
+                    id=self.evening.id,start=self.evening.start-1800)
+        self.assertEqual(len(again.bookings),1)
+        self.assertEqual(effective(again,recurring,self.now)[1].start,self.evening.start-1800)
+
+    def test_move_next_rejects_past_overlap_stale_identity_and_paused(self):
+        following=Booking("later",self.evening.end+3600,self.evening.end+5400,38)
+        recurring=(*self.recurring,following)
+        for state,ident,start in ((State(),self.evening.id,self.now),
+             (State(),self.evening.id,self.now+600),
+             (State(),self.evening.id,following.start),
+             (State(),following.id,self.evening.start),
+             (State(paused=True),self.evening.id,self.evening.start),
+             (State(scheduled_pulse_consumed=(self.evening.id,)),self.evening.id,self.evening.start)):
+            with self.subTest(state=state,ident=ident,start=start),self.assertRaises(ValueError):
+                apply(state,"move_next",self.now,recurring,expected_revision=state.revision,
+                      id=ident,start=start)
+
+    def test_move_next_works_for_existing_oneoff(self):
+        state=self.command(State(),"ready_by",id="once:next",start=self.now+7200,target=38)
+        moved=self.command(state,"move_next",id="once:next",start=self.now+9000)
+        self.assertEqual(moved.bookings,(Booking("once:next",self.now+9000,self.now+10800,38),))
