@@ -1,5 +1,5 @@
 /* Hot Tub Manager advisory Lovelace card. No physical thermostat calls. */
-const HOTTUB_MANAGER_CARD_VERSION = "0.1.1";
+const HOTTUB_MANAGER_CARD_VERSION = "0.1.2";
 class HotTubManagerCard extends HTMLElement {
   constructor() {
     super();
@@ -255,6 +255,7 @@ class HotTubManagerCard extends HTMLElement {
     const native=controllerState?.automatic_controller?.strategy==="native";
     const activeControl=controllerState?.physical_commands_enabled===true;
     const states={
+      waiting_for_power_down:"Waiting for Power Down to end · automatic resume pending",
       automatic_manual_hold:"Scheduler running · respecting a manual adjustment",
       automatic_source_paused:"Scheduler running · waiting for fresh spa data",
       automatic_grid_paused:"Scheduler running · waiting for grid clearance",

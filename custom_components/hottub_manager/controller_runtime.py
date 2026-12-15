@@ -471,6 +471,7 @@ class ControllerRuntime:
         """
         async with self.lock:
             self.reacceptance_blocker=None
+            self.resume_grid_only = False
             def blocked(reason):
                 self.reacceptance_blocker=reason
                 return False
@@ -503,6 +504,7 @@ class ControllerRuntime:
                           "unoccupied", "lid_closed", "physical_agreement")
                 missing = [key for key in checks if getattr(e, key) is not True]
                 if missing:
+                    self.resume_grid_only = missing == ["grid_clear"]
                     return blocked("safety_checks: " + ", ".join(missing))
                 p=await self._program()
                 actual=await asyncio.wait_for(self.transport.read(),15)

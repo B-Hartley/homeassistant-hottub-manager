@@ -24,6 +24,8 @@ def control_health(status):
            "attention_required":False}
     if state in ("recovery_required","journal_unavailable") or demand.get("state")=="uncertain":
         health="recovery_required"
+    elif state == "waiting_for_power_down" and enabled and not running and not armed:
+        health = "waiting_for_power_down"
     elif demand.get("review_required") is True:
         health="review_required"
     elif state=="automatic_grid_paused" and running and armed and enabled:

@@ -58,7 +58,7 @@ A patch may include `enabled` (boolean), `start` and `end` (local HH:MM), `end_d
 
 ## Resume a live native controller
 
-After installing **0.1.1**, restart Home Assistant and check the version sensor. As an administrator, open **Developer Tools → Actions** and switch to YAML mode. Use your own control health entity if you renamed it.
+After installing **0.1.2**, restart Home Assistant and check the version sensor. As an administrator, open **Developer Tools → Actions** and switch to YAML mode. Use your own control health entity if you renamed it.
 
 ```yaml
 action: hottub_manager.automatic_control
@@ -69,7 +69,11 @@ data:
   keep_running: true
 ```
 
-A successful call returns `automatic_started`. Check `automatic_control` with `command: status` for the scheduler, write permission and last cycle. If ordinary lid and occupancy sensors lack source timestamps, use `resume_local` **only while beside the empty spa with the lid closed, staying there through the restart of control**. Check for other writers and unresolved operations first. Never automate this confirmation.
+A successful call returns `automatic_started`. Check `automatic_control` with `command: status` for the scheduler, write permission and last cycle. If ordinary lid and occupancy sensors lack source timestamps, use `resume_local` **only while beside the empty spa with the lid closed, staying there until the action returns**. Check for other writers and unresolved operations first. Never automate this confirmation.
+
+Add `wait_for_power_down: true` under `data` for either resume command. With the grid clear, resume works immediately. If a confirmed Power Down alone blocks a verified standby resume, the action returns `waiting_for_power_down`. The scheduler stays stopped and cannot write. The manager remembers confirmed extensions and waits for fresh grid clearance. It then checks the current plan, administrator, spa, lid, occupancy and command history again. It never repeats a local confirmation. Time observed at the same lower manual target counts toward the hold.
+
+The request expires after three hours. Cancel, reload or restart clears a pending request. A changed target or failed final check requires a new request. `keep_running` applies once control starts.
 
 - The saved native review must match the administrator, thermostat and configuration. Resume checks the journal, physical packet, grid, writer inventory and current schedule. It sends no test command. A matching elevated target must be due to return to standby or match the active plan.
 - A lower physical target from 26.5 to 28 °C can start a 30-minute manual hold. The manager only requests 28–40 °C. It respects further verified manual changes for another 30 minutes, then evaluates the latest plan, which may restore standby or heat for a booking. During a temporary packet gap at standby, the scheduler can wait without writing.
