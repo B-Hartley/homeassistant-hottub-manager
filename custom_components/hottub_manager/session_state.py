@@ -190,6 +190,20 @@ def apply(state, command, now, recurring=(), *, expected_revision, **args):
             raise ValueError("No matching future cancellation to restore")
         changes.update(cancelled=tuple(k for k in state.cancelled if k!=ident),
                        restorable=tuple(row for row in state.restorable if row[0]!=ident))
+    elif command=="move_next":
+        # Replace the exact next occurrence, rather than adding a second
+        # booking or changing the repeating week. Keep duration and target.
+        if (state.paused or upcoming is None or args.get("id")!=upcoming.id
+                or upcoming.id in protected or upcoming.id in state.scheduled_pulse_consumed):
+            raise ValueError("Displayed next session is no longer movable; refresh the planner")
+        start=args["start"]
+        if not number(start) or not now<start<=now+MAX_FUTURE:
+            raise ValueError("Choose a future booking time within 14 days")
+        updated=Booking(upcoming.id,start,start+upcoming.end-upcoming.start,upcoming.target)
+        following=next((b for b in current if b.start>upcoming.start),None)
+        if following is not None and updated.end>following.start:
+            raise ValueError("Next session must finish before the following booking")
+        changes["bookings"]=tuple(b for b in state.bookings if b.id!=upcoming.id)+(updated,)
     elif command=="edit_booking":
         ident=args.get("id")
         b=next((x for x in state.bookings if x.id==ident and x.id.startswith(("once:","telegram:"))
