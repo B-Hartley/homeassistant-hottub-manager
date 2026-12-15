@@ -29,6 +29,7 @@ class ControllerOwner:
         self.journal=Journal(hass,entry.entry_id)
         self.restart_review=Store(hass,1,f"hottub_manager.{entry.entry_id}.restart_review")
         self.continuation = None
+        self.power_down_wait = None
         self.keep_running = False
         self.lock=asyncio.Lock()
         self.action_lock=asyncio.Lock()
@@ -71,6 +72,8 @@ class ControllerOwner:
         return self.automatic_task is not None and not self.automatic_task.done()
 
     def _revoke_control(self):
+        if self.power_down_wait is not None:
+            self.power_down_wait.stop()
         self.measurement_observation.interrupt()
         if self.automatic_authority is not None:
             self.automatic_authority.revoke()
@@ -113,6 +116,7 @@ class ControllerOwner:
                        and demand["release_in_progress"] is True)
             last_cycle=getattr(getattr(self.automatic_driver,"last_result",None),"status",None)
             state=("recovery_required" if faulted or (pending and not running)
+                   else "waiting_for_power_down" if self.power_down_wait is not None and not running
                    else "automatic_releasing" if releasing else "automatic_grid_paused" if armed and last_cycle=="grid_paused"
                    else "automatic_source_paused" if armed and last_cycle=="source_paused"
                    else "automatic_manual_hold" if armed and demand is not None and demand.get("manual_hold") is True
@@ -126,7 +130,8 @@ class ControllerOwner:
                     "automatic_controller":{"running":running,"armed":bool(armed),
                         "enabled":self.automatic_enabled(),
                         "strategy":self.entry.options.get("control_strategy","optimized"),
-                        "keep_running":self.keep_running and running,
+                        "keep_running":self.power_down_wait.keep_running if self.power_down_wait else self.keep_running and running,
+                        "waiting_for_power_down":self.power_down_wait is not None,
                         "supervised_pass_available":self.runtime is not None and self.runtime.supervised_pass is not None,
                         "last_outcome":self.automatic_outcome,
                         "last_cycle":last_cycle},
@@ -275,7 +280,7 @@ class ControllerOwner:
             return self.runtime
 
     async def start_automatic(self,actor,*,resume=False,locally_witnessed=False,
-                              keep_running=False,continuation=None):
+                              keep_running=False,continuation=None,wait_for_power_down=False,queued=None):
         """Explicit acceptance; resume requires the independently verified last acknowledgement.
 
         Never called during setup, reload or read-only diagnostics.
@@ -286,6 +291,10 @@ class ControllerOwner:
                 raise PermissionError("Active administrator required")
             if self.closed or generation!=self.generation:
                 return {"status":"automatic_disarmed"}
+            if queued is not self.power_down_wait:
+                return {"status": "waiting_for_power_down" if queued is None else "automatic_disarmed"}
+            if queued is not None and (actor != queued.actor or not resume or locally_witnessed):
+                return {"status": "automatic_disarmed"}
             if continuation is not None and (continuation is not self.continuation
                     or continuation.actor != actor or not resume or locally_witnessed):
                 return {"status":"automatic_disarmed"}
@@ -311,9 +320,11 @@ class ControllerOwner:
                             or not matches_review(saved,actor,runtime.transport.source_identity,
                                                   self.entry.data,self.entry.options)):
                         return {"status":"restart_review_required"}
-                    if continuation is not None:
-                        if not await continuation.matches(runtime.journal, saved):
-                            return {"status":"restart_review_required"}
+                    if queued is not None and await runtime.journal.acknowledged_record() != queued.record:
+                        return {"status": "restart_review_required"}
+                    if continuation is not None and not await continuation.matches(runtime.journal, saved):
+                        return {"status":"restart_review_required"}
+                    if continuation is not None or (queued is not None and queued.local):
                         from homeassistant.util import dt as dt_util
 
                         async def read_continuation(identity):
@@ -328,6 +339,14 @@ class ControllerOwner:
                     else:
                         prepared=await runtime.prepare_reacceptance(actor,locally_witnessed=locally_witnessed)
                     if not prepared:
+                        if wait_for_power_down and runtime.resume_grid_only:
+                            from .power_down_wait import queue_if_planned
+
+                            waiting = await queue_if_planned(
+                                self, actor, generation, locally_witnessed, keep_running
+                            )
+                            if waiting:
+                                return waiting
                         return {"status":"standby_reacceptance_blocked","reason":runtime.reacceptance_blocker}
                 except Exception:
                     return {"status":"standby_reacceptance_blocked","reason":"control_source_or_review_unavailable"}
@@ -366,6 +385,8 @@ class ControllerOwner:
                 epoch=runtime.automatic_epoch
                 if epoch is None:
                     return {"status":"automatic_disarmed"}
+                if queued is not None:
+                    queued.credit_manual_hold(runtime)
                 driver=AutomaticDriver(runtime)
                 work=driver.run(epoch)
                 try:
@@ -432,7 +453,7 @@ class ControllerOwner:
             if self.runtime is not None:
                 await self.runtime.cancel()
             return {"status":"cancelled"}
-        if self._automatic_running():
+        if self.power_down_wait is not None or self._automatic_running():
             raise RuntimeError("Stop automatic control before supervised testing")
         if self.automatic_authority is not None:
             self.automatic_authority.revoke()
@@ -512,7 +533,7 @@ class ControllerOwner:
                 raise PermissionError("Active administrator required")
             if generation!=self.light_generation:
                 raise RuntimeError("Lighting request cancelled")
-            if self._automatic_running() and command!="cancel":
+            if (self.power_down_wait is not None or self._automatic_running()) and command!="cancel":
                 raise RuntimeError("Stop automatic control before lighting testing")
             owner=self.lighting()
             if command=="prepare":

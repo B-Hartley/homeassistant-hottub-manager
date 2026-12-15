@@ -145,8 +145,12 @@ async def test_keep_running_requires_confirmed_resume(
         )
 
 
+@pytest.mark.parametrize(
+    "scenario",
+    ["normal", "clear", "cancel", "open", "changed", "expired", "outage", "extension"],
+)
 async def test_live_native_handover_rechecks_spa_without_sending_a_test(
-    hass, manager, spa, hass_admin_user
+    hass, manager, spa, hass_admin_user, scenario
 ):
     """Reproduce missing timestamps and a manual 26.5 C baseline, then reload."""
     from homeassistant.util import dt as dt_util
@@ -166,6 +170,36 @@ async def test_live_native_handover_rechecks_spa_without_sending_a_test(
         "power_down_entity": "binary_sensor.down",
         "activity_bindings": {"people": "binary_sensor.people", "lid": "sensor.lid"},
     }
+    if scenario == "extension":
+        from datetime import timedelta
+
+        options["event_feed_entity"] = "sensor.events"
+        now = dt_util.now()
+
+        def feed(minutes):
+            events = (
+                [
+                    {
+                        "start": now.isoformat(),
+                        "end": (now + timedelta(minutes=minutes)).isoformat(),
+                        "confirmed": True,
+                        "kind": "down",
+                    }
+                ]
+                if minutes
+                else []
+            )
+            hass.states.async_set(
+                "sensor.events",
+                "ok",
+                {
+                    "source_updated_at": now.isoformat(),
+                    "valid_until": (now + timedelta(hours=3)).isoformat(),
+                    "events": events,
+                },
+            )
+
+        feed(0)
     hass.states.async_set("automation.other", "off", {"current": 0})
     for entity in ("binary_sensor.grid_failure", "binary_sensor.down"):
         hass.states.async_set(
@@ -226,6 +260,94 @@ async def test_live_native_handover_rechecks_spa_without_sending_a_test(
             hass, hass_admin_user, "automatic_control", command="resume", **values
         )
         assert blocked["reason"] == "safety_checks: unoccupied, lid_closed"
+        if scenario != "normal":
+
+            def down(state):
+                hass.states.async_set(
+                    "binary_sensor.down",
+                    state,
+                    {"source_updated_at": dt_util.now().isoformat()},
+                )
+
+            async def refresh():
+                await manager.runtime_data.async_refresh()
+                await hass.async_block_till_done()
+
+            async def cancel():
+                await call(
+                    hass,
+                    hass_admin_user,
+                    "automatic_control",
+                    command="cancel",
+                    entry_id=manager.entry_id,
+                )
+
+            if scenario == "extension":
+                feed(30)
+            else:
+                down("on")
+            if scenario == "outage":
+                hass.states.async_set(
+                    "binary_sensor.grid_failure",
+                    "on",
+                    {"source_updated_at": dt_util.now().isoformat()},
+                )
+            await refresh()
+            values["wait_for_power_down"] = True
+            waiting = await call(
+                hass,
+                hass_admin_user,
+                "automatic_control",
+                command="resume_local",
+                **values,
+            )
+            if scenario == "outage":
+                assert waiting["status"] == "standby_reacceptance_blocked"
+                assert owner.power_down_wait is None
+                return
+            assert waiting["status"] == "waiting_for_power_down", waiting
+            await refresh()
+            status = await owner.status()
+            assert status["state"] == "waiting_for_power_down", status
+            assert not status["physical_commands_enabled"]
+            wait = owner.power_down_wait
+            if scenario == "extension":
+                assert wait.not_before == now.timestamp() + 1800
+                feed(60)
+                await refresh()
+                feed(0)
+                await refresh()
+                assert wait.not_before == now.timestamp() + 3600
+                assert owner.power_down_wait is wait
+                assert not owner._automatic_running()
+                await cancel()
+                transport.set_temperature.assert_not_called()
+                return
+            if scenario == "cancel":
+                await cancel()
+            elif scenario == "open":
+                hass.states.async_set("sensor.lid", "open")
+            elif scenario == "expired":
+                wait.started -= 11000
+            elif scenario == "changed":
+                packet["target"] = 28
+                hass.states.async_set(
+                    spa.entity_id,
+                    "heat",
+                    {"temperature": 28, "current_temperature": 35},
+                )
+            down("off")
+            await refresh()
+            assert owner.power_down_wait is None, manager.runtime_data.data
+            if scenario == "clear":
+                assert (await owner.status())["state"] == "automatic_manual_hold", (
+                    owner.automatic_outcome
+                )
+                await cancel()
+            else:
+                assert not owner._automatic_running()
+            transport.set_temperature.assert_not_called()
+            return
         started = await call(
             hass, hass_admin_user, "automatic_control", command="resume_local", **values
         )

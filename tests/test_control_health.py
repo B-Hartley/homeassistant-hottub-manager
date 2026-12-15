@@ -18,6 +18,11 @@ class ControlHealthTests(unittest.TestCase):
         self.assertNotIn("source",attrs)
         self.assertNotIn("operation",attrs)
 
+    def test_wait_has_no_write_authority(self):
+        state, attrs = control_health(self.status("waiting_for_power_down", enabled=True))
+        self.assertEqual(state, "waiting_for_power_down")
+        self.assertFalse(attrs["scheduler_running"])
+
     def test_confirmed_grid_pause_is_not_a_disarm(self):
         for state,expected in (("automatic_armed","active"),("automatic_grid_paused","grid_paused")):
             health,attrs=control_health(self.status(state,True,True,True))

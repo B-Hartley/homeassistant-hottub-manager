@@ -184,6 +184,11 @@ automatic_control:
       selector:
         select:
           options: [status, start, resume, resume_local, cancel]
+    wait_for_power_down:
+      description: Queue a verified native standby resume during a confirmed Power Down. Recheck the current plan when grid clearance returns. Cancel or reload clears the wait.
+      default: false
+      selector:
+        boolean:
     keep_running:
       description: For native resume only. Continue a running schedule across clean reloads and restarts after verifying the same administrator, configuration, device, journal and current plan. Cancel stops continuation.
       default: false
