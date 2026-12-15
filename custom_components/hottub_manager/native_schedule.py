@@ -9,7 +9,7 @@ from datetime import datetime,time,timedelta,timezone
 from zoneinfo import ZoneInfo
 from .tariff_windows import aware,tariff_at
 from .shadow_control import Shadow,shadow
-from .target_program import setpoint,number
+from .target_program import setpoint,number,native_baseline
 
 PREPARATION_HOURS=.25
 MAX_PREHEAT_HOURS=12
@@ -123,7 +123,7 @@ def native_proposal(now,*,session,physical,grid,feed,event_down,paused,net_rate,
     """Bound full-target preheat by booking, time, native mode and grid."""
     def withheld(reason):
         return Shadow(None,reason,"withheld")
-    if not aware(now) or not setpoint(physical.get("spa_physical_target")):
+    if not aware(now) or not native_baseline(physical.get("spa_physical_target")):
         return withheld("native_physical_target_unverified")
     if (physical.get("spa_native_mode")!="ready"
             or physical.get("spa_thermal_source")!="packet"):
@@ -152,7 +152,11 @@ def native_proposal(now,*,session,physical,grid,feed,event_down,paused,net_rate,
         paused=paused,active_target=active_target,advice={"status":"advisory"},
         water=None,session_target=None,economic_target=planned,use_blocks=True,
         native_down_configured=native_down_configured)
-    if proposal.reason in ("planned_preheat","authorized_session") and type(physical.get("spa_physical_heating")) is not bool:
+    if physical["spa_physical_target"]<28 and proposal.target==28:
+        if proposal.reason!="standby":
+            return withheld("native_already_below_standby")
+        proposal=Shadow(28,"standby_restore","would_change")
+    if proposal.reason in ("planned_preheat","authorized_session","standby_restore") and type(physical.get("spa_physical_heating")) is not bool:
         return withheld("native_heater_state_unverified")
     return proposal
 

@@ -51,3 +51,10 @@ class ControlHealthTests(unittest.TestCase):
         for value in (True,float("nan"),"38.5",41):
             _,attrs=control_health(self.status(last_acknowledged_command={"target":value}))
             self.assertIsNone(attrs["last_confirmed_target"])
+
+    def test_manual_hold_and_source_pause_keep_scheduler_visible(self):
+        for state in ("source_paused", "manual_hold"):
+            health, attrs = control_health(self.status("automatic_" + state, True, True, True))
+            self.assertEqual(health, state)
+            self.assertTrue(attrs["scheduler_running"])
+            self.assertFalse(attrs["attention_required"])

@@ -171,8 +171,8 @@ supervised_test:
         boolean:
 
 automatic_control:
-  name: Automatic controller commissioning
-  description: Explicit administrator acceptance only. Start requires a separate opt-in, a reviewed writer inventory, a same-runtime supervised test and current readiness. Resume requires a stored native review, current checks and the exact last acknowledged setpoint. An elevated setpoint must match the booked target or be due to return to standby. Cancellation revokes permission without sending a new target; check the physical thermostat before handing control back.
+  name: Automatic temperature control
+  description: Administrator control of the scheduler. Resume uses a saved native review and fresh checks. A lower manual target at or below standby can resume in a 30-minute hold. Cancel stops control without changing the spa target.
   fields:
     entry_id:
       required: true
@@ -184,6 +184,11 @@ automatic_control:
       selector:
         select:
           options: [status, start, resume, resume_local, cancel]
+    keep_running:
+      description: For native resume only. Continue a running schedule across clean reloads and restarts after verifying the same administrator, configuration, device, journal and current plan. Cancel stops continuation.
+      default: false
+      selector:
+        boolean:
     confirm:
       description: Explicitly confirm starting or resuming automatic acceptance. For resume_local, confirm in person that the tub is empty, the lid is closed, and you will remain beside it during reacceptance. Never confirm remotely or by automation.
       default: false

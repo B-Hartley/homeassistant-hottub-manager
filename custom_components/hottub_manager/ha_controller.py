@@ -28,6 +28,8 @@ class ControllerOwner:
         self.entry=entry
         self.journal=Journal(hass,entry.entry_id)
         self.restart_review=Store(hass,1,f"hottub_manager.{entry.entry_id}.restart_review")
+        self.continuation = None
+        self.keep_running = False
         self.lock=asyncio.Lock()
         self.action_lock=asyncio.Lock()
         self.light_owner=None
@@ -112,15 +114,19 @@ class ControllerOwner:
             last_cycle=getattr(getattr(self.automatic_driver,"last_result",None),"status",None)
             state=("recovery_required" if faulted or (pending and not running)
                    else "automatic_releasing" if releasing else "automatic_grid_paused" if armed and last_cycle=="grid_paused"
+                   else "automatic_source_paused" if armed and last_cycle=="source_paused"
+                   else "automatic_manual_hold" if armed and demand is not None and demand.get("manual_hold") is True
                    else "automatic_armed" if armed
                    else "automatic_draining" if running else "disarmed")
             return {"state":state,
-                    "physical_commands_enabled":bool(armed or releasing),
+                    "physical_commands_enabled":bool((armed and last_cycle not in ("source_paused","grid_paused")
+                        and not (demand is not None and demand.get("manual_hold") is True)) or releasing),
                     "last_acknowledged_command":acknowledged,
                     "automatic_demand":demand,
                     "automatic_controller":{"running":running,"armed":bool(armed),
                         "enabled":self.automatic_enabled(),
                         "strategy":self.entry.options.get("control_strategy","optimized"),
+                        "keep_running":self.keep_running and running,
                         "supervised_pass_available":self.runtime is not None and self.runtime.supervised_pass is not None,
                         "last_outcome":self.automatic_outcome,
                         "last_cycle":last_cycle},
@@ -268,7 +274,8 @@ class ControllerOwner:
             self.control_frames=frames
             return self.runtime
 
-    async def start_automatic(self,actor,*,resume=False,locally_witnessed=False):
+    async def start_automatic(self,actor,*,resume=False,locally_witnessed=False,
+                              keep_running=False,continuation=None):
         """Explicit acceptance; resume requires the independently verified last acknowledgement.
 
         Never called during setup, reload or read-only diagnostics.
@@ -278,6 +285,9 @@ class ControllerOwner:
             if not await administrator(self.hass,actor):
                 raise PermissionError("Active administrator required")
             if self.closed or generation!=self.generation:
+                return {"status":"automatic_disarmed"}
+            if continuation is not None and (continuation is not self.continuation
+                    or continuation.actor != actor or not resume or locally_witnessed):
                 return {"status":"automatic_disarmed"}
             if not self.automatic_enabled():
                 return {"status":"automatic_disabled"}
@@ -301,7 +311,22 @@ class ControllerOwner:
                             or not matches_review(saved,actor,runtime.transport.source_identity,
                                                   self.entry.data,self.entry.options)):
                         return {"status":"restart_review_required"}
-                    prepared=await runtime.prepare_reacceptance(actor,locally_witnessed=locally_witnessed)
+                    if continuation is not None:
+                        if not await continuation.matches(runtime.journal, saved):
+                            return {"status":"restart_review_required"}
+                        from homeassistant.util import dt as dt_util
+
+                        async def read_continuation(identity):
+                            return await supervised_evidence(
+                                self.hass, self.entry, runtime.transport, identity, dt_util.now,
+                                grid_reader=self._grid_sample, continuing=True,
+                            )
+
+                        prepared = await runtime.prepare_reacceptance(
+                            actor, continuation_reader=read_continuation
+                        )
+                    else:
+                        prepared=await runtime.prepare_reacceptance(actor,locally_witnessed=locally_witnessed)
                     if not prepared:
                         return {"status":"standby_reacceptance_blocked","reason":runtime.reacceptance_blocker}
                 except Exception:
@@ -362,6 +387,7 @@ class ControllerOwner:
                         else:
                             self.automatic_outcome=completed.result().status
                 task.add_done_callback(retired)
+                self.keep_running = keep_running is True and resume and runtime.strategy == "native"
                 started=True
                 response={"status":"automatic_started"}
                 if restart_review_saved is not None:
@@ -384,6 +410,8 @@ class ControllerOwner:
             # Invalidate queued requests and an initialization that has not
             # constructed its runtime yet, even if this caller stops waiting.
             self.generation+=1
+            self.keep_running = False
+            self.continuation = None
             generation=self.generation
             self._revoke_control()
         async with self.action_lock:

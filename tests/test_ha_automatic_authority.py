@@ -288,8 +288,8 @@ class AuthorityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.runtime.run_automatic()).status,"grid_paused")
         self.transport.target=37
         self.states["climate.spa"].attributes["temperature"]=37
-        self.assertEqual((await self.runtime.run_automatic()).status,"external_target_changed")
-        self.assertIsNone(self.runtime.automatic_epoch)
+        self.assertEqual((await self.runtime.run_automatic()).status,"source_paused")
+        self.assertIsNotNone(self.runtime.automatic_epoch)
         self.assertEqual(self.transport.sent,[35.5,38.5,28])
 
     async def test_planned_pause_failed_release_disarms_and_is_not_retried(self):
@@ -349,7 +349,7 @@ class AuthorityTests(unittest.IsolatedAsyncioTestCase):
                 elif condition=="physical":
                     self.transport.target=37
                 elif condition=="history":
-                    self.journal.acknowledged_record.return_value["target"]=37
+                    self.journal.acknowledged_record.return_value["target"]=27.5
                 elif condition=="source":
                     self.journal.acknowledged_record.return_value["source"]="changed"
                 elif condition=="evidence":
@@ -403,7 +403,7 @@ class AuthorityTests(unittest.IsolatedAsyncioTestCase):
                 elif condition=="physical":
                     self.transport.target=37
                 elif condition=="history":
-                    self.journal.acknowledged_record.return_value["target"]=37
+                    self.journal.acknowledged_record.return_value["target"]=27.5
                 elif condition=="local":
                     self.runtime.local_evidence.return_value=Evidence(True,True,True,False,True,True)
                 elif condition=="no_reader":
@@ -467,4 +467,63 @@ class AuthorityTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(await self.runtime.prepare_reacceptance("admin"))
                 self.assertEqual(self.runtime.reacceptance_blocker,expected)
                 self.assertIsNone(self.runtime.acceptance_proof)
+                self.assertEqual(self.transport.sent,[])
+
+    async def test_manual_low_reacceptance_preserves_acknowledged_history(self):
+        self.configure_restart()
+        self.transport.target=26.5
+        self.states["climate.spa"].attributes["temperature"]=26.5
+        self.program=replace(self.program,before=26.5,reason="standby_restore")
+        self.assertTrue(await self.runtime.prepare_reacceptance("admin"))
+        self.assertEqual(self.runtime.acceptance_proof,("admin",26.5,"previous-standby"))
+        self.assertTrue(await self.authority.review("admin"))
+        self.assertTrue(await self.runtime.arm_automatic("admin"))
+        self.assertEqual((await self.runtime.run_automatic()).status,"manual_hold")
+        self.assertEqual(self.runtime.demand_status()["last_acknowledged_target"],28)
+        self.assertEqual(self.runtime.demand_status()["external_target"],26.5)
+        self.assertEqual(self.transport.sent,[])
+        self.clock+=1800
+        self.now+=timedelta(seconds=1800)
+        for entity in ("binary_sensor.outage","binary_sensor.down"):
+            self.states[entity].attributes["source_updated_at"]=self.now.isoformat()
+        self.program=replace(self.program,target=38.5,reason="planned_preheat",booking="next",observed=self.clock)
+        self.assertEqual((await self.runtime.run_automatic()).status,"acknowledged")
+        self.assertEqual(self.transport.sent,[38.5])
+
+    async def test_native_manual_low_waits_for_ha_readback_agreement(self):
+        await self.native_heated()
+        self.transport.target=26.5
+        self.program=replace(self.program,before=26.5,target=28,reason="standby_restore",booking=None)
+        self.assertEqual((await self.runtime.run_automatic()).status,"source_paused")
+        self.assertEqual(self.transport.sent,[35.5,38.5])
+        self.states["climate.spa"].attributes["temperature"]=26.5
+        self.assertEqual((await self.runtime.run_automatic()).status,"manual_hold")
+        self.assertEqual(self.runtime.demand_status()["last_acknowledged_target"],38.5)
+        self.assertEqual(self.transport.sent,[35.5,38.5])
+        self.clock+=1800
+        self.now+=timedelta(seconds=1800)
+        for entity in ("binary_sensor.outage","binary_sensor.down"):
+            self.states[entity].attributes["source_updated_at"]=self.now.isoformat()
+        self.program=replace(self.program,target=38.5,reason="planned_preheat",booking="next",observed=self.clock)
+        self.assertEqual((await self.runtime.run_automatic()).status,"acknowledged")
+        self.assertEqual(self.transport.sent,[35.5,38.5,38.5])
+
+    async def test_manual_hold_still_blocks_uncertain_journal_and_changed_writers(self):
+        for reason in ("pending","writer"):
+            with self.subTest(reason=reason):
+                self.setUp()
+                self.configure_restart()
+                self.transport.target=26.5
+                self.states["climate.spa"].attributes["temperature"]=26.5
+                self.program=replace(self.program,before=26.5,reason="standby_restore")
+                self.assertTrue(await self.runtime.prepare_reacceptance("admin"))
+                self.assertTrue(await self.authority.review("admin"))
+                self.assertTrue(await self.runtime.arm_automatic("admin"))
+                if reason=="pending":
+                    self.journal.record={"operation":"pending"}
+                else:
+                    self.states["automation.writer"].state="on"
+                self.program=replace(self.program,target=38.5,reason="planned_preheat",booking="next")
+                self.assertIn((await self.runtime.run_automatic()).status,("unresolved_operation","authorization_changed"))
+                self.assertIsNone(self.runtime.automatic_epoch)
                 self.assertEqual(self.transport.sent,[])

@@ -41,11 +41,14 @@ FLAGS = (
     "fixed_rates_confirmed",
 )
 RATES = {"cheap_rate": 10, "standard_rate": 10, "heater_power": 20}
-# Never carry an earlier review or opt-in forward on an options edit.
-OPT_INS = (
+# Keep the existing native thermostat settings visible on an edit. The
+# source-bound review still has to match the saved configuration at resume.
+NATIVE_SETTINGS = (
     "commissioning_inventory_reviewed",
     "supervised_test_enabled",
     "automatic_acceptance_enabled",
+)
+OPT_INS = (
     "lighting_inventory_reviewed",
     "lighting_test_enabled",
     "telegram_planner_enabled",
@@ -121,6 +124,11 @@ def _options_schema(entry):
             **{
                 _optional(key, options.get(key)): _entity(["automation", "script"], multiple=True)
                 for key in ("commissioning_writers", "lighting_writers")
+            },
+            **{
+                vol.Required(key, default=options.get("control_strategy") == "native"
+                             and options.get(key) is True): bool
+                for key in NATIVE_SETTINGS
             },
             **{vol.Required(key, default=False): bool for key in OPT_INS},
             vol.Required(

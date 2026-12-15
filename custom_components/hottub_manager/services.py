@@ -122,16 +122,19 @@ class ManagerActions:
         validate_request(command, data, confirm)
         return await self.owner.supervised_action(self.actor, command, **data)
 
-    async def automatic_control(self, command, confirm=False, **data):
+    async def automatic_control(self, command, confirm=False, keep_running=False, **data):
+        if keep_running and command not in ("resume", "resume_local"):
+            raise ValueError("Only native resume supports keep_running")
+        options = {"keep_running": True} if keep_running else {}
         validate_automatic_request(command, data, confirm)
         if command == "status":
             return await self.owner.status()
         if command == "start":
             return await self.owner.start_automatic(self.actor)
         if command == "resume":
-            return await self.owner.start_automatic(self.actor, resume=True)
+            return await self.owner.start_automatic(self.actor, resume=True, **options)
         if command == "resume_local":
-            return await self.owner.start_automatic(self.actor, resume=True, locally_witnessed=True)
+            return await self.owner.start_automatic(self.actor, resume=True, locally_witnessed=True, **options)
         result = await self.owner.supervised_action(self.actor, "cancel")
         return {
             **result,
@@ -258,6 +261,7 @@ def register(hass):
             vol.Required("command"): vol.In(
                 ("status", "start", "resume", "resume_local", "cancel")
             ),
+            vol.Optional("keep_running", default=False): bool,
             CONFIRM: bool,
         },
     )

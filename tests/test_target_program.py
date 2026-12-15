@@ -107,3 +107,20 @@ class ProgramTests(unittest.TestCase):
         self.assertIsNone(build_native_program(proposal,physical,booking_target=38,**kw)[0])
         self.assertIsNone(self.build(physical=physical)[0])
         self.assertFalse(replace(p,strategy="unexpected").usable(101))
+
+    def test_native_physical_minimum_is_not_the_requested_minimum(self):
+        kw={k:v for k,v in self.kw.items() if k not in ("active_target","advice")}
+        for baseline in (26.5,27,27.5):
+            physical=self.physical|{"spa_physical_target":baseline}
+            for target,reason in ((28,"standby_restore"),(38.5,"planned_preheat")):
+                p,status=build_native_program(Shadow(target,reason,"would_change"),
+                    physical,booking_target=38.5,**kw)
+                self.assertEqual(status,"candidate")
+                self.assertEqual((p.before,p.target),(baseline,target))
+                self.assertTrue(p.requires_native)
+                self.assertFalse(replace(p,target=26.5).usable(101))
+            self.assertIsNone(self.build(physical=physical)[0])
+        for baseline in (26,26.7,40.5,True,None):
+            physical=self.physical|{"spa_physical_target":baseline}
+            self.assertIsNone(build_native_program(Shadow(38.5,"planned_preheat","would_change"),
+                physical,booking_target=38.5,**kw)[0])

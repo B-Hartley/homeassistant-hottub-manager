@@ -290,3 +290,23 @@ class EvidenceTests(unittest.IsolatedAsyncioTestCase):
         self.states["automation.writer"].state="on"
         _,report=evidence_report(self.states,self.options,"climate.spa",r,True,self.now)
         self.assertFalse(report["measurement_probe_preview"]["checks_clear_if_witnessed"])
+
+    async def test_clean_handover_rechecks_activity_and_physical_inputs(self):
+        self.options["control_strategy"] = "native"
+        for key in ("binary_sensor.people", "sensor.lid"):
+            self.states[key].attributes = {}
+
+        async def handover():
+            return await supervised_evidence(
+                self.hass, self.entry, self.transport, "admin", lambda: self.now, continuing=True
+            )
+
+        self.assertFalse((await self.evidence()).clear)
+        self.assertTrue((await handover()).clear)
+        for key, value in (("binary_sensor.people", "on"), ("sensor.lid", "open"),
+                           ("sensor.lid", "unavailable"), ("automation.writer", "on"),
+                           ("binary_sensor.outage", "on")):
+            with self.subTest(key=key, value=value), unittest.mock.patch.object(self.states[key], "state", value):
+                self.assertFalse((await handover()).clear)
+        self.transport.read.return_value = Reading(36, 26.5, 40, .5, True, True, True, "High", "Off", "ready")
+        self.assertFalse((await handover()).clear)
