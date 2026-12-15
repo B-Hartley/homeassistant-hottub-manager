@@ -681,3 +681,14 @@ test("cooling anchor diagnostics distinguish reset from actual lost anchor",()=>
   assert.ok(texts.some(t=>t.includes("Cooling anchors lost since load: 1")&&t.includes("physical packet unavailable")));
   assert.equal(requests.length,0);
 });
+
+ test("manual hold retains the schedule without claiming write permission",()=>{
+   const {card,requests}=createCard({controller:{state:"automatic_manual_hold",physical_commands_enabled:false,
+     automatic_controller:{enabled:true,armed:true,running:true,last_cycle:"manual_hold"},
+     automatic_demand:{state:"external_override",last_acknowledged_target:28,external_target:26.5,manual_hold:true}}});
+   const texts=descendants(card.shadowRoot).map(n=>n.textContent);
+   assert.ok(texts.some(t=>t.includes("Manual turn-down to 26.5 °C")));
+   assert.ok(texts.some(t=>t.includes("schedule remains enabled")));
+   assert.ok(!texts.some(t=>t.includes("Automatic ownership was released")));
+   assert.equal(requests.length,0);
+ });
