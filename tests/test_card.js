@@ -187,7 +187,7 @@ test("commissioning diagnostics are read-only and show separate blockers", () =>
     checks:{writers:["automation.writer: enabled or running"],physical:[],lid:["Lid not confirmed closed"]}
   }}});
   const nodes=descendants(card.shadowRoot);
-  assert.ok(nodes.some(n=>n.textContent==="Controller commissioning (read-only)"));
+  assert.ok(nodes.some(n=>n.textContent==="Temperature control"));
   assert.ok(nodes.some(n=>n.textContent.includes("physical commands disabled")));
   assert.ok(nodes.some(n=>n.textContent.includes("automation.writer: enabled or running")));
   assert.ok(nodes.some(n=>n.textContent==="Physical thermostat: Clear"));
@@ -542,8 +542,8 @@ test("automatic acceptance status is read-only and distinguishes opt-in from arm
   const disarmed=createCard({controller:{state:"disarmed",physical_commands_enabled:false,
     automatic_controller:{enabled:true,running:false,supervised_pass_available:false}}});
   const texts=descendants(disarmed.card.shadowRoot).map(n=>n.textContent);
-  assert.ok(texts.includes("Automatic acceptance: opt-in enabled; explicit start required"));
-  assert.ok(texts.includes("Same-runtime supervised test: pass required"));
+  assert.ok(texts.includes("Automatic control stopped"));
+  assert.ok(!texts.some(t=>t?.includes("pass required")));
   assert.ok(texts.some(t=>t.includes("physical commands disabled")));
   const armed=createCard({controller:{state:"automatic_armed",physical_commands_enabled:true,
     automatic_controller:{enabled:true,running:true,supervised_pass_available:true,last_cycle:"already_set"}}});
@@ -680,4 +680,17 @@ test("cooling anchor diagnostics distinguish reset from actual lost anchor",()=>
   assert.ok(texts.some(t=>t.includes("Cooling evidence last reset: lid not confirmed closed")));
   assert.ok(texts.some(t=>t.includes("Cooling anchors lost since load: 1")&&t.includes("physical packet unavailable")));
   assert.equal(requests.length,0);
+});
+
+test("native operation shows manual hold and source pause without commissioning prompts",()=>{
+  for(const [state,label] of [["automatic_manual_hold","respecting a manual adjustment"],
+                              ["automatic_source_paused","waiting for fresh spa data"]]){
+    const {card,requests}=createCard({controller:{state,physical_commands_enabled:false,
+      automatic_controller:{enabled:true,running:true,keep_running:true,strategy:"native"},
+      diagnostics:{test_preview:{enabled:true},local_test_preview:{supported:true}}}});
+    const texts=descendants(card.shadowRoot).map(n=>n.textContent);
+    assert.ok(texts.includes("Scheduler running · "+label));
+    assert.ok(!texts.some(t=>/commissioning|pass required|supervised test/i.test(t)));
+    assert.equal(requests.length,0);
+  }
 });

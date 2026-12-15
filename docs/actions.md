@@ -56,14 +56,34 @@ A patch may include `enabled` (boolean), `start` and `end` (local HH:MM), `end_d
 - `hottub_manager.history_import` needs `entry_id`, Recorder history, verified thermal learning and mapped outdoor temperature, lid and jets. Set `days` to 1–14 (default 3). **Start with `dry_run: true`** to compare the candidate and current calibration. The default is false and can save a nonempty import. `replace_existing` defaults to false and must be true to replace existing observations. A preview never writes. The response reports status, dates, candidate and imported counts, comparison and quality diagnostics.
 - `hottub_manager.maintenance_command` requires `entry_id`, the snapshot's `maintenance.revision` as `revision`, `command` and `confirm: true`. Use `import_legacy` without `kind` to copy available timestamps. With local logging enabled, `record` takes `kind` of `chlorine`, `filter` or `water`. The response contains the updated revision and records. This action never operates equipment or doses chemicals.
 
-## Commissioning and recovery
+## Resume a live native controller
+
+After installing **0.1.1**, restart Home Assistant and check the version sensor. As an administrator, open **Developer Tools → Actions** and switch to YAML mode. Use your own control health entity if you renamed it.
+
+```yaml
+action: hottub_manager.automatic_control
+data:
+  entry_id: "{{ config_entry_id('sensor.hot_tub_manager_control_health') }}"
+  command: resume
+  confirm: true
+  keep_running: true
+```
+
+A successful call returns `automatic_started`. Check `automatic_control` with `command: status` for the scheduler, write permission and last cycle. If ordinary lid and occupancy sensors lack source timestamps, use `resume_local` **only while beside the empty spa with the lid closed, staying there through the restart of control**. Check for other writers and unresolved operations first. Never automate this confirmation.
+
+- The saved native review must match the administrator, thermostat and configuration. Resume checks the journal, physical packet, grid, writer inventory and current schedule. It sends no test command. A matching elevated target must be due to return to standby or match the active plan.
+- A lower physical target from 26.5 to 28 °C can start a 30-minute manual hold. The manager only requests 28–40 °C. It respects further verified manual changes for another 30 minutes, then evaluates the latest plan, which may restore standby or heat for a booking. During a temporary packet gap at standby, the scheduler can wait without writing.
+- With `keep_running: true`, clean shutdown or reload of an active native scheduler records a single-use request, valid for 15 minutes. The next startup checks the administrator, original source, unchanged review, last acknowledged operation, journal, grid, competing writers and new plan. For ordinary sensors with no source timestamp, continuation checks current empty and closed indications and fresh physical confirmation that both jet pumps are off. It does not repeat a local confirmation. A missing state, contradictory reading, unresolved operation or failed check blocks continuation. Inspect the last outcome and resume manually if blocked.
+- A crash produces no clean handover. `command: cancel` stops the scheduler and cancels continuation without resetting the physical thermostat. Confirm the actual setpoint. Schedule pause and controller cancellation are separate actions.
+
+## Initial setup and recovery
 
 **Keep commissioning off during observation.** These actions can change physical equipment. Automatic control is experimental. Prepare a handover and recovery plan with the responsible operator. Never automate a confirmation or a locally witnessed action. Confirm the tub is empty, the lid is closed and you will remain beside it throughout any locally witnessed procedure. Do not share permits or paste responses into public issues.
 
 | Action | Inputs, commands and responses |
 | --- | --- |
 | `hottub_manager.supervised_test` | Requires `entry_id` and `command`. See the [supervised procedure](supervised-command.md). `prepare` takes the verified downward test `target` in °C. `prepare_local` and `prepare_probe` additionally require local `confirm: true`. A probe uses the unchanged target. Preparation returns the prior and requested target, a single-use `token` and its 60-second lifetime. The matching `execute`, `execute_local` or `execute_probe` takes that token and explicit confirmation. The response reports status and operation. `cancel` revokes permission. `inspect_recovery` checks pending state. `review_recovery` requires the pending `operation`, independently observed `target` and confirmation. |
-| `hottub_manager.automatic_control` | Requires `entry_id` and `command`. `status` reads current state. `start`, `resume` and `resume_local` require `confirm: true`. Start requires separate opt-in, writer review, a successful supervised test in the current runtime and current readiness. Resume requires saved native review, verified standby and renewed checks. Local resume also requires in-person witnessing. The result reports whether acceptance succeeded or was blocked. `cancel` revokes authority without sending a new thermostat target. Verify the actual setpoint before handing over. |
+| `hottub_manager.automatic_control` | Requires `entry_id` and `command`. `status` reads current state. `start`, `resume` and `resume_local` require `confirm: true`. Start requires separate opt-in, writer review, a successful supervised test in the current runtime and current readiness. Resume requires a saved native review and renewed checks. Optional `keep_running` defaults to false and applies only to native resume commands. Local resume also requires in-person witnessing. The result reports whether acceptance succeeded or was blocked. `cancel` revokes authority without sending a new thermostat target. Verify the actual setpoint before handing over. |
 | `hottub_manager.lighting_test` | Requires `entry_id` and `command`. After a separate lighting review, `prepare` returns a 60-second single-use `token`. `execute` takes the token and `confirm: true` for one flash. The response includes status and, when applicable, the event ID. `cancel` revokes the permit. `inspect_recovery` checks a pending event. `review_recovery` requires its `event` ID, independently verified `observed` state (true for on) and confirmation. |
 
 Recovery reviews record evidence without issuing another command. If a call times out, inspect the physical state and pending journal before deciding what to do. An error can occur after transmission.

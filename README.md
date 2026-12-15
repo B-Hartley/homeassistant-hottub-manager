@@ -2,9 +2,9 @@
 
 A Home Assistant custom integration in development for booking hot-tub sessions and managing thermostat demand through **Spa Client**.
 
-**[Version 0.1.0](https://github.com/B-Hartley/homeassistant-hottub-manager/releases/tag/v0.1.0) · Local observation and planning**
+**[Version 0.1.1](https://github.com/B-Hartley/homeassistant-hottub-manager/releases/tag/v0.1.1) · Native schedule continuity**
 
-Normal operation remains observation-only. A separate, disabled-by-default administrator acceptance workflow now connects the automatic controller after an explicitly confirmed downward test, readiness review and verification of competing writers. It never arms on startup or reload. The automatic thermostat controller has not been physically commissioned.
+New entries start in observation mode. For a previously reviewed native installation, [resume the schedule](docs/actions.md#resume-a-live-native-controller) with `keep_running` to continue through clean restarts and reloads. The controller checks the current plan and physical target before taking action. Manual adjustments temporarily pause automatic commands.
 
 [Install, configure or remove the integration](docs/observer-install.md) · [Action reference](docs/actions.md) · [Quality review and Silver progress](docs/quality-review.md)
 
@@ -56,4 +56,4 @@ The requested High-range operational Off setting is **28°C**, validated against
 
 Instance entity mappings, tariff/account information, historical observations, learned coefficients, notification destinations and migration inventories remain local and are not versioned in this public repository. Public examples describe interfaces and algorithms rather than a household's runtime configuration.
 
-Normal operation remains in observation mode with zero automatic device writes. The explicit supervised test is separate and disabled by default. Control is enabled only after the selected device capabilities, existing writers and recovery behavior have been checked. Native filtration remains with spa firmware and Spa Client schedules. Shower control and water-flow inference are outside the first-release scope.
+The explicit supervised test is separate and disabled by default. Control is enabled only after the selected device capabilities, existing writers and recovery behavior have been checked. Native filtration remains with spa firmware and Spa Client schedules. Shower control and water-flow inference are outside the first-release scope.

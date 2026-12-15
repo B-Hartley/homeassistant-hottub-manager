@@ -1,5 +1,5 @@
 /* Hot Tub Manager advisory Lovelace card. No physical thermostat calls. */
-const HOTTUB_MANAGER_CARD_VERSION = "0.1.0";
+const HOTTUB_MANAGER_CARD_VERSION = "0.1.1";
 class HotTubManagerCard extends HTMLElement {
   constructor() {
     super();
@@ -251,8 +251,21 @@ class HotTubManagerCard extends HTMLElement {
     style.textContent+=" ha-card{padding:12px} .telemetry{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin:8px 0} .metric{padding:6px 8px}.metric strong{font-size:1rem}.disclosure{margin:10px 0;border-top:1px solid var(--divider-color);padding-top:8px}.disclosure summary{cursor:pointer;font-weight:600}.actions{gap:5px;margin:8px 0}button{padding:6px 9px} th,td{padding:6px 3px} .field{flex-wrap:wrap} @media(min-width:600px){.telemetry{grid-template-columns:repeat(4,minmax(0,1fr))}}";
     const card=this.node("ha-card",null,r);
     this.node("h2",this.config.title||"Hot Tub Manager",card);
-    const activeControl=this.plan?.controller?.physical_commands_enabled===true;
-    this.node("div",activeControl?"Automatic acceptance — each command requires current evidence":"Observation mode — no automatic physical control",card,"muted");
+    const controllerState=this.plan?.controller;
+    const native=controllerState?.automatic_controller?.strategy==="native";
+    const activeControl=controllerState?.physical_commands_enabled===true;
+    const states={
+      automatic_manual_hold:"Scheduler running · respecting a manual adjustment",
+      automatic_source_paused:"Scheduler running · waiting for fresh spa data",
+      automatic_grid_paused:"Scheduler running · waiting for grid clearance",
+      automatic_releasing:"Returning the spa to standby",
+      recovery_required:"Check pending thermostat command",
+      journal_unavailable:"Command history unavailable"
+    };
+    const label=Object.hasOwn(states,controllerState?.state)?states[controllerState.state]:
+      activeControl?"Automatic temperature control active":
+      controllerState?.automatic_controller?.enabled?"Automatic control stopped":"Observation mode — no automatic physical control";
+    this.node("div",label,card,"muted");
     if(this.error)this.node("p",this.error,card,"error").setAttribute("role","alert");
     if(!this.plan){this.button(this.busy?"Loading…":"Load planner",card,()=>this.refresh());return;}
     const p=this.plan;
@@ -381,7 +394,7 @@ class HotTubManagerCard extends HTMLElement {
       this.node("small","Legacy calculated target: "+fmt(t.legacy_target," °C")+" · "+(t.legacy_target_status||"not configured"),diagnostics);
       if(Number.isFinite(t.native_legacy_difference))this.node("small","Native minus rounded legacy target: "+fmt(t.native_legacy_difference," °C"),diagnostics);
       if(Number.isFinite(t.native_legacy_compared_minutes))this.node("small","Legacy comparison (up to 24h): "+t.native_legacy_compared_minutes+" min · mean absolute difference "+fmt(t.native_legacy_mean_difference," °C"),diagnostics,"muted");
-      this.node("small","Commissioning: "+(t.commissioning_status||"Unknown")+" · "+(t.commissioning_blockers||"—"),diagnostics);
+      if(!native)this.node("small","Commissioning: "+(t.commissioning_status||"Unknown")+" · "+(t.commissioning_blockers||"—"),diagnostics);
       this.node("small","Shadow audit (up to 24h): "+(t.shadow_match_minutes??0)+" min match / "+(t.shadow_change_minutes??0)+" min different / "+(t.shadow_withheld_minutes??0)+" min withheld",diagnostics);
       this.node("small","Mean absolute setpoint difference: "+fmt(t.shadow_mean_difference," °C")+" · main reason: "+(t.shadow_top_reason||"—"),diagnostics,"muted");
       this.node("small","Shadow reason: "+(t.shadow_reason||"Unknown"),diagnostics,"muted");
@@ -403,7 +416,7 @@ class HotTubManagerCard extends HTMLElement {
       }
       const lighting=p.lighting_commissioning;
       if(lighting){
-        this.node("small","Lighting commissioning: "+(lighting.state||"Unknown")+" · "+(lighting.enabled===true?"Test option enabled":"Test option disabled")+" (no automatic lighting)",diagnostics,"muted");
+        this.node("small",(native?"Lighting status: ":"Lighting commissioning: ")+(lighting.state||"Unknown")+" · "+(lighting.enabled===true?"Test option enabled":"Test option disabled")+" (no automatic lighting)",diagnostics,"muted");
         for(const blocker of lighting.blockers||[])this.node("small","Lighting: "+blocker,diagnostics,"muted");
         if(lighting.pending_event)this.node("small","Unresolved light test — inspect and review before reloading; no automatic cleanup.",diagnostics,"error");
       }
@@ -442,16 +455,14 @@ class HotTubManagerCard extends HTMLElement {
     }
     const controller=p.controller;
     if(controller){
-      const section=this.disclosure(card,"controller","Controller commissioning (read-only)");
-      this.node("small","Controller: "+(controller.state||"Unknown")+" · "+(controller.physical_commands_enabled===true?"automatic acceptance active (each write requires current evidence)":"automatic physical commands disabled"),section);
+      const section=this.disclosure(card,"controller","Temperature control");
+      this.node("small","Controller: "+(controller.state||"Unknown")+" · "+(controller.physical_commands_enabled===true?"active (each write requires current evidence)":"automatic physical commands disabled"),section);
       const automatic=controller.automatic_controller;
       if(automatic){
-        this.node("small","Automatic acceptance: "+(automatic.enabled===true?"opt-in enabled; explicit start required":"opt-in disabled"),section,"muted");
-        this.node("small","Same-runtime supervised test: "+(automatic.supervised_pass_available===true?"pass recorded":"pass required"),section,"muted");
+        if(automatic.keep_running)this.node("small","Continue after a clean restart · on",section,"muted");
         if(automatic.running===true)this.node("small","Scheduler running · "+(automatic.last_cycle||"starting"),section,"muted");
         if(automatic.last_outcome)this.node("small","Last automatic outcome: "+automatic.last_outcome,section,"muted");
       }
-      this.node("small","Supervised testing: "+(controller.supervised_test_enabled===true?"enabled, explicit action only":"disabled"),section,"muted");
       const acknowledged=controller.last_acknowledged_command;
       if(acknowledged&&Number.isFinite(acknowledged.target)){
         this.node("small","Last confirmed thermostat command: "+fmt(acknowledged.target," °C")+" (history; current target and ownership must be checked)",section,"muted");
@@ -459,7 +470,11 @@ class HotTubManagerCard extends HTMLElement {
       const demand=controller.automatic_demand;
       if(demand&&Number.isFinite(demand.last_acknowledged_target)){
         this.node("small","Last confirmed managed target: "+fmt(demand.last_acknowledged_target," °C"),section,"muted");
-        if(demand.state==="uncertain"){
+        if(demand.manual_hold===true){
+          const minutes=Math.ceil(demand.manual_hold_remaining_seconds/60);
+          this.node("small","Manual target "+fmt(demand.external_target," °C")+" · "+
+            (minutes>0?minutes+" min remaining":"waiting for the current plan"),section,"muted");
+        }else if(demand.state==="uncertain"){
           this.node("small","A command outcome is uncertain. Review the current thermostat and pending operation before resuming.",section,"error");
         }else if(demand.review_required===true){
           this.node("small","Control stopped with a previous heating target recorded. Check the current thermostat before resuming.",section,"error");
@@ -516,12 +531,12 @@ class HotTubManagerCard extends HTMLElement {
           this.node("small",writer.entity+" · "+status+" · active runs "+(Number.isInteger(writer.current)?writer.current:"unknown"),section,writer.clear===true?"muted":"error");
         }
       }
-      const preview=controller.diagnostics?.test_preview;
+      const preview=!native&&controller.diagnostics?.test_preview;
       if(preview){
         this.node("small",preview.candidate_available===true&&Number.isFinite(preview.target)&&Number.isFinite(preview.before)?"Possible supervised test: "+fmt(preview.before," °C")+" to "+fmt(preview.target," °C")+" (not authorized)":preview.candidate_reason==="at_standby"?"At 28 °C standby. Wait for a normal heating session to raise the setpoint before the downward test.":"No eligible downward half-degree test setpoint",section,"muted");
         this.node("small","Test prerequisites: "+(preview.evidence_clear===true?"evidence currently clear":"blocked")+" · "+(preview.enabled===true?"option enabled":"option disabled"),section,"muted");
       }
-      const local=controller.diagnostics?.local_test_preview;
+      const local=!native&&controller.diagnostics?.local_test_preview;
       if(local?.supported===true){
         this.node("small","Local commissioning: "+(local.checks_clear_if_witnessed===true?"remaining evidence clear if witnessed in person":"additional checks blocked")+" · "+(local.candidate_available===true?"downward candidate available":"no downward candidate")+" · "+(local.enabled===true?"option enabled":"option disabled"),section,"muted");
         for(const [key,issues] of Object.entries(local.blockers||{})){
@@ -529,12 +544,12 @@ class HotTubManagerCard extends HTMLElement {
         }
         this.node("small","Only while beside the empty tub with the lid closed: use supervised_test prepare_local and execute_local, confirming each action. This preview is not permission to heat.",section,"muted");
       }
-      const probe=controller.diagnostics?.measurement_probe_preview;
+      const probe=!native&&controller.diagnostics?.measurement_probe_preview;
       if(probe?.supported===true){
         this.node("small","Same-target measurement experiment: "+(probe.candidate_available===true?fmt(probe.target," °C")+" unchanged target available":"requires idle Ready spa")+" · "+(probe.enabled===true&&probe.checks_clear_if_witnessed===true?"local checks available":"not ready for local test"),section,"muted");
         this.node("small","Only a locally witnessed prepare_probe / execute_probe experiment. An unchanged setpoint is not proof of circulation or a fresh temperature.",section,"muted");
       }
-      this.node("small","Diagnostic checks do not grant permission to control the spa.",section,"muted");
+      if(!native)this.node("small","Diagnostic checks do not grant permission to control the spa.",section,"muted");
     }
     const telegram=p.telegram_planner;
     if(telegram)this.node("small","Telegram planner: "+(telegram.status==="listening"?"Listening for /htm (planning only)":telegram.status==="disabled"?"Disabled":telegram.status||"Unavailable"),diagnostics,"muted");

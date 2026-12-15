@@ -284,3 +284,12 @@ class NativeScheduleTests(unittest.TestCase):
         for entity in ("climate.spa","switch.spa","number.spa"):
             states[entity]=SimpleNamespace(state="38.5",attributes={"unit_of_measurement":"°C"})
             self.assertEqual(legacy_target(states,entity),(None,"invalid_source"))
+
+    def test_below_standby_physical_setpoint_can_plan_without_lowering_target_floor(self):
+        physical=self.physical|{"spa_physical_target":26.5}
+        self.assertEqual(self.proposal(physical=physical).target,38.5)
+        p=self.proposal(physical=physical,session=None)
+        self.assertEqual((p.target,p.reason),(28,"standby_restore"))
+        self.assertIsNone(self.proposal(physical=physical,paused=True).target)
+        self.assertIsNone(self.proposal(physical=physical,event_down=True).target)
+        self.assertIsNone(self.proposal(physical=physical|{"spa_physical_target":26}).target)

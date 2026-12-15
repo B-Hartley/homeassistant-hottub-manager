@@ -1,8 +1,8 @@
 # Current implementation status
 
-Updated **13 December 2026** for the dev.46 explicitly opted-in automatic acceptance workflow. Version **0.1.0** includes the subsequent changes through dev.62 and the [Silver review](quality-review.md). The earlier [first-release scope](design-review-2026-12-05.md) remains the product boundary; its baseline findings are not a current feature inventory.
+**0.1.1** adds [native scheduler continuity](actions.md#resume-a-live-native-controller), manual target holds and a no-command wait for temporary standby packet gaps. The notes below describe earlier development stages.
 
-**Normal operation remains observation-only with editable planning state. The administrator-only supervised test options and automatic thermostat acceptance opt-in are disabled by default. The optional Telegram planner replies only to explicitly authorized requests and is disabled by default. There is no automatic lighting writer.** An accepted booking, a feasible forecast or a passing diagnostic checklist does not authorize a physical command. Existing heating automations remain responsible for operation.
+New installations start in observation mode. A reviewed native controller can continue across clean reloads after explicit opt-in. Lighting tests and Telegram planning are separate.
 
 ## Connected behavior and remaining limits
 

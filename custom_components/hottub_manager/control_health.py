@@ -28,6 +28,8 @@ def control_health(status):
         health="review_required"
     elif state=="automatic_grid_paused" and running and armed and enabled:
         health="grid_paused"
+    elif state in ("automatic_source_paused", "automatic_manual_hold") and running and armed and enabled:
+        health = state.removeprefix("automatic_")
     elif state=="automatic_armed" and running and armed and enabled:
         health="active"
     elif state=="automatic_releasing" and running:

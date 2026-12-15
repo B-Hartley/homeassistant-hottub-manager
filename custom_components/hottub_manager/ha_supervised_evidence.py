@@ -75,8 +75,8 @@ def verified_grid_sample(sample,entity,options):
 def grid_clear(states,options,now):
     return not grid_blockers(states,options,now)
 
-def local_test_evidence(states,options,physical,evidence,sources):
-    """Evaluate corroboration only, not the administrator's local attestation."""
+def corroborate_activity(states,options,physical,evidence,sources):
+    """Check raw signals and both physical pumps when source timestamps are absent."""
     if options.get("control_strategy")!="native":
         return evidence
     signals=read_signals(states,options.get("activity_bindings",{}))
@@ -132,7 +132,7 @@ def evidence_report(states,options,entity,physical,admin,now,*,grid_sample=None)
     target=downward_candidate(physical) if agreement else None
     test_reason=("available" if target is not None else "at_standby" if agreement
                  and physical.native_mode=="ready" and physical.target==28 else "unavailable")
-    local=local_test_evidence(states,options,physical,evidence,sources)
+    local=corroborate_activity(states,options,physical,evidence,sources)
     native=options.get("control_strategy")=="native"
     local_blockers={key:issues for key,issues,clear in zip(checks,checks.values(),
         (local.administrator,local.writers_suspended,local.grid_clear,
@@ -165,7 +165,7 @@ async def administrator(hass,actor):
     user=await hass.auth.async_get_user(actor)
     return bool(user is not None and user.is_admin is True and user.is_active is True)
 
-async def supervised_evidence(hass,entry,transport,actor,now,*,grid_reader=None,locally_witnessed=False):
+async def supervised_evidence(hass,entry,transport,actor,now,*,grid_reader=None,locally_witnessed=False,continuing=False):
     """Re-read evidence on each authorization; unknowns fail closed."""
     try:
         admin=await administrator(hass,actor)
@@ -179,6 +179,8 @@ async def supervised_evidence(hass,entry,transport,actor,now,*,grid_reader=None,
         physical=await transport.read()
         grid_sample=age_grid_sample(grid_sample,grid_started,monotonic())
         evidence,report=evidence_report(hass.states,entry.options,entity,physical,admin,now(),grid_sample=grid_sample)
-        return local_test_evidence(hass.states,entry.options,physical,evidence,report["sources"]) if locally_witnessed is True else evidence
+        if locally_witnessed is True or continuing is True:
+            return corroborate_activity(hass.states,entry.options,physical,evidence,report["sources"])
+        return evidence
     except Exception:
         return Evidence(False,False,False,False,False,False)

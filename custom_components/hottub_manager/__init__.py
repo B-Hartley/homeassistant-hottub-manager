@@ -1,4 +1,4 @@
-"""Hot Tub Manager lifecycle and disabled-by-default commissioning."""
+"""Hot Tub Manager lifecycle and native scheduler handover."""
 
 from __future__ import annotations
 
@@ -23,7 +23,12 @@ async def _async_close_runtime(observer: Observer) -> None:
     try:
         owner = getattr(observer, "controller_owner", None)
         if owner is not None:
-            await owner.close()
+            if getattr(owner, "keep_running", False):
+                from .continuation import close_for_restart
+
+                await close_for_restart(owner)
+            else:
+                await owner.close()
     finally:
         try:
             telegram = getattr(observer, "telegram_planner", None)
@@ -71,6 +76,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: HotTubConfigEntry) -> bo
                 # Never log raw bot errors (they can include credentials).
                 observer.telegram_setup_status = "adapter_unavailable"
         entry.async_on_unload(entry.add_update_listener(_reload_options))
+        if getattr(entry, "options", {}).get("control_strategy") == "native":
+            from .continuation import setup_continuation
+
+            await setup_continuation(hass, entry, observer.controller_owner)
     except BaseException:
         try:
             await _async_close_runtime(observer)

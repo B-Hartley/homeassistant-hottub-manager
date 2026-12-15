@@ -1,7 +1,7 @@
 """Read-only handover warnings; never grants authority or writes a thermostat."""
 from math import isfinite
 
-ACTIVE=frozenset(("active","grid_paused","releasing"))
+ACTIVE=frozenset(("active","grid_paused","releasing","manual_hold","source_paused"))
 GRACE_SECONDS=120
 
 MESSAGES={
