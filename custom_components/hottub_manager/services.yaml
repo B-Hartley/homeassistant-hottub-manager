@@ -11,7 +11,7 @@ session_command:
       required: true
       selector:
         select:
-          options: [use_now, ready_by, extend, end, skip_next, pause, resume, boost, edit_booking, cancel_booking, restore_booking]
+          options: [use_now, ready_by, extend, end, skip_next, pause, resume, boost, edit_booking, cancel_booking, restore_booking, move_next]
     revision:
       required: true
       selector:
@@ -41,7 +41,7 @@ session_command:
       selector:
         text:
     booking_id:
-      description: Exact booking ID from the planner snapshot. Required for edit, cancel and restore; recommended for End, Extend, Boost and Skip next.
+      description: Exact booking ID from the planner snapshot. Required for move_next, edit, cancel and restore; recommended for End, Extend, Boost and Skip next. Move_next retains duration and target.
       selector:
         text:
     schedule_revision:
