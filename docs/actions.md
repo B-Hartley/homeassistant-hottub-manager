@@ -98,3 +98,9 @@ The request expires after three hours. Cancel, reload or restart clears a pendin
 | `hottub_manager.lighting_test` | Requires `entry_id` and `command`. After a separate lighting review, `prepare` returns a 60-second single-use `token`. `execute` takes the token and `confirm: true` for one flash. The response includes status and, when applicable, the event ID. `cancel` revokes the permit. `inspect_recovery` checks a pending event. `review_recovery` requires its `event` ID, independently verified `observed` state (true for on) and confirmation. |
 
 Recovery reviews record evidence without issuing another command. If a call times out, inspect the physical state and pending journal before deciding what to do. An error can occur after transmission.
+
+## Editable next session card
+
+[Download next-session.yaml](next-session.yaml) for a compact card that shows the next future booking even during an active session. It requires one Hot Tub Manager entry, a Home Assistant administrator and custom button-card 7. Use the card YAML in a manual card, or save it beside your views directory and include it from a view with `- !include ../next-session.yaml`.
+
+Select **Change time**, choose the new local start time and press **Save**. A one-off booking keeps its target and duration. A recurring session gets an exception for that date only. If the plan changes during editing, cancel and reopen the editor. The card refreshes every 30 seconds when you are not editing.
