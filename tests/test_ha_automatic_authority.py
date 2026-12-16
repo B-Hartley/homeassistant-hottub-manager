@@ -469,6 +469,22 @@ class AuthorityTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNone(self.runtime.acceptance_proof)
                 self.assertEqual(self.transport.sent,[])
 
+    async def test_persistent_standby_start_uses_live_booking_without_new_hold(self):
+        self.configure_restart()
+        self.transport.target=26.5
+        self.states["climate.spa"].attributes["temperature"]=26.5
+        self.program=replace(self.program,before=26.5,target=38.5,reason="planned_preheat",booking="next")
+        self.assertTrue(await self.runtime.prepare_reacceptance("admin"))
+        self.assertTrue(await self.authority.review("admin"))
+        self.assertTrue(await self.runtime.arm_automatic("admin", persistent=True))
+        status=self.runtime.demand_status()
+        self.assertEqual(status["last_acknowledged_target"],28)
+        self.assertEqual(status["external_target"],26.5)
+        self.assertFalse(status["manual_hold"])
+        self.assertEqual(self.transport.sent,[])
+        self.assertEqual((await self.runtime.run_automatic()).status,"acknowledged")
+        self.assertEqual(self.transport.sent,[38.5])
+
     async def test_manual_low_reacceptance_preserves_acknowledged_history(self):
         self.configure_restart()
         self.transport.target=26.5

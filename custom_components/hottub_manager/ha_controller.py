@@ -369,7 +369,10 @@ class ControllerOwner:
             try:
                 if not await authority.review(actor):
                     return {"status":"review_required"}
-                if self.closed or generation!=self.generation or not await runtime.arm_automatic(actor):
+                persistent = self.persistent is not None and continuation is self.persistent
+                if self.closed or generation!=self.generation or not await runtime.arm_automatic(
+                    actor, persistent=persistent
+                ):
                     return {"status":"automatic_disarmed"}
                 if self.closed or generation!=self.generation:
                     return {"status":"automatic_disarmed"}

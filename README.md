@@ -2,7 +2,7 @@
 
 A Home Assistant custom integration in development for booking hot-tub sessions and managing thermostat demand through **Spa Client**.
 
-**[Version 0.1.3](https://github.com/B-Hartley/homeassistant-hottub-manager/releases/tag/v0.1.3) · Persistent native scheduling**
+**[Version 0.1.4](https://github.com/B-Hartley/homeassistant-hottub-manager/releases/tag/v0.1.4) · Persistent native scheduling**
 
 New entries start in observation mode. On a reviewed native installation, [enable scheduling once](docs/actions.md#resume-a-live-native-controller). The manager remembers this setting through restarts, reloads and Power Down until you cancel. It rechecks current conditions before controlling the spa.
 
