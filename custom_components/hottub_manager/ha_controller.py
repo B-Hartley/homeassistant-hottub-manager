@@ -29,6 +29,8 @@ class ControllerOwner:
         self.journal=Journal(hass,entry.entry_id)
         self.restart_review=Store(hass,1,f"hottub_manager.{entry.entry_id}.restart_review")
         self.continuation = None
+        self.schedule_store = Store(hass, 1, f"hottub_manager.{entry.entry_id}.schedule_enabled", private=True)
+        self.persistent = None
         self.power_down_wait = None
         self.keep_running = False
         self.lock=asyncio.Lock()
@@ -116,6 +118,7 @@ class ControllerOwner:
                        and demand["release_in_progress"] is True)
             last_cycle=getattr(getattr(self.automatic_driver,"last_result",None),"status",None)
             state=("recovery_required" if faulted or (pending and not running)
+                   else "schedule_waiting" if self.persistent is not None and not running
                    else "waiting_for_power_down" if self.power_down_wait is not None and not running
                    else "automatic_releasing" if releasing else "automatic_grid_paused" if armed and last_cycle=="grid_paused"
                    else "automatic_source_paused" if armed and last_cycle=="source_paused"
@@ -130,7 +133,8 @@ class ControllerOwner:
                     "automatic_controller":{"running":running,"armed":bool(armed),
                         "enabled":self.automatic_enabled(),
                         "strategy":self.entry.options.get("control_strategy","optimized"),
-                        "keep_running":self.power_down_wait.keep_running if self.power_down_wait else self.keep_running and running,
+                        "persistent":self.persistent is not None,
+                        "keep_running":True if self.persistent is not None else self.power_down_wait.keep_running if self.power_down_wait else self.keep_running and running,
                         "waiting_for_power_down":self.power_down_wait is not None,
                         "supervised_pass_available":self.runtime is not None and self.runtime.supervised_pass is not None,
                         "last_outcome":self.automatic_outcome,
@@ -295,7 +299,9 @@ class ControllerOwner:
                 return {"status": "waiting_for_power_down" if queued is None else "automatic_disarmed"}
             if queued is not None and (actor != queued.actor or not resume or locally_witnessed):
                 return {"status": "automatic_disarmed"}
-            if continuation is not None and (continuation is not self.continuation
+            if self.persistent is not None and continuation is not self.persistent:
+                return {"status": "schedule_enabled"}
+            if continuation is not None and ((continuation is not self.continuation and continuation is not self.persistent)
                     or continuation.actor != actor or not resume or locally_witnessed):
                 return {"status":"automatic_disarmed"}
             if not self.automatic_enabled():
@@ -431,6 +437,8 @@ class ControllerOwner:
             # Invalidate queued requests and an initialization that has not
             # constructed its runtime yet, even if this caller stops waiting.
             self.generation+=1
+            if self.persistent is not None:
+                self.persistent.detach()
             self.keep_running = False
             self.continuation = None
             generation=self.generation
@@ -449,11 +457,12 @@ class ControllerOwner:
         if command in ("prepare","execute","prepare_local","execute_local","prepare_probe","execute_probe") and not self.test_enabled():
             raise ValueError("Supervised test is disabled in integration options")
         if command=="cancel":
+            await self.schedule_store.async_remove()
             await self._drain_automatic()
             if self.runtime is not None:
                 await self.runtime.cancel()
             return {"status":"cancelled"}
-        if self.power_down_wait is not None or self._automatic_running():
+        if self.persistent is not None or self.power_down_wait is not None or self._automatic_running():
             raise RuntimeError("Stop automatic control before supervised testing")
         if self.automatic_authority is not None:
             self.automatic_authority.revoke()
@@ -533,7 +542,7 @@ class ControllerOwner:
                 raise PermissionError("Active administrator required")
             if generation!=self.light_generation:
                 raise RuntimeError("Lighting request cancelled")
-            if (self.power_down_wait is not None or self._automatic_running()) and command!="cancel":
+            if (self.persistent is not None or self.power_down_wait is not None or self._automatic_running()) and command!="cancel":
                 raise RuntimeError("Stop automatic control before lighting testing")
             owner=self.lighting()
             if command=="prepare":
@@ -554,6 +563,8 @@ class ControllerOwner:
 
     async def close(self):
         self.closed=True
+        if self.persistent is not None:
+            self.persistent.detach()
         self.generation+=1
         self.light_generation+=1
         self._revoke_control()

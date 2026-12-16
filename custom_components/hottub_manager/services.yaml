@@ -183,7 +183,7 @@ automatic_control:
       required: true
       selector:
         select:
-          options: [status, start, resume, resume_local, cancel]
+          options: [status, start, enable, resume, resume_local, cancel]
     wait_for_power_down:
       description: Queue a verified native standby resume during a confirmed Power Down. Recheck the current plan when grid clearance returns. Cancel or reload clears the wait.
       default: false
@@ -195,7 +195,7 @@ automatic_control:
       selector:
         boolean:
     confirm:
-      description: Explicitly confirm starting or resuming automatic acceptance. For resume_local, confirm in person that the tub is empty, the lid is closed, and you will remain beside it during reacceptance. Never confirm remotely or by automation.
+      description: Enable saves the reviewed native schedule across restarts until cancelled. Explicitly confirm starting or resuming automatic acceptance. For resume_local, confirm in person that the tub is empty, the lid is closed, and you will remain beside it during reacceptance. Never confirm remotely or by automation.
       default: false
       selector:
         boolean:

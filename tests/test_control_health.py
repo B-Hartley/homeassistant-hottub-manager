@@ -18,6 +18,14 @@ class ControlHealthTests(unittest.TestCase):
         self.assertNotIn("source",attrs)
         self.assertNotIn("operation",attrs)
 
+    def test_schedule_wait_reason_is_visible(self):
+        status = self.status("schedule_waiting", enabled=True)
+        status["automatic_controller"]["last_outcome"] = "safety_checks: grid_clear"
+        state, attrs = control_health(status)
+        self.assertEqual(state, "schedule_waiting")
+        self.assertEqual(attrs["waiting_reason"], "safety_checks: grid_clear")
+        self.assertFalse(attrs["scheduler_running"])
+
     def test_wait_has_no_write_authority(self):
         state, attrs = control_health(self.status("waiting_for_power_down", enabled=True))
         self.assertEqual(state, "waiting_for_power_down")

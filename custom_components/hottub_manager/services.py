@@ -131,6 +131,10 @@ class ManagerActions:
         validate_automatic_request(command, data, confirm)
         if command == "status":
             return await self.owner.status()
+        if command == "enable":
+            from .persistent_schedule import enable
+
+            return await enable(self.owner, self.actor)
         if command == "start":
             return await self.owner.start_automatic(self.actor)
         if command == "resume":
@@ -261,7 +265,7 @@ def register(hass):
         ManagerActions.automatic_control,
         {
             vol.Required("command"): vol.In(
-                ("status", "start", "resume", "resume_local", "cancel")
+                ("status", "start", "enable", "resume", "resume_local", "cancel")
             ),
             vol.Optional("keep_running", default=False): bool,
             vol.Optional("wait_for_power_down", default=False): bool,

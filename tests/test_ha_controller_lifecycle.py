@@ -115,7 +115,7 @@ class OwnerTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         name="custom_components.hottub_manager.ha_controller"
         storage=ModuleType("homeassistant.helpers.storage")
-        storage.Store=lambda *args:object()
+        storage.Store=lambda *args,**kwargs:AsyncMock()
         journal=ModuleType("custom_components.hottub_manager.actuator_journal")
         self.journal=SimpleNamespace(pending=AsyncMock(return_value=False),
             acknowledged_record=AsyncMock(return_value=None),bind_source=unittest.mock.Mock())

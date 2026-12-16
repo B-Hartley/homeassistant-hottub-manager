@@ -58,18 +58,23 @@ A patch may include `enabled` (boolean), `start` and `end` (local HH:MM), `end_d
 
 ## Resume a live native controller
 
-After installing **0.1.2**, restart Home Assistant and check the version sensor. As an administrator, open **Developer Tools → Actions** and switch to YAML mode. Use your own control health entity if you renamed it.
+After installing **0.1.3**, restart Home Assistant and check the version sensor. As an administrator, open **Developer Tools → Actions** and switch to YAML mode. Use your own control health entity if you renamed it.
 
 ```yaml
 action: hottub_manager.automatic_control
 data:
   entry_id: "{{ config_entry_id('sensor.hot_tub_manager_control_health') }}"
-  command: resume
+  command: enable
   confirm: true
-  keep_running: true
 ```
 
-A successful call returns `automatic_started`. Check `automatic_control` with `command: status` for the scheduler, write permission and last cycle. If ordinary lid and occupancy sensors lack source timestamps, use `resume_local` **only while beside the empty spa with the lid closed, staying there until the action returns**. Check for other writers and unresolved operations first. Never automate this confirmation.
+Use `enable` once for persistent scheduling on a previously reviewed native installation. The response `schedule_enabled` means the preference was saved. Check `automatic_controller.persistent` and `running` separately. The setting survives restarts and reloads, including while waiting for Power Down. The manager rechecks the current plan and safety conditions on observer updates. A blocked check shows `schedule_waiting` with the reason in control health. No previous thermostat command or local confirmation is replayed. A different device, changed control configuration, missing administrator or an unresolved command prevents operation until resolved.
+
+Use `command: cancel` to turn off automatic control across restarts. This leaves the physical target unchanged. Pausing bookings is separate.
+
+### Optional single-session resume
+
+For temporary control, replace `enable` with `resume`. A successful call returns `automatic_started`. Check `automatic_control` with `command: status` for the scheduler, write permission and last cycle. If ordinary lid and occupancy sensors lack source timestamps, use `resume_local` **only while beside the empty spa with the lid closed, staying there until the action returns**. Check for other writers and unresolved operations first. Never automate this confirmation.
 
 Add `wait_for_power_down: true` under `data` for either resume command. With the grid clear, resume works immediately. If a confirmed Power Down alone blocks a verified standby resume, the action returns `waiting_for_power_down`. The scheduler stays stopped and cannot write. The manager remembers confirmed extensions and waits for fresh grid clearance. It then checks the current plan, administrator, spa, lid, occupancy and command history again. It never repeats a local confirmation. Time observed at the same lower manual target counts toward the hold.
 
@@ -87,7 +92,7 @@ The request expires after three hours. Cancel, reload or restart clears a pendin
 | Action | Inputs, commands and responses |
 | --- | --- |
 | `hottub_manager.supervised_test` | Requires `entry_id` and `command`. See the [supervised procedure](supervised-command.md). `prepare` takes the verified downward test `target` in °C. `prepare_local` and `prepare_probe` additionally require local `confirm: true`. A probe uses the unchanged target. Preparation returns the prior and requested target, a single-use `token` and its 60-second lifetime. The matching `execute`, `execute_local` or `execute_probe` takes that token and explicit confirmation. The response reports status and operation. `cancel` revokes permission. `inspect_recovery` checks pending state. `review_recovery` requires the pending `operation`, independently observed `target` and confirmation. |
-| `hottub_manager.automatic_control` | Requires `entry_id` and `command`. `status` reads current state. `start`, `resume` and `resume_local` require `confirm: true`. Start requires separate opt-in, writer review, a successful supervised test in the current runtime and current readiness. Resume requires a saved native review and renewed checks. Optional `keep_running` defaults to false and applies only to native resume commands. Local resume also requires in-person witnessing. The result reports whether acceptance succeeded or was blocked. `cancel` revokes authority without sending a new thermostat target. Verify the actual setpoint before handing over. |
+| `hottub_manager.automatic_control` | Requires `entry_id` and `command`. `status` reads current state. `enable`, `start`, `resume` and `resume_local` require `confirm: true`. Start requires separate opt-in, writer review, a successful supervised test in the current runtime and current readiness. Resume requires a saved native review and renewed checks. Optional `keep_running` defaults to false and applies only to native resume commands. Local resume also requires in-person witnessing. The result reports whether acceptance succeeded or was blocked. `cancel` revokes authority without sending a new thermostat target. Verify the actual setpoint before handing over. |
 | `hottub_manager.lighting_test` | Requires `entry_id` and `command`. After a separate lighting review, `prepare` returns a 60-second single-use `token`. `execute` takes the token and `confirm: true` for one flash. The response includes status and, when applicable, the event ID. `cancel` revokes the permit. `inspect_recovery` checks a pending event. `review_recovery` requires its `event` ID, independently verified `observed` state (true for on) and confirmation. |
 
 Recovery reviews record evidence without issuing another command. If a call times out, inspect the physical state and pending journal before deciding what to do. An error can occur after transmission.

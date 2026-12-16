@@ -45,7 +45,8 @@ async def close_for_restart(owner):
         return
     runtime = owner.runtime
     active = (
-        owner.keep_running
+        owner.persistent is None
+        and owner.keep_running
         and owner._automatic_running()
         and runtime is not None
         and runtime.automatic_epoch is not None
@@ -85,6 +86,10 @@ async def setup_continuation(hass, entry, owner):
     )
     store = _store(owner)
     try:
+        from .persistent_schedule import restore_preference
+
+        if await restore_preference(owner):
+            return
         raw = await store.async_load()
         if raw is None:
             return
