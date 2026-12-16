@@ -58,7 +58,7 @@ A patch may include `enabled` (boolean), `start` and `end` (local HH:MM), `end_d
 
 ## Resume a live native controller
 
-After installing **0.1.3**, restart Home Assistant and check the version sensor. As an administrator, open **Developer Tools → Actions** and switch to YAML mode. Use your own control health entity if you renamed it.
+After installing **0.1.4**, restart Home Assistant and check the version sensor. As an administrator, open **Developer Tools → Actions** and switch to YAML mode. Use your own control health entity if you renamed it.
 
 ```yaml
 action: hottub_manager.automatic_control
@@ -69,6 +69,8 @@ data:
 ```
 
 Use `enable` once for persistent scheduling on a previously reviewed native installation. The response `schedule_enabled` means the preference was saved. Check `automatic_controller.persistent` and `running` separately. The setting survives restarts and reloads, including while waiting for Power Down. The manager rechecks the current plan and safety conditions on observer updates. A blocked check shows `schedule_waiting` with the reason in control health. No previous thermostat command or local confirmation is replayed. A different device, changed control configuration, missing administrator or an unresolved command prevents operation until resolved.
+
+When persistent control starts from acknowledged 28 °C standby, an existing verified lower target does not start a new 30-minute hold. The manager evaluates the current plan immediately. A new adjustment detected while running still starts a hold.
 
 Use `command: cancel` to turn off automatic control across restarts. This leaves the physical target unchanged. Pausing bookings is separate.
 

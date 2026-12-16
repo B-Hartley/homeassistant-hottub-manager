@@ -344,11 +344,35 @@ async def test_live_native_handover_rechecks_spa_without_sending_a_test(
                     down("off")
                     await refresh()
                     assert not owner._automatic_running()
+                    import asyncio
+                    from dataclasses import replace
+
+                    applied = asyncio.Event()
+
+                    async def readback(_op, target):
+                        packet["target"] = target
+                        hass.states.async_set(
+                            spa.entity_id,
+                            "heat",
+                            {"temperature": target, "current_temperature": 35},
+                        )
+                        transport.read.return_value = replace(
+                            transport.read.return_value, target=target
+                        )
+                        applied.set()
+                        return transport.read.return_value
+
+                    transport.wait_readback.side_effect = readback
+                    transport.set_temperature.assert_not_called()
                     hass.states.async_set("sensor.lid", "closed")
                     await refresh()
-                    assert (await owner.status())["state"] == "automatic_manual_hold", (
-                        owner.automatic_outcome
+                    await asyncio.wait_for(applied.wait(), 3)
+                    transport.set_temperature.assert_awaited_once()
+                    assert (
+                        transport.set_temperature.await_args.kwargs["expected_before"]
+                        == 26.5
                     )
+                    assert (await owner.status())["state"] == "automatic_armed"
                     owner = await reload_owner()
                     assert owner._automatic_running(), owner.automatic_outcome
                     assert (await owner.status())["automatic_controller"]["persistent"]
@@ -358,7 +382,9 @@ async def test_live_native_handover_rechecks_spa_without_sending_a_test(
                 owner = await reload_owner()
                 assert not owner._automatic_running()
                 assert owner.persistent is None
-                transport.set_temperature.assert_not_called()
+                assert transport.set_temperature.await_count == int(
+                    scenario == "persistent"
+                )
                 return
             values["wait_for_power_down"] = True
             waiting = await call(

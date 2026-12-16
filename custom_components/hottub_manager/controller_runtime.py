@@ -537,7 +537,7 @@ class ControllerRuntime:
             except Exception:
                 return blocked("reacceptance_evidence_unavailable")
 
-    async def arm_automatic(self,actor):
+    async def arm_automatic(self,actor,*,persistent=False):
         """Arm only an explicitly reviewed current acceptance proof."""
         async with self.lock:
             proof=self.acceptance_proof
@@ -589,7 +589,13 @@ class ControllerRuntime:
                 if observed_record is not None:
                     self._record_demand(proof[2],observed_record["target"],authorized=False,
                                         source=observed_record["source"])
-                    self._begin_manual_hold(before)
+                    # A low setpoint already present at persistent startup is
+                    # a verified baseline, not a newly observed adjustment.
+                    if persistent is True and observed_record["target"] == 28 and before < 28:
+                        self.demand_state = "external_override"
+                        self.external_target = before
+                    else:
+                        self._begin_manual_hold(before)
                 else:
                     self._record_demand(proof[2],before,authorized=True)
                 self.restart_observed_record=None
