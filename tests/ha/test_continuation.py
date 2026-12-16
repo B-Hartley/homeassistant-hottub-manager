@@ -147,7 +147,20 @@ async def test_keep_running_requires_confirmed_resume(
 
 @pytest.mark.parametrize(
     "scenario",
-    ["normal", "clear", "cancel", "open", "changed", "expired", "outage", "extension"],
+    [
+        "normal",
+        "clear",
+        "cancel",
+        "open",
+        "changed",
+        "expired",
+        "outage",
+        "extension",
+        "persistent",
+        "stop_wait",
+        "wrong_review",
+        "no_confirm",
+    ],
 )
 async def test_live_native_handover_rechecks_spa_without_sending_a_test(
     hass, manager, spa, hass_admin_user, scenario
@@ -293,6 +306,60 @@ async def test_live_native_handover_rechecks_spa_without_sending_a_test(
                     {"source_updated_at": dt_util.now().isoformat()},
                 )
             await refresh()
+            if scenario in ("persistent", "stop_wait", "wrong_review", "no_confirm"):
+
+                async def enable():
+                    return await call(
+                        hass,
+                        hass_admin_user,
+                        "automatic_control",
+                        command="enable",
+                        entry_id=manager.entry_id,
+                        confirm=scenario != "no_confirm",
+                    )
+
+                async def reload_owner():
+                    assert await hass.config_entries.async_reload(manager.entry_id)
+                    await hass.async_block_till_done()
+                    return manager.runtime_data.controller_owner
+
+                if scenario == "no_confirm":
+                    with pytest.raises(ServiceValidationError):
+                        await enable()
+                    return
+                if scenario == "wrong_review":
+                    await owner.restart_review.async_save(
+                        review_record("different", SOURCE, manager.data, options)
+                    )
+                    assert (await enable())["status"] == "restart_review_required"
+                    return
+                assert (await enable())["status"] == "schedule_enabled"
+                assert (await enable())["status"] == "schedule_enabled"
+                assert (await owner.status())["state"] == "schedule_waiting"
+                owner = await reload_owner()
+                assert (await owner.status())["state"] == "schedule_waiting"
+                assert not (await owner.status())["physical_commands_enabled"]
+                if scenario == "persistent":
+                    hass.states.async_set("sensor.lid", "open")
+                    down("off")
+                    await refresh()
+                    assert not owner._automatic_running()
+                    hass.states.async_set("sensor.lid", "closed")
+                    await refresh()
+                    assert (await owner.status())["state"] == "automatic_manual_hold", (
+                        owner.automatic_outcome
+                    )
+                    owner = await reload_owner()
+                    assert owner._automatic_running(), owner.automatic_outcome
+                    assert (await owner.status())["automatic_controller"]["persistent"]
+                await cancel()
+                down("off")
+                await refresh()
+                owner = await reload_owner()
+                assert not owner._automatic_running()
+                assert owner.persistent is None
+                transport.set_temperature.assert_not_called()
+                return
             values["wait_for_power_down"] = True
             waiting = await call(
                 hass,
@@ -417,3 +484,72 @@ async def test_failed_save_keeps_owner_closed(native, caplog):
     assert "sensitive detail" not in caplog.text
     assert "Resume manually" in caplog.text
     assert await _store(native).async_load() is None
+
+
+async def test_persistent_schedule_rejects_unverified_requests(native, hass_admin_user):
+    from custom_components.hottub_manager.persistent_schedule import (
+        enable,
+        restore_preference,
+    )
+
+    actor = hass_admin_user.id
+    with pytest.raises(PermissionError):
+        await enable(native, "missing")
+    assert (await enable(native, actor))["status"] == "automatic_disabled"
+    with patch.object(native, "automatic_enabled", return_value=True):
+        native.power_down_wait = Mock()
+        assert (await enable(native, actor))["status"] == "control_already_requested"
+        native.power_down_wait = None
+        await native.schedule_store.async_save({"actor": actor})
+        assert await restore_preference(native)
+        assert native.automatic_outcome == "restart_review_required"
+        assert native.persistent is None
+
+
+@pytest.mark.parametrize("step", ["load", "save"])
+async def test_cancel_during_enable_invalidates_request(native, hass_admin_user, step):
+    from custom_components.hottub_manager.persistent_schedule import enable
+
+    actor = hass_admin_user.id
+    review = review_record(actor, SOURCE, native.entry.data, native.entry.options)
+
+    async def load():
+        if step == "load":
+            native.generation += 1
+        return review
+
+    async def save(_review):
+        native.generation += 1
+
+    with (
+        patch.object(native, "automatic_enabled", return_value=True),
+        patch.object(native.restart_review, "async_load", side_effect=load),
+        patch.object(native.schedule_store, "async_save", side_effect=save),
+    ):
+        assert (await enable(native, actor))["status"] == "automatic_disarmed"
+        assert native.persistent is None
+
+
+async def test_persistent_retry_keeps_preference_without_authority(native):
+    from custom_components.hottub_manager.persistent_schedule import PersistentSchedule
+
+    schedule = PersistentSchedule(native, {"actor": "admin"})
+    schedule.attach()
+    with (
+        patch.object(native, "automatic_enabled", return_value=True),
+        patch.object(
+            native, "start_automatic", side_effect=[PermissionError, OSError]
+        ) as start,
+    ):
+        schedule.busy = True
+        schedule.updated()
+        await schedule.check()
+        start.assert_not_called()
+        schedule.busy = False
+        await schedule.check()
+        assert native.automatic_outcome == "administrator_unavailable"
+        await schedule.check()
+        assert native.automatic_outcome == "schedule_check_failed"
+        assert native.persistent is schedule
+        assert not native._automatic_running()
+        schedule.detach()

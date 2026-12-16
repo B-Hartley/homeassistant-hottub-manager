@@ -2,9 +2,9 @@
 
 A Home Assistant custom integration in development for booking hot-tub sessions and managing thermostat demand through **Spa Client**.
 
-**[Version 0.1.2](https://github.com/B-Hartley/homeassistant-hottub-manager/releases/tag/v0.1.2) · Automatic resume after Power Down**
+**[Version 0.1.3](https://github.com/B-Hartley/homeassistant-hottub-manager/releases/tag/v0.1.3) · Persistent native scheduling**
 
-New entries start in observation mode. For a previously reviewed native installation, [resume the schedule](docs/actions.md#resume-a-live-native-controller) with `keep_running` to continue through clean restarts and reloads. The controller checks the current plan and physical target before taking action. Manual adjustments temporarily pause automatic commands. Use `wait_for_power_down: true` on resume to wait for a confirmed event to finish.
+New entries start in observation mode. On a reviewed native installation, [enable scheduling once](docs/actions.md#resume-a-live-native-controller). The manager remembers this setting through restarts, reloads and Power Down until you cancel. It rechecks current conditions before controlling the spa.
 
 [Install, configure or remove the integration](docs/observer-install.md) · [Action reference](docs/actions.md) · [Quality review and Silver progress](docs/quality-review.md)
 
