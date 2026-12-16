@@ -58,7 +58,7 @@ A patch may include `enabled` (boolean), `start` and `end` (local HH:MM), `end_d
 
 ## Resume a live native controller
 
-After installing **0.1.4**, restart Home Assistant and check the version sensor. As an administrator, open **Developer Tools → Actions** and switch to YAML mode. Use your own control health entity if you renamed it.
+After installing **0.1.5**, restart Home Assistant and check the version sensor. As an administrator, open **Developer Tools → Actions** and switch to YAML mode. Use your own control health entity if you renamed it.
 
 ```yaml
 action: hottub_manager.automatic_control

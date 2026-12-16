@@ -96,6 +96,23 @@ async def test_entities_and_reload(hass, manager):
     }
 
 
+async def test_cooling_prediction_is_separate_from_measurement(hass, manager):
+    registry = er.async_get(hass)
+    prediction = registry.async_get_entity_id("sensor", DOMAIN, f"{manager.entry_id}_estimated_water")
+    water = registry.async_get_entity_id("sensor", DOMAIN, f"{manager.entry_id}_water")
+    observer = manager.runtime_data
+    assert hass.states.get(prediction).state == "unknown"
+    observer.async_set_updated_data({**observer.data, "estimated_water": 38.1})
+    estimate = hass.states.get(prediction)
+    assert float(estimate.state) == 38.1
+    assert estimate.attributes["device_class"] == "temperature"
+    assert estimate.attributes["unit_of_measurement"] == "°C"
+    assert "state_class" not in estimate.attributes
+    assert hass.states.get(water).state == "36.0"
+    observer.async_set_updated_data({**observer.data, "estimated_water": None})
+    assert hass.states.get(prediction).state == "unknown"
+
+
 async def test_temporary_startup_failure(hass, spa, manager):
     hass.states.async_set(spa.entity_id, "unavailable")
     await hass.config_entries.async_reload(manager.entry_id)
