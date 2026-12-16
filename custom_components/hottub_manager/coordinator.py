@@ -898,6 +898,8 @@ class Observer(DataUpdateCoordinator):
             "requested": requested,
             "outside": ambient,
             "heating": heating,
+            # The existing next_session field includes the active booking.
+            "upcoming_start": next((item.start for item in upcoming if item.start > now), None),
             "next_session": session.start if session else None,
             "next_target": session.target if session else None,
             "mode": "observe_only",

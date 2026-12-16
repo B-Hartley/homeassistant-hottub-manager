@@ -1,2 +1,2 @@
 """Release identity embedded in the running Python module."""
-VERSION = "0.1.4"
+VERSION = "0.1.5"

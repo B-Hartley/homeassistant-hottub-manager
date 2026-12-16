@@ -779,6 +779,19 @@ class ObserverRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(result["estimated_ready"])
         self.hass.services.async_call.assert_not_awaited()
 
+    async def test_upcoming_start_excludes_current_and_paused_sessions(self):
+        from dataclasses import replace
+        from custom_components.hottub_manager.schedule import Occurrence
+        later=self.now+timedelta(hours=2)
+        self.observer.recurring=lambda now:[
+            Occurrence("current",self.now,self.now+timedelta(minutes=30),38),
+            Occurrence("future",later,later+timedelta(minutes=30),38.5)]
+        data=await self.refresh()
+        self.assertEqual(data["next_session"],self.now)
+        self.assertEqual(data["upcoming_start"],later)
+        self.observer.session_store.state=replace(self.observer.session_store.state,paused=True)
+        self.assertIsNone((await self.refresh(30))["upcoming_start"])
+
     async def test_named_booking_edit_rejects_stale_schedule_revision(self):
         self.entry.options["schedule_revision"]=3
         t=self.now.timestamp()+7200

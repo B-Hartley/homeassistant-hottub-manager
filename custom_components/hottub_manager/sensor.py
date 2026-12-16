@@ -36,6 +36,8 @@ SENSORS = (
     ("hysteresis_stop_offset", "Observed heater stop offset", None),
     ("integration_version", "Version", None),
     ("water", "Water temperature", "temperature"),
+    ("estimated_water", "Predicted water temperature", "temperature"),
+    ("upcoming_start", "Upcoming session start", "timestamp"),
     ("requested", "Requested temperature", "temperature"),
     ("outside", "Outside temperature", "temperature"),
     ("next_target", "Next session target", "temperature"),
