@@ -7,6 +7,8 @@ update_timer: 30s
 tap_action:
   action: none
 styles:
+  card:
+    - padding: 14px 16px
   grid:
     - grid-template-areas: '"booking"'
     - grid-template-columns: 1fr
