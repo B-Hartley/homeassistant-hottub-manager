@@ -1,0 +1,129 @@
+# One Hot Tub Manager entry, administrator account, button-card 7.
+# Edit just the next occurrence. The weekly schedule stays unchanged.
+type: custom:button-card
+show_icon: false
+show_name: false
+update_timer: 30s
+tap_action:
+  action: none
+styles:
+  grid:
+    - grid-template-areas: '"booking"'
+    - grid-template-columns: 1fr
+  custom_fields:
+    booking:
+      - width: 100%
+      - white-space: normal
+      - text-align: left
+      - pointer-events: auto
+custom_fields:
+  booking: |
+    [[[
+      const call = async (service, service_data = {}) => {
+        const result = await hass.callWS({
+          type: "call_service", domain: "hottub_manager",
+          service, service_data, return_response: true
+        });
+        if (!result?.response) throw Error("No response from Hot Tub Manager");
+        return result.response;
+      };
+      const snapshot = () => call("planner_snapshot");
+      const box = this.nextTubBooking ??= document.createElement("div");
+      const node = (tag, text) => {
+        const el = document.createElement(tag);
+        el.textContent = text;
+        return el;
+      };
+      const button = (text, click) => {
+        const b = node("button", text);
+        b.type = "button";
+        b.style.cssText = "min-height:44px;padding:0 14px;border:0;border-radius:12px;background:var(--primary-color);color:var(--text-primary-color);font:inherit;cursor:pointer";
+        b.onclick = click;
+        return b;
+      };
+      const refresh = async () => {
+        if (box.busy || box.editing) return;
+        box.busy = true;
+        try {
+          const plan = await snapshot();
+          const next = plan.next_session;
+          const title = node("strong", "Next session");
+          const info = node("div", "No upcoming session");
+          const summary = node("div", "");
+          summary.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap";
+          const details = node("div", "");
+          details.append(title, info);
+          summary.append(details);
+          box.replaceChildren(summary);
+          if (!next) return;
+          const day = next.start.slice(0,10);
+          const time = next.start.slice(11,16);
+          const date = new Intl.DateTimeFormat("en-GB", {
+            timeZone: plan.timezone, weekday:"short", day:"numeric", month:"short"
+          }).format(new Date(next.start));
+          info.textContent = date + " · " + time + " · " + next.target + " °C";
+          const slot = plan.days.find(d => d.date === day)?.slots.find(s => s.id === next.id);
+          const extra = [...plan.days.flatMap(d => d.extra), ...plan.later_bookings].find(b => b.id === next.id);
+          if (plan.paused || !(extra?.editable || slot?.enabled)) return;
+          const edit = () => {
+            box.editing = true;
+            const input = node("input", "");
+            input.type = "time";
+            input.value = time;
+            input.required = true;
+            input.style.cssText = "font:inherit;min-height:40px;border-radius:8px";
+            input.setAttribute("aria-label", "Start on " + date + " in " + plan.timezone);
+            const message = node("div", "This date only · " + plan.timezone);
+            message.setAttribute("role", "status");
+            const close = () => { box.editing = false; return refresh(); };
+            const cancel = button("Cancel", close);
+            const save = button("Save", async () => {
+              if (!input.reportValidity() || save.disabled) return;
+              const start = input.value;
+              if (start === time) return close();
+              save.disabled = cancel.disabled = input.disabled = true;
+              try {
+                const latest = await snapshot();
+                if (latest.entry_id !== plan.entry_id || latest.next_session?.id !== next.id ||
+                    latest.schedule_revision !== plan.schedule_revision ||
+                    latest.session_revision !== plan.session_revision || latest.paused) {
+                  throw Error("The plan changed. Cancel and check the latest session.");
+                }
+                const entry_id = plan.entry_id;
+                if (extra) {
+                  await call("session_command", {
+                    entry_id, command:"edit_booking", booking_id:next.id,
+                    revision:plan.session_revision, schedule_revision:plan.schedule_revision,
+                    local_start:day + "T" + start, minutes:extra.duration_minutes, target:extra.target
+                  });
+                } else {
+                  const mins = t => Number(t.slice(0,2))*60 + Number(t.slice(3,5));
+                  const finish = mins(start) + mins(slot.end) + 1440*slot.end_day_offset - mins(slot.start);
+                  const pad = n => String(n).padStart(2,"0");
+                  const end = pad(Math.floor(finish/60)%24) + ":" + pad(finish%60);
+                  await call("schedule_edit", {
+                    entry_id, scope:"date", day, index:slot.index, revision:plan.schedule_revision,
+                    patch:{start, end, end_day_offset:Math.floor(finish/1440)}
+                  });
+                }
+                await close();
+              } catch (err) {
+                message.textContent = err.message || "Check the planner before trying again.";
+                save.disabled = cancel.disabled = input.disabled = false;
+              }
+            });
+            summary.replaceChildren(node("strong", date), input, save, cancel);
+            box.append(message);
+            input.focus();
+          };
+          summary.append(button("Change time", edit));
+        } catch (err) {
+          box.replaceChildren(node("div", err.message || "Planner unavailable"), button("Retry", refresh));
+        } finally {
+          box.busy = false;
+        }
+      };
+      if (!box.childNodes.length) box.textContent = "Loading next session…";
+      refresh();
+      return html`<div @click=${e => e.stopPropagation()}>${box}</div>`;
+    ]]]
