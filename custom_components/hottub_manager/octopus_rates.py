@@ -134,3 +134,27 @@ def repeating_rates(states,options,now,zone):
         return tuple(rows),"native_repeating_projected",cheap,standard
     except (ValueError,TypeError,KeyError,AttributeError,OverflowError):
         return (),"native_unavailable",None,None
+
+
+def repeating_window_fallback(states, options, now):
+    """Allow clock timing for a missing day event, never a conflicting tariff."""
+    entity = options.get("octopus_today_rates")
+    if (options.get("octopus_repeating") is not True
+            or not isinstance(entity, str)
+            or not entity.startswith("event.octopus_energy_electricity_")
+            or not entity.endswith("_current_day_rates") or "_export_" in entity
+            or options.get("currency", "GBP") != "GBP"):
+        return False
+    event = states.get(entity)
+    if event is None or event.state in ("unknown", "unavailable"):
+        return True
+    # During the midnight rollover yesterday's rates can remain on the
+    # entity briefly. Current/future rows rejected by the parser must not
+    # be reinterpreted as a cheap period.
+    try:
+        rows = event.attributes.get("rates", ())
+        return (event.attributes.get("is_export") is not True
+                and isinstance(rows, (tuple, list))
+                and all(stamp(row["end"]) <= stamp(now) for row in rows))
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return False

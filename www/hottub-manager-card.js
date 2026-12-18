@@ -1,5 +1,5 @@
 /* Hot Tub Manager advisory Lovelace card. No physical thermostat calls. */
-const HOTTUB_MANAGER_CARD_VERSION = "0.1.5";
+const HOTTUB_MANAGER_CARD_VERSION = "0.1.6";
 class HotTubManagerCard extends HTMLElement {
   constructor() {
     super();
@@ -292,6 +292,11 @@ class HotTubManagerCard extends HTMLElement {
     metric("Next target",fmt(t.next_target," °C"));
     metric("Next session",stamp(t.next_session));
 
+    const nativeSchedule=t.control_strategy==="native";
+    if(nativeSchedule){
+      metric("Scheduled heat start",stamp(t.native_schedule_start));
+      if(t.native_overnight_finish)metric("Overnight finish aim",stamp(t.native_overnight_finish));
+    }
     metric("Predicted ready",stamp(t.estimated_ready));
     metric("Heating status",t.heating===true?"Heating":t.heating===false?"Not heating":"Unknown");
     const versions=this.node("div",null,card);
@@ -300,7 +305,7 @@ class HotTubManagerCard extends HTMLElement {
     const diagnostics=this.disclosure(card,"diagnostics","Tariffs, activity and diagnostics");
     summary=this.node("div",null,diagnostics,"telemetry");
     metric("Outside",fmt(t.outside," °C"));
-    metric("Economical heat start",stamp(t.forecast_heat_start));
+    if(!nativeSchedule)metric("Economical heat start",stamp(t.forecast_heat_start));
     metric("Forecast heating cost",money(t.forecast_cost));
     metric("Tariff source",t.rate_source==="native_repeating_projected"?"Octopus (tomorrow projected)":t.rate_source==="native"?"Octopus":t.rate_source==="not_configured"?"Configured rates":t.rate_source||"Configured rates");
     metric("Overnight rate",rate(t.cheap_rate));
@@ -344,7 +349,6 @@ class HotTubManagerCard extends HTMLElement {
       this.node("small","Native schedule preview: "+fmt(t.native_schedule_target," °C")+" · "+(t.native_schedule_reason||"Unknown"),diagnostics);
       this.node("small","Selected control strategy: "+(t.control_strategy||"optimized")+" · native program "+(t.native_program_status||"unavailable"),diagnostics,"muted");
       this.node("small","Native timing: "+(t.native_schedule_basis||"Unknown")+(t.native_schedule_committed===true?" · full booked target committed":""),diagnostics,"muted");
-      if(t.native_overnight_finish)this.node("small","Native preheat aims to finish before the verified overnight tariff ends (not a readiness guarantee).",diagnostics,"muted");
       if(t.evening_comparison_status==="advisory"){
         const unit=t.currency?" "+t.currency:"";
         this.node("small","Evening-only heating comparison (advisory; no automatic change)",diagnostics);

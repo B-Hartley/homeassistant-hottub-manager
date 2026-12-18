@@ -7,7 +7,7 @@ The legacy benchmark is never a control input.
 from math import isfinite
 from datetime import datetime,time,timedelta,timezone
 from zoneinfo import ZoneInfo
-from .tariff_windows import aware,tariff_at
+from .tariff_windows import Event,aware,tariff_at
 from .shadow_control import Shadow,shadow
 from .target_program import setpoint,number,native_baseline
 
@@ -54,9 +54,11 @@ def heat_due(session,net_rate,water,events=(),*,finish=None):
     if hours>MAX_PREHEAT_HOURS:
         return None
     booked=session.start.astimezone(timezone.utc)
-    earliest=booked-timedelta(hours=MAX_PREHEAT_HOURS)
     finish=booked if finish is None else finish.astimezone(timezone.utc)
-    if not earliest<finish<=booked:
+    # Each heating phase has its own deadline. A distant evening booking
+    # must not shorten the preceding off-peak window.
+    earliest=finish-timedelta(hours=MAX_PREHEAT_HOURS)
+    if finish>booked:
         return None
     remaining=timedelta(hours=hours)
     cursor=finish
@@ -81,45 +83,78 @@ def heat_due(session,net_rate,water,events=(),*,finish=None):
     return max(earliest,cursor-remaining)
 
 
-def schedule_due(session,net_rate,water,events,zone,cheap_rate=None,rates=()):
-    """Prefer cheap-window completion for bookings just after its end.
+def cheap_windows(begin, finish, cheap_rate, rates, fixed_window):
+    """Return contiguous low-price periods, clipped to the booked night.
 
-    Only advance the ordinary deadline when the entire candidate preheat
-    interval is covered by the selected low rate and booking time is dearer.
-    This limited optimization does not change the full booked setpoint or
-    assume savings or readiness when forecasts are incomplete.
+    Only an explicitly repeating or confirmed two-rate tariff can use the
+    local clock when prices are missing. Published high prices take priority.
     """
-    ordinary=heat_due(session,net_rate,water,events)
-    if ordinary is None or not rates or not number(cheap_rate,0,10) or water>=session.target:
-        return ordinary,None
-    tz=ZoneInfo(zone)
-    local=session.start.astimezone(tz)
-    finish=datetime.combine(local.date(),time(5,30),tz).astimezone(timezone.utc)
-    begin=datetime.combine(local.date()-timedelta(days=1),time(23,30),tz).astimezone(timezone.utc)
-    booked=session.start.astimezone(timezone.utc)
-    if not timedelta(0)<booked-finish<=timedelta(hours=1):
-        return ordinary,None
-    candidate=heat_due(session,net_rate,water,events,finish=finish)
-    if candidate is None or not begin<=candidate<finish or candidate>=ordinary:
-        return ordinary,None
-    booking_rates=[r.price for r in rates if r.start<=booked<r.end]
-    if len(booking_rates)!=1 or not number(booking_rates[0],0,10) or booking_rates[0]<=cheap_rate:
-        return ordinary,None
-    cursor=candidate
-    for r in sorted(rates,key=lambda r:r.start):
-        if r.end<=cursor:
+    if not rates:
+        return [(begin, finish)] if fixed_window else []
+    if not number(cheap_rate, 0, 10):
+        return []
+    windows = []
+    last_end = begin
+    for row in sorted(rates, key=lambda row: row.start):
+        start = max(begin, row.start)
+        end = min(finish, row.end)
+        if start >= end:
             continue
-        if r.start>cursor or not number(r.price,0,cheap_rate):
-            return ordinary,None
-        cursor=r.end
-        if cursor>=finish:
-            return candidate,finish
-    return ordinary,None
+        if last_end > start:
+            return []  # Ambiguous price coverage.
+        last_end = end
+        if not number(row.price, 0, cheap_rate):
+            continue
+        if windows and windows[-1][1] == start:
+            windows[-1] = windows[-1][0], end
+        else:
+            windows.append((start, end))
+    return windows
+
+
+def schedule_due(session, net_rate, water, events, zone, cheap_rate=None, rates=(),
+                 *, now=None, fixed_window=False):
+    """Store heat for the first booking on the local date the night ends.
+
+    Use as much of the cheap window as needed, even if it cannot cover
+    the whole shortfall. Outside it, return the ordinary booking deadline.
+    """
+    ordinary = heat_due(session, net_rate, water, events)
+    if ordinary is None or water >= session.target:
+        return ordinary, None
+    tz = ZoneInfo(zone)
+    day = session.start.astimezone(tz).date()
+    finish = datetime.combine(day, time(5, 30), tz).astimezone(timezone.utc)
+    begin = datetime.combine(day - timedelta(days=1), time(23, 30), tz).astimezone(timezone.utc)
+    if session.start.timestamp() <= finish.timestamp() or ordinary < begin:
+        return ordinary, None
+    if now is not None:
+        begin = max(begin, now.astimezone(timezone.utc))
+    if begin >= finish:
+        return ordinary, None
+
+    windows = cheap_windows(begin, finish, cheap_rate, rates, fixed_window)
+    # Count gaps exactly once, even when they overlap a Power Down.
+    blocked = list(events)
+    for (_, end), (start, _) in zip(windows, windows[1:]):
+        blocked.append(Event(end, start, "down", True))
+    if not windows:
+        return ordinary, None
+    candidate = heat_due(session, net_rate, water, blocked, finish=windows[-1][1])
+    for start, end in windows:
+        due = max(start, candidate)
+        # On a late restart the ordinary deadline may have already passed.
+        # Preserve the cutoff so a new reading can defer daytime demand.
+        if start == begin and ordinary <= begin:
+            return begin, end
+        if due < end and due < ordinary:
+            return due, end
+    return ordinary, None
 
 
 def native_proposal(now,*,session,physical,grid,feed,event_down,paused,net_rate,
                     zone,events=(),native_down_configured=False,timing=28,committed=False,
-                    cheap_rate=None,rates=()):
+                    cheap_rate=None,rates=(),fixed_window=False,commit_until=None):
     """Bound full-target preheat by booking, time, native mode and grid."""
     def withheld(reason):
         return Shadow(None,reason,"withheld")
@@ -139,11 +174,14 @@ def native_proposal(now,*,session,physical,grid,feed,event_down,paused,net_rate,
         if start_ts<=now_ts<session.end.timestamp():
             active_target=session.target
         elif now_ts<start_ts:
-            due,_=schedule_due(session,net_rate,timing,events,zone,cheap_rate,rates)
+            due,finish=schedule_due(session,net_rate,timing,events,zone,cheap_rate,rates,
+                                    now=now,fixed_window=fixed_window)
             if due is None and committed is not True:
                 return withheld("native_preheat_unavailable")
             remaining=(start_ts-now_ts)/3600
-            if remaining<=MAX_PREHEAT_HOURS:
+            overnight = finish is not None or (committed and commit_until is not None
+                                                and now_ts < commit_until.timestamp())
+            if remaining<=MAX_PREHEAT_HOURS or overnight:
                 local=now.astimezone(ZoneInfo(zone))
                 tariff=tariff_at(local,0,0,{session.start.astimezone(local.tzinfo).date()},events)
                 if tariff.allowed and tariff.preheat_eligible and (committed is True or now_ts>=due.timestamp()):
@@ -166,7 +204,8 @@ class NativeSchedule:
 
     This is a planning commitment, not an acknowledgment or authority. It
     survives an interrupted observation or known grid constraint, but a
-    changed booking, pause or end clears it. Restart does not restore it.
+    changed booking, pause or end clears it. Overnight demand expires at
+    the cheap period boundary. Restart always computes a fresh plan.
     """
     def __init__(self):
         self.key=None
@@ -179,15 +218,30 @@ class NativeSchedule:
         session=kwargs["session"]
         valid=aware(now) and valid_booking(session) and now.timestamp()<session.end.timestamp() and not kwargs["paused"]
         key=(session.id,session.start.timestamp(),session.target) if valid else None
-        if key!=self.key or key is None:
+        expired = False
+        if valid and self.overnight_finish is not None:
+            # Re-evaluate on the first fresh observation after an outage.
+            # A newly published price increase also ends the cheap phase.
+            rates = kwargs.get("rates", ())
+            cheap = kwargs.get("cheap_rate")
+            expired = now.timestamp() >= self.overnight_finish.timestamp()
+            if rates and not expired:
+                instant = now.astimezone(timezone.utc)
+                windows = cheap_windows(instant, self.overnight_finish, cheap, rates, False)
+                expired = not windows or windows[0][0] != instant
+            elif cheap is None and not kwargs.get("fixed_window", False):
+                expired = True
+        if key!=self.key or key is None or expired:
             self.key=key
             self.started=False
             self.start_time=self.basis=self.overnight_finish=None
         water,basis=timing_water(kwargs["physical"],cooling)
         due,finish=(schedule_due(session,kwargs["net_rate"],water,kwargs.get("events",()),
-                     kwargs["zone"],kwargs.get("cheap_rate"),kwargs.get("rates",()))
+                     kwargs["zone"],kwargs.get("cheap_rate"),kwargs.get("rates",()),
+                     now=now, fixed_window=kwargs.get("fixed_window",False))
                     if valid else (None,None))
-        proposal=native_proposal(now,timing=water,committed=self.started,**kwargs)
+        proposal=native_proposal(now,timing=water,committed=self.started,
+                                commit_until=self.overnight_finish,**kwargs)
         if valid and proposal.reason in ("planned_preheat","authorized_session"):
             if not self.started:
                 self.started=True

@@ -1,6 +1,6 @@
 # Current implementation status
 
-**0.1.1** adds [native scheduler continuity](actions.md#resume-a-live-native-controller), manual target holds and a no-command wait for temporary standby packet gaps. The notes below describe earlier development stages.
+**0.1.6** extends [overnight heating](../README.md#overnight-heating-on-the-native-schedule) to any booked day. A replaced Spa Client connection now retires the old driver and lets [persistent scheduling](actions.md#resume-a-live-native-controller) revalidate the installation. The notes below describe earlier development stages.
 
 New installations start in observation mode. A reviewed native controller can continue across clean reloads after explicit opt-in. Lighting tests and Telegram planning are separate.
 

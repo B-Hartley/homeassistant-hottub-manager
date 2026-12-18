@@ -2,7 +2,7 @@
 
 A Home Assistant custom integration in development for booking hot-tub sessions and managing thermostat demand through **Spa Client**.
 
-**[Version 0.1.5](https://github.com/B-Hartley/homeassistant-hottub-manager/releases/tag/v0.1.5) · Cooling estimate and upcoming session sensors**
+**Version 0.1.6 · Overnight heating for booked days**
 
 New entries start in observation mode. On a reviewed native installation, [enable scheduling once](docs/actions.md#resume-a-live-native-controller). The manager remembers this setting through restarts, reloads and Power Down until you cancel. It rechecks current conditions before controlling the spa.
 
@@ -24,6 +24,14 @@ The proposed dashboard provides:
 - Persistent manual session cancellation and pause, with the notification, lighting-feedback and maintenance behavior needed to replace existing local automations.
 
 Normal session temperature and the existing manual-finish threshold are imported or entered during local setup. They are not public repository defaults. Each slot receives its own copy of the selected initial temperature and remains independently editable.
+
+## Overnight heating on the native schedule
+
+The first enabled, uncancelled booking on a date can use the preceding **23:30–05:30 local** cheap period, even for an evening-only booking. The manager aims for the booked temperature using the configured heating rate and a 15-minute allowance. It uses the available part of a short night. If a very early session requires a start before the cheap period, the earlier deadline still applies.
+
+At the end of a cheap period the manager recalculates ordinary heating. It returns to standby when there is time to wait and tops up later as needed. The card shows the native scheduled start and overnight finish aim. These are plans. Use the physical setpoint and power readings to confirm actual operation.
+
+With the repeating Octopus option selected, the native scheduler uses the ordinary local window if the rate table is temporarily unavailable. This prioritises the booking, and the actual price may differ during a feed failure. Accepted rate tables exclude expensive or uncovered intervals from optional preheat. Confirmed fixed two-rate installations can use the same window. Power Down, grid checks, pause, manual holds and fresh spa readback still apply. A changed Spa Client connection must pass the existing identity and command-history checks before persistent control can resume.
 
 ## Requested usual week
 

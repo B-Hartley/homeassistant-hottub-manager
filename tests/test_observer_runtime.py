@@ -976,3 +976,40 @@ class ObserverRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["native_schedule_target"],28)
         self.assertEqual(result["native_legacy_difference"],-12)
         self.hass.services.async_call.assert_not_awaited()
+
+    async def test_friday_native_overnight_program_after_midnight_and_reconnect(self):
+        # Friday evening is the only enabled slot on this date.
+        self.entry.options.update(schedule=default_settings(38.5), control_strategy="native",
+                                  octopus_repeating=True,
+                                  octopus_today_rates="event.octopus_energy_electricity_example_current_day_rates")
+        self.hass.config.time_zone="Europe/London"
+        self.observer=self.module.Observer(self.hass,self.entry)
+        self.client.raw.update(water=None,heating=False,native_mode="ready",
+                               pump1="Off",pump2="Off",circulation=False)
+        async def step(hour,minute,before):
+            self.now=datetime(2026,12,18,hour,minute,tzinfo=timezone.utc)
+            self.mono+=30
+            self.climate.attributes["temperature"]=before
+            self.client.raw.update(sequence=self.client.raw["sequence"]+1,
+                                   received=self.mono,target=before)
+            return await self.observer._async_update_data()
+
+        # Repeating tariff configured. The day event has not refreshed yet.
+        result=await step(0,30,28)
+        self.assertEqual(result["rate_source"],"native_unavailable")
+        self.assertEqual(self.observer.target_program.target,38.5)
+        self.assertEqual(self.observer.target_program.reason,"planned_preheat")
+        self.assertEqual(result["native_overnight_finish"],self.now.replace(hour=5))
+        self.assertEqual(result["next_session"].hour,19)
+
+        self.client.raw["connected"]=False
+        await step(3,2,38.5)
+        self.assertIsNone(self.observer.target_program)
+        self.client.raw["connected"]=True
+        await step(4,2,38.5)
+        self.assertEqual(self.observer.target_program.target,38.5)
+        result=await step(5,30,38.5)
+        self.assertEqual(self.observer.target_program.target,28)
+        self.assertIsNone(result["native_overnight_finish"])
+        self.assertEqual(result["native_schedule_reason"],"standby")
+        self.hass.services.async_call.assert_not_awaited()
