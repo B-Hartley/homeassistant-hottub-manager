@@ -7,6 +7,7 @@ from types import SimpleNamespace,ModuleType
 from unittest.mock import AsyncMock,patch
 from custom_components import hottub_manager as integration
 from custom_components.hottub_manager.supervised_test import Evidence
+from custom_components.hottub_manager.target_program import TargetProgram
 
 class LifecycleTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
@@ -211,6 +212,65 @@ class OwnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(self.owner.runtime,old)
         self.assertFalse(old.closed)
         self.transport_factory.assert_called_once()
+
+    async def test_standby_cannot_wait_forever_on_a_replaced_spa_client(self):
+        """A client reload may not be visible as a climate state change."""
+        from dataclasses import replace
+        from time import monotonic
+        import test_ha_automatic_authority as fixtures
+
+        fixture = fixtures.AuthorityTests()
+        fixture.setUp()
+        fixture.configure_restart()
+        self.owner.hass = fixture.hass
+        self.owner.entry.options.update(
+            fixture.entry.options, supervised_test_enabled=True,
+            automatic_acceptance_enabled=True, control_strategy="native",
+        )
+        program = TargetProgram("climate.spa", monotonic(), 28, 28, "standby", 1, 2, None, "native")
+        self.owner.entry.runtime_data = SimpleNamespace(
+            current_target_program=AsyncMock(return_value=program),
+            target_program_is_current=lambda p: p == program,
+            target_program_snapshot=lambda: SimpleNamespace(status="ready", program=program),
+            data={"native_program_status": "candidate"}, closed=False, last_update_success=True,
+        )
+        frames = SimpleNamespace(source_replaced=unittest.mock.Mock(return_value=False))
+        self.frame_factory.return_value = frames
+        self.journal.acknowledged_record = fixture.journal.acknowledged_record
+        self.transport.source_identity = fixture.source
+        fresh = await fixture.transport.read()
+        self.transport.read.return_value = fresh
+        self.transport.set_temperature = AsyncMock()
+        runtime = await self.owner.initialize()
+        self.owner.automatic_authority.now = lambda: fixture.now
+        runtime.evidence = fixture.runtime.evidence
+        self.assertTrue(await runtime.prepare_reacceptance("admin"), runtime.reacceptance_blocker)
+        self.assertTrue(await self.owner.automatic_authority.review("admin"))
+        self.assertTrue(await runtime.arm_automatic("admin", persistent=True))
+
+        # A transient packet loss must wait. A different client object will
+        # never deliver another packet to the old pinned reader.
+        self.transport.read.return_value = replace(fresh, available=False, fresh=False)
+        self.assertEqual((await runtime.run_automatic()).status, "source_paused")
+        frames.source_replaced.return_value = True
+        self.assertEqual((await runtime.run_automatic()).status, "authorization_changed")
+        self.assertIsNone(runtime.automatic_epoch)
+        self.transport.set_temperature.assert_not_called()
+
+        self.transport.read.return_value = fresh
+        self.frame_factory.return_value = SimpleNamespace(source_replaced=lambda: False)
+        successor = await self.owner.initialize()
+        self.assertTrue(runtime.closed)
+        self.assertIsNone(successor.automatic_epoch)
+        self.assertIsNone(successor.acceptance_proof)
+        self.transport.set_temperature.assert_not_called()
+        self.owner.automatic_authority.now = lambda: fixture.now
+        successor.evidence = fixture.runtime.evidence
+        self.assertTrue(await successor.prepare_reacceptance("admin"))
+        self.assertTrue(await self.owner.automatic_authority.review("admin"))
+        self.assertTrue(await successor.arm_automatic("admin", persistent=True))
+        self.assertEqual((await successor.run_automatic()).status, "already_set")
+        self.transport.set_temperature.assert_not_called()
 
     async def test_owner_binds_the_observers_synchronous_program_guard(self):
         program=object()

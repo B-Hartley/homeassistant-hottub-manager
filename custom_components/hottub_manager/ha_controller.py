@@ -193,7 +193,7 @@ class ControllerOwner:
                     return self.runtime
                 # A Spa Client reload invalidates the pinned transport, not
                 # the journal or the previous acceptance record. Rebuild only
-                # on an explicit owner action, never during a live command.
+                # after the old driver stops and the journal is clear.
                 if (self._automatic_running() or self.runtime.automatic_epoch is not None
                         or self.runtime.supervised.actuator.faulted or await self.journal.pending()):
                     raise ValueError("Spa Client replaced; unresolved control operation requires review")
@@ -246,10 +246,15 @@ class ControllerOwner:
             program_reader=getattr(observer,"current_target_program",None)
             program_current=getattr(observer,"target_program_is_current",None)
             program_status=getattr(observer,"target_program_snapshot",None)
+            source_replaced=getattr(frames,"source_replaced",None)
             def automatic_config_current():
+                # A pinned reader cannot recover after a Spa Client reload.
+                # Retire its driver so persistent scheduling can revalidate
+                # the installation. A missing packet alone is still a pause.
                 return (enabled() and self.automatic_enabled() and observer is not None
                         and getattr(self.entry,"runtime_data",None) is observer
-                        and getattr(observer,"closed",True) is False)
+                        and getattr(observer,"closed",True) is False
+                        and not (callable(source_replaced) and source_replaced()))
             def review_ready():
                 data=getattr(observer,"data",None)
                 if (not automatic_config_current() or getattr(observer,"last_update_success",False) is not True

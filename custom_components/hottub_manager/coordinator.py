@@ -37,7 +37,7 @@ from .native_schedule import (
 )
 from .observation_cycle import ObservationCycle
 from .observation_inputs import LearningInputs, grid_conditions
-from .octopus_rates import read_octopus, repeating_rates
+from .octopus_rates import read_octopus, repeating_rates, repeating_window_fallback
 from .physical_observation import LastPacketWater, observe
 from .policy import Context, decide
 from .pulse_shadow import PulseShadow
@@ -741,6 +741,13 @@ class Observer(DataUpdateCoordinator):
             events=planning_events,
             cheap_rate=cheap,
             rates=native_rates,
+            fixed_window=(
+                rate_source == "native_unavailable"
+                and repeating_window_fallback(self.hass.states, options, now)
+            ) or (
+                rate_source == "not_configured" and cheap is not None
+                and standard is not None and cheap < standard
+            ),
             native_down_configured=bool(options.get("octopus_power_down_events")),
         )
         # Read-only measurement opportunities; never delay or change the native program.

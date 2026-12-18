@@ -584,12 +584,31 @@ test("confirmed Power Down pause is distinct from disarm",()=>{
   assert.equal(requests.length,0);
 });
 
-test("overnight completion aim is advisory and requires telemetry",()=>{
-  const {card,requests}=createCard({telemetry:{available:true,observed_at:new Date().toISOString(),
-    native_overnight_finish:"2026-12-14T05:30:00+00:00"}});
-  const texts=descendants(card.shadowRoot).map(n=>n.textContent);
-  assert.ok(texts.includes("Native preheat aims to finish before the verified overnight tariff ends (not a readiness guarantee)."));
+test("native timing shows the scheduled start and overnight aim in the home timezone",()=>{
+  const telemetry={available:true,observed_at:new Date().toISOString(),control_strategy:"native",
+    native_schedule_start:"2026-06-18T01:15:00Z",native_overnight_finish:"2026-06-18T04:30:00Z",
+    forecast_heat_start:"2026-06-18T15:00:00Z"};
+  const {card,requests}=createCard({telemetry});
+  const nodes=descendants(card.shadowRoot);
+  const value=label=>nodes.find(n=>n.textContent===label).parentNode.children[1].textContent;
+  const stamp=v=>new Intl.DateTimeFormat(undefined,{timeZone:"Europe/London",weekday:"short",
+    hour:"2-digit",minute:"2-digit"}).format(new Date(v));
+  assert.equal(value("Scheduled heat start"),stamp(telemetry.native_schedule_start));
+  assert.equal(value("Overnight finish aim"),stamp(telemetry.native_overnight_finish));
+  assert.ok(!nodes.some(n=>n.textContent==="Economical heat start"||n.textContent===stamp(telemetry.forecast_heat_start)));
   assert.equal(requests.length,0);
+});
+
+test("missing native timing never falls back to the advisory forecast",()=>{
+  const telemetry={available:true,observed_at:new Date().toISOString(),control_strategy:"native",
+    forecast_heat_start:"2026-12-18T05:55:00Z"};
+  const native=descendants(createCard({telemetry}).card.shadowRoot);
+  assert.equal(native.find(n=>n.textContent==="Scheduled heat start").parentNode.children[1].textContent,"Unavailable");
+  assert.ok(!native.some(n=>["Overnight finish aim","Economical heat start"].includes(n.textContent)));
+  const optimized=descendants(createCard({telemetry:{...telemetry,control_strategy:"optimized",
+    native_overnight_finish:"2026-12-18T05:30:00Z"}}).card.shadowRoot);
+  assert.ok(optimized.some(n=>n.textContent==="Economical heat start"));
+  assert.ok(!optimized.some(n=>["Scheduled heat start","Overnight finish aim"].includes(n.textContent)));
 });
 
 test("evening comparison distinguishes extra overnight heat from current native control",()=>{

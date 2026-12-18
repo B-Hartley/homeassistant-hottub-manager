@@ -57,3 +57,19 @@ class RepeatingTests(unittest.TestCase):
                 self.assertEqual(self.read()[1], "native_unavailable")
         event.state = (self.now-timedelta(hours=49)).isoformat()
         self.assertEqual(self.read()[1], "native_unavailable")
+
+    def test_clock_fallback_handles_midnight_without_overriding_a_changed_tariff(self):
+        from custom_components.hottub_manager.octopus_rates import repeating_window_fallback
+        self.options["octopus_repeating"]=True
+        def fallback(at):
+            return repeating_window_fallback(self.states,self.options,at)
+        self.rows[2]["value_inc_vat"]=.4
+        self.assertEqual(self.read()[1],"native_unavailable")
+        self.assertFalse(fallback(self.begin+timedelta(hours=1)))
+        self.assertTrue(fallback(self.begin+timedelta(days=1)))
+        self.rows[2]["end"]=None
+        self.assertFalse(fallback(self.now))
+        self.states.clear()
+        self.assertTrue(fallback(self.now))
+        self.options["octopus_repeating"]=False
+        self.assertFalse(fallback(self.now))
