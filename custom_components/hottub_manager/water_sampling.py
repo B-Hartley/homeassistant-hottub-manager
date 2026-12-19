@@ -6,6 +6,7 @@ idle values cannot prove a new measurement. Never force a pump or mode change.
 from math import isfinite
 
 SETTLE_SECONDS=20
+COLD_SETTLE_SECONDS=300
 MAX_GAP_SECONDS=90
 POST_FLOW_SECONDS=60
 
@@ -37,9 +38,10 @@ class WaterSampling:
             self.reset()
             return result("circulation_not_reported")
         water=physical.get("spa_physical_water")
-        numeric=type(water) in (int,float) and isfinite(water) and 20<=water<=42
+        numeric=type(water) in (int,float) and isfinite(water) and 5<=water<=42
         pumps=(frame.pump1,frame.pump2)
-        flowing=circ or any(p in ("Low","High") for p in pumps)
+        cold=numeric and water<28
+        flowing=(circ and pumps==("Off","Off")) if cold else (circ or any(p in ("Low","High") for p in pumps))
         idle=not circ and pumps==("Off","Off") and frame.heating is False
         stamp,seq=frame.received,frame.sequence
         signature=(flowing,idle,water,frame.native_mode,circ,pumps,frame.heating,
@@ -53,7 +55,8 @@ class WaterSampling:
                 self.reset()
                 return result("inconsistent_packet",numeric)
             if (not 0<stamp-old_stamp<=MAX_GAP_SECONDS or seq<=old_seq
-                    or signature[3]!=old_signature[3] or signature[-1]!=old_signature[-1]):
+                    or signature[3]!=old_signature[3] or signature[-1]!=old_signature[-1]
+                    or (cold and (circ,pumps)!=old_signature[4:6])):
                 self.reset()
                 previous=None
         previous_flow=previous is not None and previous[2][0]
@@ -64,7 +67,7 @@ class WaterSampling:
                 # A new, unsettled burst cannot borrow a previous cycle's proof.
                 self.last_flow=None
                 self.post_flow_used=False
-            settled=stamp-self.flow_since>=SETTLE_SECONDS
+            settled=stamp-self.flow_since>=(COLD_SETTLE_SECONDS if cold else SETTLE_SECONDS)
             if settled:
                 self.last_flow=stamp
             if settled and numeric:

@@ -145,3 +145,50 @@ class TestMaintenanceLog(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             await log.command({},enabled,NOW,None,"record",3,True,"water")
         self.assertEqual(store.saves,0)
+
+    async def test_explicit_water_change_survives_restart_and_finishes(self):
+        store=Storage()
+        log=MaintenanceLog(store)
+        result=await log.command({},OPTIONS,NOW,None,"begin_water_change",0,True)
+        self.assertTrue(result["water_change_active"])
+        restarted=MaintenanceLog(store)
+        await restarted.load()
+        self.assertTrue(restarted.water_change_active)
+        with self.assertRaises(ValueError):
+            await restarted.command({},OPTIONS,NOW+1,None,"begin_water_change",1,True)
+        result=await restarted.command({},OPTIONS,NOW+60,None,"finish_water_change",1,True)
+        self.assertFalse(result["water_change_active"])
+        self.assertTrue(restarted.recent_refill(NOW+120))
+        self.assertFalse(restarted.recent_refill(NOW+90000))
+        self.assertEqual(restarted.water_changes,[[NOW,NOW+60]])
+        self.assertEqual(result["records"]["water"]["status"],"unknown")
+
+    async def test_uncertain_water_change_save_fails_closed(self):
+        store=Storage()
+        log=MaintenanceLog(store)
+        store.fail=True
+        with self.assertRaises(OSError):
+            await log.command({},OPTIONS,NOW,None,"begin_water_change",0,True)
+        self.assertTrue(log.water_change_active)
+        store.fail=False
+        await log.load()
+        self.assertTrue(log.water_change_active)
+        self.assertFalse(log.uncertain)
+
+    async def test_invalid_interval_and_finish_preconditions(self):
+        for changes in ([["bad",None]], [[NOW+60,NOW]], [[NOW,None],[NOW+60,None]]):
+            log=MaintenanceLog(Storage({"revision":0,"records":{},"water_changes":changes}))
+            with self.assertRaisesRegex(ValueError,"Invalid water change history"):
+                await log.load()
+        log=MaintenanceLog(Storage())
+        with self.assertRaisesRegex(ValueError,"Invalid maintenance clock"):
+            await log.snapshot({},OPTIONS,"invalid")
+        with self.assertRaisesRegex(ValueError,"No active water change"):
+            await log.command({},OPTIONS,NOW,None,"finish_water_change",0,True)
+        enabled={**OPTIONS,"maintenance_logging_enabled":True}
+        await log.command({},enabled,NOW,None,"begin_water_change",0,True)
+        with self.assertRaisesRegex(ValueError,"clock moved backwards"):
+            await log.command({},enabled,NOW-1,None,"finish_water_change",1,True)
+        result=await log.command({},enabled,NOW+60,None,"finish_water_change",1,True)
+        self.assertEqual(result["records"]["water"]["source"],"manager")
+        self.assertFalse(log.water_change_active)

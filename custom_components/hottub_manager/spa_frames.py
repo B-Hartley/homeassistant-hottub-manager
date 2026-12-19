@@ -30,7 +30,7 @@ def decode_frame(raw):
                     for key in ("pump1","pump2"))
         supported="water" in raw or "heating" in raw
         water=raw.get("water")
-        water=water if type(water) in (int,float) and 20<=water<=42 and isfinite(water) else None
+        water=water if type(water) in (int,float) and 5<=water<=42 and isfinite(water) else None
         heating=raw.get("heating")
         heating=heating if type(heating) is bool else None
         mode=raw.get("native_mode")

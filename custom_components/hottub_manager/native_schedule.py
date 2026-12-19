@@ -24,8 +24,8 @@ def timing_water(physical,cooling):
         measured=physical.get("spa_physical_water")
         if (physical.get("spa_water_sampling") in ("flow_sample","post_flow_report")
                 and physical.get("spa_water_report_may_be_held") is False
-                and number(measured,28,40)):
-            return max(28,measured-.5),"qualified_water_with_allowance"
+                and number(measured,5,40)):
+            return max(5,measured-.5),"qualified_water_with_allowance"
         lower=cooling.get("estimated_water_low")
         if (cooling.get("cooling_estimate_status")=="estimated"
                 and number(cooling.get("estimated_water_age"),0,9000)
@@ -48,11 +48,13 @@ def heat_due(session,net_rate,water,events=(),*,finish=None):
     once even if event feeds contain overlapping or duplicate events.
     """
     if (not valid_booking(session) or not number(net_rate,.1,10)
-            or not number(water,28,40)):
+            or not number(water,5,40)):
         return None
     hours=max(0,session.target-water)/net_rate+PREPARATION_HOURS
     if hours>MAX_PREHEAT_HOURS:
-        return None
+        if water>=28:
+            return None
+        hours=MAX_PREHEAT_HOURS
     booked=session.start.astimezone(timezone.utc)
     finish=booked if finish is None else finish.astimezone(timezone.utc)
     # Each heating phase has its own deadline. A distant evening booking

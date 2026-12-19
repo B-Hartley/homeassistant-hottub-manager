@@ -287,7 +287,7 @@ def register(hass):
     register_action(
         ManagerActions.maintenance_command,
         {
-            vol.Required("command"): vol.In(("import_legacy", "record")),
+            vol.Required("command"): vol.In(("import_legacy", "record", "begin_water_change", "finish_water_change")),
             vol.Required("revision"): REVISION,
             vol.Required("confirm"): bool,
             vol.Optional("kind"): vol.In(KINDS),

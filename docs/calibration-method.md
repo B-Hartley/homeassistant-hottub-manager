@@ -90,3 +90,11 @@ $$
 The full simulation, not that approximation alone, chooses the plan. A wide price gap can favor 40°C despite higher total kWh; poor retention, a nearby lower-temperature booking or later cheap supply can favor less storage.
 
 Until cooling is credible, show ranking as unavailable or provisional. Keep ordinary automatic storage bounded by the next eligible session's target and use measured-temperature top-up checks. A modeled candidate comparison is a forecast under stated assumptions, not an A/B measurement of actual overnight choices.
+
+## Cold recovery and water changes
+
+Mark a water change before draining and finish it only after filling and priming. The manager persists the maintenance interval, pauses automatic commands, and excludes the interval from live and historical calibration, validation and usage tracking. Finishing is a user assertion, not automatic proof of safe operation.
+
+Physical packet temperatures between 5 and 42°C can be displayed, including cold water; these observation limits do not expand thermostat command limits. Below 28°C, five minutes of continuous circulation with jets off, a fresh physical report, a closed lid, known absence of people, outside temperature and actual heater-on evidence are required for learning. Recovery episodes must last at least 45 minutes with at least 1.5°C rise. Episodes within 24 hours after a marked water change and below 28°C are labelled refill; other cold episodes are labelled cold recovery. Neither cohort changes the ordinary thermal fit. The recovery summary combines qualified cohorts without erasing their labels in storage. Historical cold samples without circulation evidence are excluded.
+
+When estimating readiness, the planning gain is 85% of the ordinary gross gain, capped at the qualified recovery estimate when available. This is an initial conservative allowance rather than a fitted confidence interval. Native scheduling also uses measured cold-water readings and does not exceed its existing twelve-hour preheat limit. A configured W/kW sensor can supply recent measured whole-spa electrical power; episode averages require complete evidence and do not isolate the heater from pumps.

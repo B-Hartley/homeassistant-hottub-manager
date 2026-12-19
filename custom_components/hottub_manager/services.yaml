@@ -202,7 +202,7 @@ automatic_control:
 
 maintenance_command:
   name: Maintenance records
-  description: Import existing acknowledgements or record completed maintenance in the local log. Never operates equipment or changes chemical dosing.
+  description: Import or record maintenance, or mark the beginning and completion of a water change. Water-change mode suspends new schedule objectives and observation learning; it does not turn equipment off or provide electrical isolation.
   fields:
     entry_id:
       required: true
@@ -213,7 +213,7 @@ maintenance_command:
       required: true
       selector:
         select:
-          options: [import_legacy, record]
+          options: [import_legacy, record, begin_water_change, finish_water_change]
     revision:
       required: true
       selector:

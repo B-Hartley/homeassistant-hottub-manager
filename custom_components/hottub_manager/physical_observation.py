@@ -9,7 +9,7 @@ def thermal_status(physical):
     if physical.get("spa_thermal_source")!="packet":
         return "legacy_entity"
     water=physical.get("spa_physical_water")
-    if type(water) not in (int,float) or not isfinite(water) or not 20<=water<=42:
+    if type(water) not in (int,float) or not isfinite(water) or not 5<=water<=42:
         return "packet_water_unknown"
     if type(physical.get("spa_physical_heating")) is not bool:
         return "packet_heating_unknown"
@@ -28,7 +28,7 @@ class LastPacketWater:
             if self.last is not None and (frame.received<self.last[1] or frame.sequence<self.last[2]):
                 self.last=None
             water=physical.get("spa_physical_water")
-            if type(water) in (float,int) and isfinite(water) and 20<=water<=42:
+            if type(water) in (float,int) and isfinite(water) and 5<=water<=42:
                 self.last=(water,frame.received,frame.sequence)
         if self.last is None or now<self.last[1]:
             self.last=None

@@ -311,6 +311,9 @@ class ControllerOwner:
                 return {"status":"automatic_disarmed"}
             if not self.automatic_enabled():
                 return {"status":"automatic_disabled"}
+            observer=getattr(self.entry,"runtime_data",None)
+            if getattr(getattr(observer,"maintenance",None),"water_change_active",False) is True:
+                return {"status":"water_change"}
             if self._automatic_running():
                 return {"status":"driver_already_running"}
             if type(locally_witnessed) is not bool or (locally_witnessed and resume is not True):

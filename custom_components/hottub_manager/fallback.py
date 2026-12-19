@@ -15,7 +15,7 @@ def fallback(now,session,water,net_rate,zone,events=()):
         return {**result,"status":"fallback_unavailable","target":None}
     if session.end<=now:
         return {**result,"status":"no_booking","method":None}
-    if type(water) not in (int,float) or not isfinite(water) or not 28<=water<=40 or type(net_rate) not in (int,float) or not isfinite(net_rate) or not .1<=net_rate<=10:
+    if type(water) not in (int,float) or not isfinite(water) or not 5<=water<=40 or type(net_rate) not in (int,float) or not isfinite(net_rate) or not .1<=net_rate<=10:
         return {**result,"status":"fallback_unavailable","target":None}
     tz=ZoneInfo(zone)
     active=session.start<=now<session.end

@@ -11,6 +11,7 @@ from .native_schedule import timing_water
 from .observation_inputs import LearningInputs
 from .schedule import Occurrence
 from .thermal import ThermalModel
+from .learning import planning_gain
 from .thermostat_model import Hysteresis
 
 
@@ -90,7 +91,7 @@ class ForecastInputs:
                 "Fallback estimate only: no learned heat-loss model",
             )
 
-        thermal = ThermalModel(self.model["loss"], self.model["gain"], 1)
+        thermal = ThermalModel(self.model["loss"], planning_gain(self.model), 1)
         horizon = max(0, (session.start - self.now).total_seconds() / 3600)
         try:
             duration, _ = thermal.late_heat(water, ambient, horizon, session.target)
@@ -99,11 +100,11 @@ class ForecastInputs:
         return (
             max(self.now, session.start - timedelta(hours=duration)),
             max(self.now, session.start),
-            "Provisional learned closed-cover forecast; constant outside temperature",
+            "Conservative learned closed-cover forecast; 15% slow-heating allowance, constant outside temperature",
         )
 
     async def _priced(self, executor, water, **options):
-        thermal = ThermalModel(self.model["loss"], self.model["gain"], self.power)
+        thermal = ThermalModel(self.model["loss"], planning_gain(self.model), self.power)
         return await executor(
             partial(
                 forecast,
@@ -177,6 +178,8 @@ class ForecastInputs:
     async def display(self, executor, advice, *, blocked, lower):
         """Apply display-only adjustments after the physical plan has been evaluated."""
         start, ready, reason = self._timing()
+        if advice.get("status")=="water_change":
+            start,ready,reason=None,None,"Water change active; learning and scheduling suspended"
         session = self.session
         basis = "reported_water" if self.observation.water is not None else "unavailable"
         if session is not None and self.observation.water is None and not blocked:

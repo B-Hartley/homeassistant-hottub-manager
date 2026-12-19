@@ -21,6 +21,7 @@ from .commissioning import readiness
 from .cooling_estimate import CoolingEstimate
 from .economic_blocks import EconomicBlocks
 from .episode_collection import Collector
+from .learning import planning_gain, planning_net_rate
 from .forecast_inputs import ForecastInputs
 from .gesture_observation import GestureObservation
 from .ha_source import thermostat_error
@@ -49,10 +50,10 @@ from .session_state import effective, temporary_flags
 from .session_store import SessionStore
 from .shadow_audit_store import ShadowAuditStore
 from .shadow_control import ShadowStability, shadow
-from .source_config import outside_temperature, runtime_options, source_config
+from .source_config import measured_power, outside_temperature, runtime_options, source_config
 from .target_program import TargetProgram, build_native_program, build_program
 from .usage_store import UsageStore
-from .usage_tracker import UsageTracker
+from .usage_tracker import Advice, UsageTracker
 from .validation_store import ValidationStore
 from .version import VERSION
 from .water_sampling import WaterSampling
@@ -158,6 +159,7 @@ class Observer(DataUpdateCoordinator):
         await self._operations_drained.wait()
 
     async def _async_setup(self):
+        await self.maintenance.load()
         await self.calibration.load()
         await self.validator.load()
         await self.shadow_audit.load(dt_util.now().timestamp())
@@ -200,6 +202,9 @@ class Observer(DataUpdateCoordinator):
 
     def _water_evidence(self,frame,physical,packet_now,signals,ambient,model):
         physical.update(self.water_sampling.update(frame,physical,packet_now))
+        if self.maintenance.water_change_active:
+            self.cooling_estimate.reset("water_change")
+            return self.cooling_estimate.result("water_change",may_be_held=True)
         return self.cooling_estimate.update(packet_now,frame,physical,signals,ambient,model)
 
     async def _sample_passively(self,_now):
@@ -284,13 +289,28 @@ class Observer(DataUpdateCoordinator):
                     dt_util.now().timestamp(),self.session_store.state.chlorine_added_at)
 
     async def maintenance_command(self,**data):
+        water_command=data.get("command") in ("begin_water_change","finish_water_change")
         with self.operation():
-            async with self.mutation_lock:
+            async with self._observation_lock, self.mutation_lock:
                 self.ensure_active()
                 if runtime_options(self.entry.options)!=self.loaded_runtime_options:
                     raise ValueError("Maintenance configuration changed; reload the integration")
-                return await self.maintenance.command(self.hass.states,self.entry.options,
+                result=await self.maintenance.command(self.hass.states,self.entry.options,
                     dt_util.now().timestamp(),self.session_store.state.chlorine_added_at,**data)
+                if water_command:
+                    self.target_program=None
+                    self.collector.reset()
+                    self.water_sampling.reset()
+                    self.cooling_estimate.reset("water_change")
+                    self.native_schedule=NativeSchedule()
+                    self.usage_tracker=UsageTracker()
+                    self.previously_occupied=False
+                    if self.door_lid_usage is not None:
+                        self.door_lid_usage.reset()
+                    await self.validator.observe(None,source="unavailable")
+            if water_command and not self.closed:
+                await self.async_request_refresh()
+            return result
 
     async def schedule_edit(self,scope,day,index,patch,revision):
         with self.operation():
@@ -340,7 +360,7 @@ class Observer(DataUpdateCoordinator):
             physical_clear=(physical.get("spa_status")=="fresh_high_range"
                             and physical.get("spa_target_agreement")=="match"
                             and physical.get("spa_native_mode")=="ready")
-            blocked = not physical_clear or state.paused or not conditions.clear
+            blocked = not physical_clear or state.paused or not conditions.clear or self.maintenance.water_change_active
             evidence=read_evidence(self.hass.states,options.get("activity_bindings",{}),now,
                                    physical_pumps=(physical.get("spa_physical_pump1"),physical.get("spa_physical_pump2")),
                                    atomic_bindings=options.get("activity_evidence_bindings",{}))
@@ -365,7 +385,7 @@ class Observer(DataUpdateCoordinator):
 
     def _target_program_inputs_current(self,p):
         """Check a completed calculation before publishing its cycle."""
-        if (self.closed or self.session_store.save_uncertain or not isinstance(p,TargetProgram)
+        if (self.closed or self.maintenance.water_change_active or self.session_store.save_uncertain or not isinstance(p,TargetProgram)
                 or p!=self.target_program or not p.usable(monotonic())
                 or p.source!=self._program_source
                 or self.entry.options.get("schedule_revision",0)!=p.schedule_revision
@@ -379,6 +399,8 @@ class Observer(DataUpdateCoordinator):
         snapshot=self._observation_cycle.snapshot(self._program_source,monotonic())
         if self.closed:
             return replace(snapshot,status="closed")
+        if self.maintenance.water_change_active:
+            return replace(snapshot,status="water_change")
         if self.session_store.save_uncertain:
             return replace(snapshot,status="storage_uncertain")
         if not self._program_configuration_current():
@@ -537,6 +559,9 @@ class Observer(DataUpdateCoordinator):
         advice,
     ):
         """Recheck source and input revisions before exposing a completed plan."""
+        if self.maintenance.water_change_active:
+            self.target_program=None
+            return "water_change", "water_change"
         selected = active or session
         program_args = dict(
             source=self._program_source,
@@ -569,6 +594,11 @@ class Observer(DataUpdateCoordinator):
 
     async def _observe(self):
         """Read, qualify, learn, and build a plan without writing to the spa."""
+        if self.maintenance.uncertain:
+            await self.maintenance.load()
+            self.collector.reset()
+            self.water_sampling.reset()
+            self.cooling_estimate.reset("maintenance_storage_recovered")
         if source_config(self.entry)["thermostat"] != self._program_source or self._source_error():
             self.collector.reset()
             raise UpdateFailed("Original Celsius thermostat unavailable or replaced")
@@ -582,6 +612,7 @@ class Observer(DataUpdateCoordinator):
         # timer tick must never make this refresh process an older frame twice.
         signals = read_signals(self.hass.states, self.entry.options.get("activity_bindings", {}))
         inference = self.door_lid_usage.update(monotonic(),signals) if self.door_lid_usage is not None else None
+        maintenance_active=self.maintenance.water_change_active
         prior_model = self.calibration.model()
         self._passive_model = prior_model
         self._passive_model_episodes = self.calibration.episodes
@@ -601,10 +632,11 @@ class Observer(DataUpdateCoordinator):
         held_water = cooling["spa_water_report_may_be_held"] or physical["spa_sampling_uncertain"]
         cooling["spa_water_report_may_be_held"] = held_water
         physical["spa_water_report_may_be_held"] = held_water
-        session_readiness = self.session_readiness.update(now, session, physical)
+        session_readiness = self.session_readiness.update(now, None if maintenance_active else session, physical)
         reported_water = water
         if held_water:
             water = None
+        measured_kw=measured_power(self.hass.states,self.entry.options.get("heater_power_entity"),now)
         inputs = LearningInputs(
             now.timestamp(),
             frame,
@@ -613,9 +645,11 @@ class Observer(DataUpdateCoordinator):
             water,
             ambient,
             heating,
-            config.get("learn_from_mode") is True,
+            config.get("learn_from_mode") is True and not maintenance_active,
+            refill=(water is not None and water<28 and self.maintenance.recent_refill(now.timestamp())),
+            power_kw=measured_kw,
         )
-        native_blocked = inputs.native_blocked
+        native_blocked = inputs.native_blocked or maintenance_active
         model = await self._learn(inputs, prior_model)
         options = self.entry.options
         conditions = grid_conditions(self.hass.states, options, now)
@@ -643,7 +677,7 @@ class Observer(DataUpdateCoordinator):
             now=now,
             upcoming=upcoming,
             zone=self.hass.config.time_zone,
-            net_rate=config["net_rate"],
+            net_rate=planning_net_rate(config["net_rate"],model,ambient,session.target if session else 40),
             observation=inputs,
             model=model,
             power=power,
@@ -661,7 +695,7 @@ class Observer(DataUpdateCoordinator):
         )
         advice = await forecast.advice(
             self.hass.async_add_executor_job,
-            grid_blocked=grid_blocked,
+            grid_blocked=grid_blocked or maintenance_active,
             switching=self.hysteresis.summary(),
             committed=committed,
         )
@@ -688,7 +722,9 @@ class Observer(DataUpdateCoordinator):
                 occupied=activity == Activity.OCCUPIED,
             )
         )
-        if session_state.paused:
+        if maintenance_active:
+            advice = {"status": "water_change", "target": None, "cost": None, "heat_start": None}
+        elif session_state.paused:
             advice = {"status": "paused", "target": None, "cost": None, "heat_start": None}
         can_preheat = eligible and not session_state.paused and active is None
         economic_target = self.economic_blocks.update(
@@ -735,8 +771,8 @@ class Observer(DataUpdateCoordinator):
             grid=grid,
             feed=feed,
             event_down=event_down,
-            paused=session_state.paused,
-            net_rate=config["net_rate"],
+            paused=session_state.paused or maintenance_active,
+            net_rate=forecast.net_rate,
             zone=self.hass.config.time_zone,
             events=planning_events,
             cheap_rate=cheap,
@@ -813,9 +849,17 @@ class Observer(DataUpdateCoordinator):
             blocked=planning_blocked or session_state.paused,
             lower=cooling.get("estimated_water_low"),
         )
-        usage, usage_summary = await self._usage(
-            now, session_state, active_booking, signals, activity, grid_blocked, inference
-        )
+        if maintenance_active:
+            self.usage_tracker=UsageTracker()
+            self.previously_occupied=False
+            if self.door_lid_usage is not None:
+                self.door_lid_usage.reset()
+            usage=Advice("water_change")
+            usage_summary=self.usage_store.summary(now.timestamp(),self.hass.config.time_zone)
+        else:
+            usage, usage_summary = await self._usage(
+                now, session_state, active_booking, signals, activity, grid_blocked, inference
+            )
         strategy = options.get("control_strategy", "optimized")
         native_status, program_status = self._publish_program(
             strategy=strategy,
@@ -862,7 +906,7 @@ class Observer(DataUpdateCoordinator):
             "shadow_target": hypothetical.target,
             "shadow_reason": hypothetical.reason,
             "shadow_comparison": hypothetical.comparison,
-            "forecast_blocking_reason": blocking_reason,
+            "forecast_blocking_reason": "water_change" if maintenance_active else blocking_reason,
             "stored_calibration_count": len(self.calibration.episodes),
             "calibration_profile": inputs.profile,
             "event_feed_status": feed.status,
@@ -892,10 +936,17 @@ class Observer(DataUpdateCoordinator):
             "policy_reason": decision.reason,
             "loss": model["loss"],
             "gain": model["gain"],
+            "planning_gain": planning_gain(model),
+            "recovery_gain": model.get("recovery_gain"),
+            "recovery_heating_count": model.get("recovery_heating_count",0),
+            "recovery_power_kw": model.get("recovery_power_kw"),
+            "heating_power_kw": model.get("heating_power_kw"),
+            "measured_power_kw": measured_kw,
+            "water_change_status": "active" if maintenance_active else "inactive",
             "cooling_count": model["cooling_count"],
             "heating_count": model["heating_count"],
-            "activity": inference.activity if inference is not None else activity.value,
-            "usage_confidence": inference.confidence if inference is not None else None,
+            "activity": "maintenance" if maintenance_active else inference.activity if inference is not None else activity.value,
+            "usage_confidence": inference.confidence if inference is not None and not maintenance_active else None,
             "usage_support": ", ".join(key for key in ("people","lights","jets","patio_motion")
                 if getattr(signals,key) is True) or None,
             "usage_profile": observed_profile(replace(signals,lid=inference.lid) if inference is not None else signals).value,
