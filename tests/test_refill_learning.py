@@ -111,3 +111,38 @@ class RefillTests(unittest.TestCase):
         self.assertAlmostEqual(value("3.35","kW"),3.35)
         for x in (value("3350","kWh"),value("unknown","W"),value("3350","W",now-timedelta(minutes=3))):
             self.assertIsNone(x)
+
+    def test_recovery_invalid_gain_and_diagnostics_explain_exclusions(self):
+        from custom_components.hottub_manager.learning import diagnostics
+        invalid = [
+            Episode(12, 40, 8, .25, True, "closed", "refill"),
+            Episode(20, 20, 8, 1, False, "closed", "cold_recovery"),
+        ]
+        self.assertEqual(recovery_summary(invalid, .01)["recovery_heating_count"], 0)
+        evidence = [
+            *invalid,
+            Episode(30, 31, 8, 2, None, "closed"),
+            Episode(30, 31, 8, .1, True, "closed"),
+            Episode(30, 31, 28, 1, True, "closed"),
+        ]
+        classes=diagnostics(evidence)["episode_classification"]
+        self.assertEqual(classes, {"separate_recovery_cohort":2,"invalid_sample":1,
+                                   "duration":1,"ambient_gap":1})
+        self.assertEqual(recovery_summary([Episode(32,34,8,1,True,"closed",power_kw=3.3)],
+                                         None)["heating_power_kw"],3.3)
+
+    def test_history_excludes_open_interval_and_ignores_unrelated_maintenance(self):
+        from custom_components.hottub_manager.history_import import replay
+        vals={"water":12,"ambient":8,"heating":True,"profile":"closed"}
+        changes=[Change(0,k,v) for k,v in vals.items()]
+        self.assertEqual(exclude_water_changes(changes,[(-20,-1),(100,200)],0,90),changes)
+        self.assertEqual({x.value for x in exclude_water_changes(changes,[(-10,None)],0,90)},{None})
+        self.assertEqual(replay(changes,0,3600,{k:3600 for k in vals}),[])
+
+    def test_power_without_clock_and_invalid_preferences(self):
+        from custom_components.hottub_manager.source_config import preferences
+        self.assertEqual(measured_power({"sensor.power":SimpleNamespace(state="3400",
+            attributes={"unit_of_measurement":"W"})},"sensor.power"),3.4)
+        for bad in (None,float("nan"),"38.5"):
+            with self.assertRaises(ValueError):
+                preferences({"normal_target":bad,"finish_threshold":28,"net_rate":2})

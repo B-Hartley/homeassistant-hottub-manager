@@ -174,3 +174,21 @@ class TestMaintenanceLog(unittest.IsolatedAsyncioTestCase):
         await log.load()
         self.assertTrue(log.water_change_active)
         self.assertFalse(log.uncertain)
+
+    async def test_invalid_interval_and_finish_preconditions(self):
+        for changes in ([["bad",None]], [[NOW+60,NOW]], [[NOW,None],[NOW+60,None]]):
+            log=MaintenanceLog(Storage({"revision":0,"records":{},"water_changes":changes}))
+            with self.assertRaisesRegex(ValueError,"Invalid water change history"):
+                await log.load()
+        log=MaintenanceLog(Storage())
+        with self.assertRaisesRegex(ValueError,"Invalid maintenance clock"):
+            await log.snapshot({},OPTIONS,"invalid")
+        with self.assertRaisesRegex(ValueError,"No active water change"):
+            await log.command({},OPTIONS,NOW,None,"finish_water_change",0,True)
+        enabled={**OPTIONS,"maintenance_logging_enabled":True}
+        await log.command({},enabled,NOW,None,"begin_water_change",0,True)
+        with self.assertRaisesRegex(ValueError,"clock moved backwards"):
+            await log.command({},enabled,NOW-1,None,"finish_water_change",1,True)
+        result=await log.command({},enabled,NOW+60,None,"finish_water_change",1,True)
+        self.assertEqual(result["records"]["water"]["source"],"manager")
+        self.assertFalse(log.water_change_active)
