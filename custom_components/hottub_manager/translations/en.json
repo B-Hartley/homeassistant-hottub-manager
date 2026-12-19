@@ -110,6 +110,7 @@
           "cheap_rate": "Enter the overnight import price in whole currency units per kWh.",
           "standard_rate": "Enter the daytime import price in the same currency units per kWh.",
           "heater_power": "Enter measured or rated heater power, up to 20 kW. Leave zero to skip cost optimisation.",
+          "heater_power_entity": "Optional measured whole-spa power in W or kW, used for learning evidence, not equipment commands.",
           "cheap_rate_entity": "Map a sensor reporting the overnight import price in currency units per kWh.",
           "standard_rate_entity": "Map a sensor reporting the standard import price in currency units per kWh.",
           "power_down_entity": "On means import should be curtailed. Missing data cannot verify clearance.",
