@@ -84,6 +84,8 @@ class LearningInputs:
     ambient: float | None
     heating: bool | None
     enabled: bool
+    refill: bool = False
+    power_kw: float | None = None
 
     @property
     def profile(self) -> str:
@@ -111,6 +113,11 @@ class LearningInputs:
         return self.physical["spa_native_mode"] not in ("ready", "legacy_unknown", "unavailable")
 
     @property
+    def cold(self) -> bool:
+        water = self.physical.get("spa_physical_water")
+        return type(water) in (int, float) and water < 28
+
+    @property
     def _eligible(self) -> bool:
         return self.enabled and self.matched and not self.native_blocked
 
@@ -132,7 +139,17 @@ class LearningInputs:
     def sample(self) -> Sample | None:
         if not self._eligible or self.water is None or self.ambient is None or self.heating is None:
             return None
-        return Sample(self.timestamp, self.water, self.ambient, self.heating, self.profile)
+        cohort = "normal"
+        if self.water < 28 or self.refill:
+            if (self.heating is not True or not self.quiet or self.frame is None
+                    or self.physical["spa_thermal_source"] != "packet"
+                    or self.physical.get("spa_water_sampling") != "flow_sample"
+                    or self.frame.circulation is not True
+                    or (self.frame.pump1,self.frame.pump2) != ("Off","Off")):
+                return None
+            cohort = "refill" if self.refill else "cold_recovery"
+        return Sample(self.timestamp, self.water, self.ambient, self.heating, self.profile,
+                      cohort, self.power_kw if self.heating is True else None)
 
     def _measured_water(self) -> float | None:
         if self.physical["spa_water_sampling"] in ("flow_sample", "post_flow_report"):
@@ -141,6 +158,9 @@ class LearningInputs:
 
     def validation(self, sample: Sample | None) -> tuple[Reading | None, bool]:
         """Only flow-qualified measurements may be cooling endpoints."""
+        if self.refill or self.cold or (
+                sample is not None and sample.cohort != "normal"):
+            return None, False
         if self._idle_packet and self.heating is False and self.ambient is not None:
             frame = self.frame
             measured = self._measured_water()
@@ -161,6 +181,8 @@ class LearningInputs:
             not clear
             or not self._eligible
             or self.profile != "closed"
+            or self.refill
+            or self.cold
             or self.water is None
             or self.heating is None
         ):
@@ -171,7 +193,7 @@ class LearningInputs:
 
     def candidate(self, clear: bool) -> Packet | None:
         """Keep natural candidates independent of the stricter switching cohort."""
-        if not clear or not self._idle_packet or type(self.heating) is not bool:
+        if not clear or self.refill or self.cold or not self._idle_packet or type(self.heating) is not bool:
             return None
         frame = self.frame
         measured = self._measured_water()

@@ -1,5 +1,5 @@
 /* Hot Tub Manager advisory Lovelace card. No physical thermostat calls. */
-const HOTTUB_MANAGER_CARD_VERSION = "0.1.6";
+const HOTTUB_MANAGER_CARD_VERSION = "0.1.7";
 class HotTubManagerCard extends HTMLElement {
   constructor() {
     super();
@@ -59,7 +59,8 @@ class HotTubManagerCard extends HTMLElement {
     if(this.busy||maintenance?.status!=="available"||!Number.isInteger(maintenance.revision))return;
     if(command==="record"&&!maintenance.logging_enabled)return;
     const label={chlorine:"Chlorine added",filter:"Filter changed",water:"Water changed"}[kind];
-    if(!window.confirm(command==="import_legacy"?"Copy existing maintenance dates into the local log?":label+" — confirm this task has actually been completed?"))return;
+    const question=command==="begin_water_change"?"Mark water change in progress? This suspends new schedule objectives and learning, but does not switch off the spa. Isolate equipment separately before draining.":command==="finish_water_change"?"Confirm the spa is full and pumps are primed, and permit normal scheduling again?":command==="import_legacy"?"Copy existing maintenance dates into the local log?":label+" — confirm this task has actually been completed?";
+    if(!window.confirm(question))return;
     this.busy=true;const generation=this.generation;this.render();
     try{
       await this.request("maintenance_command",{command,revision:maintenance.revision,confirm:true,...(kind?{kind}:{})});
@@ -80,6 +81,8 @@ class HotTubManagerCard extends HTMLElement {
     if(m.status!=="available"){
       this.node("p","Maintenance records unavailable.",section,"muted");return;
     }
+    if(m.water_change_active)this.node("p","Water change in progress — scheduling and learning suspended. Equipment is not isolated.",section,"error");
+    this.button(m.water_change_active?"Finish water change":"Begin water change",section,()=>this.maintenanceCommand(m.water_change_active?"finish_water_change":"begin_water_change"));
     const labels={chlorine:"Chlorine added",filter:"Filter changed",water:"Water changed"};
     const origins={legacy:"Existing helper",session:"Existing session acknowledgement",manager:"Local record"};
     for(const kind of ["chlorine","filter","water"]){
@@ -95,7 +98,7 @@ class HotTubManagerCard extends HTMLElement {
       if(m.logging_enabled)this.button("Record "+labels[kind].toLowerCase(),row,()=>this.maintenanceCommand("record",kind));
     }
     if(m.pending_import)this.button("Import existing records",section,()=>this.maintenanceCommand("import_legacy"));
-    this.node("small",m.logging_enabled?"Records only — does not press old helpers or control equipment.":"Read-only comparison; enable local logging after migrating legacy reminders.",section,"muted");
+    this.node("small",m.logging_enabled?"Records do not press old helpers or operate equipment.":"Read-only comparison; enable local logging after migrating legacy reminders.",section,"muted");
   }
   node(tag,text,parent,cls) {
     const e=document.createElement(tag);

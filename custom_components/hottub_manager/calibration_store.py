@@ -2,7 +2,7 @@
 import asyncio
 from dataclasses import asdict
 from homeassistant.helpers.storage import Store
-from .learning import Episode,estimate
+from .learning import Episode,estimate,recovery_summary
 
 class Calibration:
     def __init__(self,hass,entry_id):
@@ -21,7 +21,15 @@ class Calibration:
 
     async def save_locked(self,episodes,imported):
         bounded=list(episodes)[-400:]
-        await self.store.async_save({"episodes":[asdict(e) for e in bounded],"imported":imported})
+        rows=[]
+        for episode in bounded:
+            row=asdict(episode)
+            if episode.cohort=="normal":
+                row.pop("cohort")
+            if episode.power_kw is None:
+                row.pop("power_kw")
+            rows.append(row)
+        await self.store.async_save({"episodes":rows,"imported":imported})
         self.episodes=bounded
         self.imported=imported
 
@@ -30,4 +38,5 @@ class Calibration:
             await self.save_locked(self.episodes+[episode],self.imported)
 
     def model(self,profile="closed"):
-        return estimate(self.episodes,profile)
+        model=estimate(self.episodes,profile)
+        return {**model,**recovery_summary(self.episodes,model["loss"],profile)}

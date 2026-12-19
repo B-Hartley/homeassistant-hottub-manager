@@ -2,7 +2,7 @@
 
 A Home Assistant custom integration in development for booking hot-tub sessions and managing thermostat demand through **Spa Client**.
 
-**Version 0.1.6 · Overnight heating for booked days**
+**Version 0.1.7 · Water-change safeguards and cold-water recovery**
 
 New entries start in observation mode. On a reviewed native installation, [enable scheduling once](docs/actions.md#resume-a-live-native-controller). The manager remembers this setting through restarts, reloads and Power Down until you cancel. It rechecks current conditions before controlling the spa.
 
@@ -24,6 +24,12 @@ The proposed dashboard provides:
 - Persistent manual session cancellation and pause, with the notification, lighting-feedback and maintenance behavior needed to replace existing local automations.
 
 Normal session temperature and the existing manual-finish threshold are imported or entered during local setup. They are not public repository defaults. Each slot receives its own copy of the selected initial temperature and remains independently editable.
+
+## Water changes and cold-water recovery
+
+Before draining, use **Begin water change** in the maintenance panel. This pauses the manager’s automatic commands and learning across restarts. Isolate the spa separately as required by the manufacturer; the manager cannot turn off or make equipment safe. Once the tub is full, primed and ready for normal operation, use **Finish water change**. Automatic scheduling may then resume under its existing authorization.
+
+Cold-water heating is learned separately from normal operation using settled circulation and actual heater activity. Optionally configure a measured whole-spa power sensor in the integration options. Readiness predictions use a conservative heating-rate allowance rather than treating the median observed rate as guaranteed. See [calibration](docs/calibration-method.md).
 
 ## Overnight heating on the native schedule
 

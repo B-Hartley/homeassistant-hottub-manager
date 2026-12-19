@@ -66,6 +66,8 @@ def segments(changes,start,end):
             ambient_min=min(ambient_min,ambient); ambient_max=max(ambient_max,ambient)
             if heating!=anchor[2] or ambient_max-ambient_min>1 or t-anchor[0]>10800:
                 anchor=None; counts["changed_conditions_or_span"]+=1
+        if water<28 or water>42:
+            anchor=None; continue
         if "water" not in batch: continue
         if anchor is not None:
             duration=t-anchor[0]

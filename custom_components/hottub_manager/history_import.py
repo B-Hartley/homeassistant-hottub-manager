@@ -15,6 +15,19 @@ class Change:
     field: str
     value: object
 
+def exclude_water_changes(changes, intervals, start, end):
+    """Clear all carried values at drain start; only new readings after finish qualify."""
+    result=list(changes)
+    for a,b in intervals:
+        b=end if b is None else b
+        if b<start or a>end:
+            continue
+        a=max(a,start)
+        # Require new source changes after the completion marker.
+        result=[c for c in result if not a<=c.timestamp<=b]
+        result.extend(Change(a,field,None) for field in FIELDS)
+    return sorted(result,key=lambda c:c.timestamp)
+
 def replay(changes, start, end, max_age):
     """Replay an aligned historical interval on a 30-second grid.
 
@@ -46,7 +59,8 @@ def replay(changes, start, end, max_age):
         values={k:c.value for k,c in latest.items() if t-c.timestamp<=max_age[k]}
         sample=None
         if set(values)==FIELDS and all(type(values[k]) in (int,float) for k in ("water","ambient")):
-            sample=Sample(t,values["water"],values["ambient"],values["heating"],values["profile"])
+            if 28<=values["water"]<=42:
+                sample=Sample(t,values["water"],values["ambient"],values["heating"],values["profile"])
         episode=collector.push(sample)
         if episode is not None:
             episodes.append(episode)

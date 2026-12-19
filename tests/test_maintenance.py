@@ -145,3 +145,32 @@ class TestMaintenanceLog(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             await log.command({},enabled,NOW,None,"record",3,True,"water")
         self.assertEqual(store.saves,0)
+
+    async def test_explicit_water_change_survives_restart_and_finishes(self):
+        store=Storage()
+        log=MaintenanceLog(store)
+        result=await log.command({},OPTIONS,NOW,None,"begin_water_change",0,True)
+        self.assertTrue(result["water_change_active"])
+        restarted=MaintenanceLog(store)
+        await restarted.load()
+        self.assertTrue(restarted.water_change_active)
+        with self.assertRaises(ValueError):
+            await restarted.command({},OPTIONS,NOW+1,None,"begin_water_change",1,True)
+        result=await restarted.command({},OPTIONS,NOW+60,None,"finish_water_change",1,True)
+        self.assertFalse(result["water_change_active"])
+        self.assertTrue(restarted.recent_refill(NOW+120))
+        self.assertFalse(restarted.recent_refill(NOW+90000))
+        self.assertEqual(restarted.water_changes,[[NOW,NOW+60]])
+        self.assertEqual(result["records"]["water"]["status"],"unknown")
+
+    async def test_uncertain_water_change_save_fails_closed(self):
+        store=Storage()
+        log=MaintenanceLog(store)
+        store.fail=True
+        with self.assertRaises(OSError):
+            await log.command({},OPTIONS,NOW,None,"begin_water_change",0,True)
+        self.assertTrue(log.water_change_active)
+        store.fail=False
+        await log.load()
+        self.assertTrue(log.water_change_active)
+        self.assertFalse(log.uncertain)

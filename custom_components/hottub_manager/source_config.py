@@ -19,6 +19,22 @@ def outside_temperature(states, entity_id):
     except (TypeError, ValueError):
         return None
 
+def measured_power(states, entity_id, now=None):
+    """Opt-in actual whole-spa power; never substitute configured rated power."""
+    state = states.get(entity_id) if entity_id else None
+    if state is None:
+        return None
+    if now is not None:
+        stamp=getattr(state,"last_reported",None) or getattr(state,"last_updated",None)
+        if stamp is None or stamp.tzinfo is None or not 0<=(now-stamp).total_seconds()<=120:
+            return None
+    factor={"W":.001,"kW":1}.get(state.attributes.get("unit_of_measurement"))
+    try:
+        power=float(state.state)*factor
+        return power if isfinite(power) and 0<power<=30 else None
+    except (TypeError, ValueError):
+        return None
+
 def preferences(values):
     target,threshold,rate=(values[k] for k in ("normal_target","finish_threshold","net_rate"))
     if not all(type(v) in (int,float) and isfinite(v) for v in (target,threshold,rate)):

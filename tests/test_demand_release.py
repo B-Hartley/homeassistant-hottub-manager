@@ -62,6 +62,17 @@ class DemandReleaseTests(unittest.IsolatedAsyncioTestCase):
         self.program=None
         return await self.runtime.run_automatic()
 
+    async def test_water_change_pauses_without_releasing_or_disarming(self):
+        await self.armed()
+        epoch=self.runtime.automatic_epoch
+        self.program=None
+        self.runtime.program_status=lambda:ProgramSnapshot("water_change","climate.spa",1)
+        result=await self.runtime.run_automatic()
+        self.assertEqual(result.status,"source_paused")
+        self.assertEqual(self.transport.sent,[35.5,38.5])
+        self.assertIs(self.runtime.automatic_epoch,epoch)
+        self.assertEqual(self.release_actors,[])
+
     async def test_plan_failure_releases_owned_demand_without_thermal_fields(self):
         await self.armed()
         self.transport.water=None

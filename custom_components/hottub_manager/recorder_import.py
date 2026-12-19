@@ -4,7 +4,7 @@ from .source_config import source_config
 from homeassistant.components.recorder import get_instance,history
 from homeassistant.util import dt as dt_util
 from .recorder_normalize import normalize
-from .history_import import replay
+from .history_import import replay,exclude_water_changes
 from .historical_segments import segments
 from .learning import estimate,diagnostics
 from .hysteresis_learning import learn,from_recorder,historical_summary
@@ -45,11 +45,11 @@ def comparison(existing,candidate,imported):
             "warnings":warnings}
 
 
-def query_history(hass,bindings,start,end):
+def query_history(hass,bindings,start,end,water_changes=()):
     histories=history.get_significant_states(hass,start,end,
         entity_ids=list(bindings.values()),include_start_time_state=True,
         significant_changes_only=False,minimal_response=False,no_attributes=False)
-    changes=normalize(histories,bindings)
+    changes=exclude_water_changes(normalize(histories,bindings),water_changes,start.timestamp(),end.timestamp())
     # Recorder stores changes, not a heartbeat. Allow stable cover/pump
     # classification for a bounded day; explicit unknown still breaks replay.
     episodes=replay(changes,start.timestamp(),end.timestamp(),
@@ -64,7 +64,10 @@ def query_history(hass,bindings,start,end):
     details={"history_method":method,"strict_episode_count":len(episodes),
              "bounded_episode_count":len(sparse),"bounded_rejections":rejections,
              "bounded_model":candidate,"strict_model":base}
-    observations=list(from_recorder(histories.get(bindings["climate"],())))
+    observations=list(from_recorder(
+        s for s in histories.get(bindings["climate"],())
+        if not any(a<=s.last_updated.timestamp()<=(b if b is not None else end.timestamp())
+                   for a,b in water_changes)))
     return chosen,{**learn(observations),**details,
                    "historical_switching_provisional":historical_summary(observations)}
 
@@ -84,6 +87,10 @@ async def import_history(hass,observer,days,replace_existing=False,*,dry_run=Fal
     entry=observer.entry
     bindings=import_bindings(entry)
     calibration=observer.calibration
+    maintenance=getattr(observer,"maintenance",None)
+    if maintenance is not None:
+        await maintenance.load()
+    water_changes=tuple(tuple(row) for row in maintenance.water_changes) if maintenance else ()
     async with calibration.lock:
         baseline=tuple(calibration.episodes)
         imported=calibration.imported
@@ -92,7 +99,7 @@ async def import_history(hass,observer,days,replace_existing=False,*,dry_run=Fal
     end=dt_util.utcnow()
     start=end-timedelta(days=days)
     episodes,thresholds=await get_instance(hass).async_add_executor_job(
-        lambda:query_history(hass,bindings,start,end))
+        lambda:query_history(hass,bindings,start,end,water_changes) if water_changes else query_history(hass,bindings,start,end))
     candidate=list(episodes)[-400:]
     async with calibration.lock:
         # The bounded query need not delay unload. A returned result can only
@@ -108,6 +115,9 @@ async def import_history(hass,observer,days,replace_existing=False,*,dry_run=Fal
                     **estimate(candidate),**diagnostics(candidate),**thresholds}
             if dry_run or not candidate:
                 return report
+            if (maintenance is not None and (maintenance.uncertain or
+                    tuple(tuple(row) for row in maintenance.water_changes)!=water_changes)):
+                raise ValueError("Water change history changed during import; retry")
             if existing!=baseline or calibration.imported!=imported:
                 raise ValueError("Calibration changed during import; retry or use dry_run")
             await calibration.save_locked(candidate,True)

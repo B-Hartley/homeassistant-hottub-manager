@@ -121,6 +121,28 @@ class ObserverRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.hass.services.async_call.assert_not_awaited()
         return result
 
+    async def test_water_change_mode_blocks_program_and_learning_then_collects_cold_refill(self):
+        self.observer.async_request_refresh=AsyncMock()
+        self.client.raw.update(water=12,heating=True,native_mode="ready",pump1="Off",pump2="Off",circulation=True)
+        await self.observer.maintenance_command(command="begin_water_change",revision=0,confirm=True)
+        for seconds in range(0,601,30):
+            result=await self.refresh(seconds,12)
+        self.assertEqual(result["water_change_status"],"active")
+        self.assertEqual(result["water"],12)
+        self.assertEqual(result["activity"],"maintenance")
+        self.assertEqual(self.observer.target_program_snapshot().status,"water_change")
+        self.assertIsNone(await self.observer.current_target_program())
+        self.assertEqual(self.observer.calibration.episodes,[self.saved_episode])
+        await self.observer.maintenance_command(command="finish_water_change",revision=1,confirm=True)
+        for seconds in range(630,4501,30):
+            self.client.raw["water"]=12+round(2.24*(seconds-630)/3600*2)/2
+            result=await self.refresh(seconds,self.client.raw["water"])
+        self.assertEqual(result["water_change_status"],"inactive")
+        self.assertEqual(self.observer.calibration.episodes[0],self.saved_episode)
+        self.assertTrue(any(e.cohort=="refill" for e in self.observer.calibration.episodes))
+        self.assertEqual(result["heating_count"],0)
+        self.hass.services.async_call.assert_not_awaited()
+
     async def test_verified_heating_episode_is_still_collected(self):
         for seconds in range(0, 1801, 30):
             result = await self.refresh(seconds, 36 + .5*(seconds//900))

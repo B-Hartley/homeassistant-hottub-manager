@@ -210,10 +210,18 @@ class ControllerRuntime:
         except Exception:
             return False
 
+    def _water_change_active(self):
+        try:
+            snapshot=self.program_status() if self.program_status is not None else None
+            return (isinstance(snapshot,ProgramSnapshot) and snapshot.source==self.gate.source
+                    and snapshot.status=="water_change")
+        except Exception:
+            return False
+
     def _release_current(self):
         """Final synchronous release guard, after the transport's last read."""
         try:
-            return (self._release_claim_current()
+            return (not self._water_change_active() and self._release_claim_current()
                     and self.release_current(self.release_claim.actor,self.release_claim.source) is True)
         except Exception:
             return False
@@ -707,6 +715,10 @@ class ControllerRuntime:
             if (self.automatic_baseline is None or self.automatic_epoch is None
                     or expected_epoch is not None and expected_epoch is not self.automatic_epoch):
                 return Result("automatic_disarmed")
+            if self._water_change_active():
+                # Explicit maintenance is not a fault or a cancellation.
+                # Neither preheat nor a standby release is authorised here.
+                return Result("source_paused")
             generation=self.generation
             owned=self.acknowledged_demand
             try:
@@ -750,6 +762,8 @@ class ControllerRuntime:
                 if not self.manual_hold and self._observation_can_defer():
                     return Result("awaiting_observation")
                 if p is None:
+                    if self._water_change_active():
+                        return Result("source_paused")
                     if self._observation_can_defer():
                         return Result("awaiting_observation")
                     return await self._stop_automatic(Result("program_unavailable"),generation)

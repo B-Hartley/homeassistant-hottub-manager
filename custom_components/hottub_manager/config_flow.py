@@ -118,6 +118,7 @@ def _options_schema(entry):
                 _optional(key, options.get(key)): _entity(domain)
                 for key, domain in BINDINGS.items()
             },
+            _optional("heater_power_entity", options.get("heater_power_entity")): _entity("sensor", device_class="power"),
             _optional("legacy_target_entity", options.get("legacy_target_entity")): _entity(
                 ["sensor", "input_number"]
             ),
@@ -273,6 +274,7 @@ def _validated_options(hass, entry, data, errors):
         "activity_evidence_bindings": _frame_bindings(registry, data),
         "activity_bindings": {key: data[key] for key in ACTIVITY_DOMAINS if data.get(key)},
         "legacy_target_entity": benchmark,
+        "heater_power_entity": data.get("heater_power_entity"),
         **{key: data.get(key) for key in BINDINGS},
         **{
             key: data[key]
