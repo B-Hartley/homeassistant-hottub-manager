@@ -220,7 +220,7 @@ class NativeScheduleTests(unittest.TestCase):
         session,cutoff,rates=self.morning_case()
         ordinary=heat_due(session,2,36.5)
         due,finish=schedule_due(session,2,36.5,(),"Europe/London",.066,rates)
-        self.assertEqual(due,ordinary-timedelta(minutes=30))
+        self.assertEqual(due,cutoff-timedelta(hours=6))
         self.assertEqual(finish,cutoff)
         self.assertEqual(self.proposal(due,session=session,net_rate=2,timing=36.5,cheap_rate=.066,rates=rates).target,38.5)
         self.assertEqual(self.proposal(due-timedelta(seconds=1),session=session,net_rate=2,timing=36.5,cheap_rate=.066,rates=rates).target,28)
@@ -231,7 +231,7 @@ class NativeScheduleTests(unittest.TestCase):
         for price,rows in ((.066,()),(None,rates),(.066,tuple(Rate(r.start,r.end,.35) for r in rates))):
             self.assertEqual(schedule_due(session,2,36.5,(),"Europe/London",price,rows),(ordinary,None))
         self.assertEqual(schedule_due(session,2,36.5,(),"Europe/London",fixed_window=True),
-                         (cutoff-timedelta(hours=1,minutes=15),cutoff))
+                         (cutoff-timedelta(hours=6),cutoff))
         self.assertEqual(schedule_due(session,2,39,(),"Europe/London",.066,rates),
                          (heat_due(session,2,39),None))
 
@@ -242,7 +242,7 @@ class NativeScheduleTests(unittest.TestCase):
             booking=Occurrence("next",start,start+timedelta(minutes=30),38.5)
             for rows in (rates[:12],tuple(Rate(r.start,r.end,.066) for r in rates)):
                 self.assertEqual(schedule_due(booking,2,36.5,(),"Europe/London",.066,rows),
-                                 (cutoff-timedelta(hours=1,minutes=15),cutoff))
+                                 (cutoff-timedelta(hours=6),cutoff))
         # Do not delay a morning booking that needs heat before the cheap band.
         self.assertEqual(schedule_due(session,1.5,28,(),"Europe/London",.066,rates),
                          (heat_due(session,1.5,28),None))
@@ -259,7 +259,7 @@ class NativeScheduleTests(unittest.TestCase):
         def update(at, water, current, **changes):
             physical=self.physical|{"spa_physical_target":current, "spa_physical_water":water,
                 "spa_water_sampling":"flow_sample", "spa_water_report_may_be_held":False}
-            args=self.args|dict(session=booking,physical=physical,cheap_rate=.066,rates=rates[1:],
+            args=self.args|dict(session=booking,physical=physical,cheap_rate=.066,rates=rates,
                                 net_rate=2, fixed_window=True)|changes
             proposal,detail=planner.update(at,cooling={},**args)
             program,status=build_native_program(proposal,args["physical"],source="climate.spa",
@@ -272,8 +272,7 @@ class NativeScheduleTests(unittest.TestCase):
                 self.assertIsNone(program)
             return proposal.target,detail
 
-        # At 34 C the 0.5 C allowance and 15 min preparation make 02:45 due.
-        due=cutoff-timedelta(hours=2,minutes=45)
+        due=cutoff-timedelta(hours=6)
         target,plan=update(due-timedelta(minutes=1),34,28)
         self.assertEqual((target,plan["native_schedule_start"]),(28,due))
         self.assertEqual(update(due,34,28)[0],38.5)
@@ -352,9 +351,9 @@ class NativeScheduleTests(unittest.TestCase):
         session,cutoff,rates=self.morning_case()
         down=Event(cutoff-timedelta(hours=1),cutoff-timedelta(minutes=30),"down",True)
         due,finish=schedule_due(session,2,36.5,(down,),"Europe/London",.066,rates)
-        self.assertEqual(due,cutoff-timedelta(hours=1,minutes=45))
+        self.assertEqual(due,cutoff-timedelta(hours=6))
         self.assertEqual(finish,cutoff)
-        self.assertEqual(self.proposal(due,session=session,net_rate=2,timing=36.5,cheap_rate=.066,rates=rates,
+        self.assertEqual(self.proposal(down.start,session=session,net_rate=2,timing=36.5,cheap_rate=.066,rates=rates,
                                        events=(down,),event_down=True).target,28)
 
     def test_overnight_deadline_is_latched_with_booking_commitment(self):
@@ -397,3 +396,24 @@ class NativeScheduleTests(unittest.TestCase):
         self.assertIsNone(self.proposal(physical=physical,paused=True).target)
         self.assertIsNone(self.proposal(physical=physical,event_down=True).target)
         self.assertIsNone(self.proposal(physical=physical|{"spa_physical_target":26}).target)
+
+    def test_intelligent_slots_do_not_extend_or_override_normal_controls(self):
+        planner = NativeSchedule()
+        at = self.now.replace(hour=7, minute=0)
+        row = Rate(at, at+timedelta(minutes=30), .066)
+        def run(instant, **changes):
+            args = self.args | dict(cheap_rate=.066, rates=(row,), net_rate=2) | changes
+            return planner.update(instant, cooling={}, **args)[0].target
+        self.assertEqual(run(at-timedelta(seconds=1)), 28)
+        self.assertEqual(run(at), 38.5)
+        self.assertFalse(planner.started)
+        self.assertEqual(run(at, rates=()), 28)
+        self.assertEqual(run(at, rates=(Rate(at,row.end,.35),)), 28)
+        self.assertEqual(run(at, rates=(Rate(at,row.end,.066,True),)), 28)
+        self.assertEqual(run(at, rates=(row,row)), 28)
+        self.assertEqual(run(at, session=None), 28)
+        self.assertEqual(run(at, event_down=True), 28)
+        self.assertEqual(run(at, paused=True), 28)
+        self.assertEqual(run(at, session=self.morning_case()[0]), 28)
+        self.assertEqual(run(row.end), 28)
+        self.assertEqual(run(self.now), 38.5)

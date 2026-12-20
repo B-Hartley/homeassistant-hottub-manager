@@ -1,5 +1,5 @@
 /* Hot Tub Manager advisory Lovelace card. No physical thermostat calls. */
-const HOTTUB_MANAGER_CARD_VERSION = "0.1.7";
+const HOTTUB_MANAGER_CARD_VERSION = "0.1.8";
 class HotTubManagerCard extends HTMLElement {
   constructor() {
     super();
