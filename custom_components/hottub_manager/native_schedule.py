@@ -7,7 +7,7 @@ The legacy benchmark is never a control input.
 from math import isfinite
 from datetime import datetime,time,timedelta,timezone
 from zoneinfo import ZoneInfo
-from .tariff_windows import Event,aware,tariff_at
+from .tariff_windows import aware,tariff_at
 from .shadow_control import Shadow,shadow
 from .target_program import setpoint,number,native_baseline
 
@@ -136,22 +136,24 @@ def schedule_due(session, net_rate, water, events, zone, cheap_rate=None, rates=
         return ordinary, None
 
     windows = cheap_windows(begin, finish, cheap_rate, rates, fixed_window)
-    # Count gaps exactly once, even when they overlap a Power Down.
-    blocked = list(events)
-    for (_, end), (start, _) in zip(windows, windows[1:]):
-        blocked.append(Event(end, start, "down", True))
-    if not windows:
-        return ordinary, None
-    candidate = heat_due(session, net_rate, water, blocked, finish=windows[-1][1])
-    for start, end in windows:
-        due = max(start, candidate)
-        # On a late restart the ordinary deadline may have already passed.
-        # Preserve the cutoff so a new reading can defer daytime demand.
-        if start == begin and ordinary <= begin:
-            return begin, end
-        if due < end and due < ordinary:
-            return due, end
+    # Start at the first available cheap instant. Recheck prices and
+    # Power Down on every observation, including after any interruption.
+    if windows and windows[0][0] < ordinary:
+        return windows[0]
     return ordinary, None
+
+
+def daytime_discount(now, session, zone, cheap_rate, rates):
+    """Use only a published current import interval for today's booking."""
+    local = now.astimezone(ZoneInfo(zone))
+    if (not time(5, 30) <= local.time() < time(23, 30)
+            or local.date() != session.start.astimezone(local.tzinfo).date()
+            or not number(cheap_rate, 0, 10)):
+        return False
+    instant = now.astimezone(timezone.utc)
+    active = [row for row in rates if row.start <= instant < row.end]
+    return (len(active) == 1 and not active[0].projected
+            and number(active[0].price, 0, cheap_rate))
 
 
 def native_proposal(now,*,session,physical,grid,feed,event_down,paused,net_rate,
@@ -183,10 +185,12 @@ def native_proposal(now,*,session,physical,grid,feed,event_down,paused,net_rate,
             remaining=(start_ts-now_ts)/3600
             overnight = finish is not None or (committed and commit_until is not None
                                                 and now_ts < commit_until.timestamp())
-            if remaining<=MAX_PREHEAT_HOURS or overnight:
+            discount = (timing < session.target and
+                        daytime_discount(now, session, zone, cheap_rate, rates))
+            if remaining<=MAX_PREHEAT_HOURS or overnight or discount:
                 local=now.astimezone(ZoneInfo(zone))
                 tariff=tariff_at(local,0,0,{session.start.astimezone(local.tzinfo).date()},events)
-                if tariff.allowed and tariff.preheat_eligible and (committed is True or now_ts>=due.timestamp()):
+                if tariff.allowed and tariff.preheat_eligible and (committed is True or discount or now_ts>=due.timestamp()):
                     planned=session.target
     proposal=shadow(now,physical=physical,grid=grid,feed=feed,event_down=event_down,
         paused=paused,active_target=active_target,advice={"status":"advisory"},
@@ -245,6 +249,12 @@ class NativeSchedule:
         proposal=native_proposal(now,timing=water,committed=self.started,
                                 commit_until=self.overnight_finish,**kwargs)
         if valid and proposal.reason in ("planned_preheat","authorized_session"):
+            # An extra Intelligent slot must never latch into peak time.
+            if (not self.started and due is not None and now.timestamp() < due.timestamp()
+                    and proposal.reason == "planned_preheat"):
+                return proposal, {"native_schedule_start": now,
+                    "native_schedule_basis": "daytime_discount",
+                    "native_schedule_committed": False, "native_overnight_finish": None}
             if not self.started:
                 self.started=True
                 self.start_time=now

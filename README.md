@@ -2,7 +2,7 @@
 
 A Home Assistant custom integration in development for booking hot-tub sessions and managing thermostat demand through **Spa Client**.
 
-**Version 0.1.7 · Water-change safeguards and cold-water recovery**
+**Version 0.1.8 · Overnight and extra cheap import slots**
 
 New entries start in observation mode. On a reviewed native installation, [enable scheduling once](docs/actions.md#resume-a-live-native-controller). The manager remembers this setting through restarts, reloads and Power Down until you cancel. It rechecks current conditions before controlling the spa.
 
@@ -33,7 +33,7 @@ Cold-water heating is learned separately from normal operation using settled cir
 
 ## Overnight heating on the native schedule
 
-The first enabled, uncancelled booking on a date can use the preceding **23:30–05:30 local** cheap period, even for an evening-only booking. The manager aims for the booked temperature using the configured heating rate and a 15-minute allowance. It uses the available part of a short night. If a very early session requires a start before the cheap period, the earlier deadline still applies.
+The first enabled, uncancelled booking on a date can use the preceding **23:30–05:30 local** cheap period, even for an evening-only booking. When heat is needed, preheating starts at the first available cheap interval from 23:30. Before a booking on the current local day, an extra confirmed import interval at or below the cheap rate also authorizes preheating. Projected daytime prices do not qualify. When the slot expires or is withdrawn, the normal readiness schedule takes over. If a very early session requires a start before the cheap period, the earlier deadline still applies.
 
 At the end of a cheap period the manager recalculates ordinary heating. It returns to standby when there is time to wait and tops up later as needed. The card shows the native scheduled start and overnight finish aim. These are plans. Use the physical setpoint and power readings to confirm actual operation.
 
