@@ -4,7 +4,7 @@ Only the start time uses temperature estimates. The booked setpoint is sent
 as a single objective; native Ready-mode thermostat regulates the heater.
 The legacy benchmark is never a control input.
 """
-from math import isfinite
+from math import exp, isfinite
 from datetime import datetime,time,timedelta,timezone
 from zoneinfo import ZoneInfo
 from .tariff_windows import aware,tariff_at
@@ -205,6 +205,48 @@ def native_proposal(now,*,session,physical,grid,feed,event_down,paused,net_rate,
     return proposal
 
 
+class PlanningWater:
+    """Short-lived planning memory independent of the display/learning estimator.
+
+    A thermostat change can stop circulation immediately. Keep the last
+    mixed reading across that transition, never re-anchor on held packets.
+    """
+    def __init__(self):
+        self.anchor = None
+
+    def update(self, now, physical, cooling, ambient, model, quiet):
+        water, basis = timing_water(physical, cooling)
+        if (not aware(now) or not quiet or physical.get("spa_status") != "fresh_high_range"
+                or physical.get("spa_target_agreement") != "match"
+                or physical.get("spa_thermal_source") != "packet"
+                or physical.get("spa_native_mode") != "ready"):
+            self.anchor = None
+            return water, basis
+        stamp = now.timestamp()
+        if basis == "qualified_water_with_allowance":
+            self.anchor = stamp, stamp, water
+        elif self.anchor is not None:
+            start, previous, lower = self.anchor
+            loss = model.get("loss")
+            count = model.get("cooling_count")
+            if (not 0 <= stamp - previous <= 120 or stamp - start > 12 * 3600
+                    or not number(ambient, -30, 45) or not number(loss, .0001, .2)
+                    or type(count) is not int or count < 3):
+                self.anchor = None
+            else:
+                # Never credit unmeasured heat. Allow 50% extra cooling
+                # or 0.25 C/h extra, mirroring the short-term estimator.
+                hours = (stamp - previous) / 3600
+                drop = max(0, lower - ambient) * (1 - exp(-loss * hours))
+                lower -= drop + max(.5 * drop, .25 * hours)
+                if basis == "provisional_cooling_lower":
+                    lower = min(lower, water)
+                self.anchor = start, stamp, lower
+                if basis == "standby_assumption" and lower > 28:
+                    return lower, "last_circulation_cooling_lower"
+        return water, basis
+
+
 class NativeSchedule:
     """Latch an eligible full-target objective for this booking only.
 
@@ -214,13 +256,15 @@ class NativeSchedule:
     the cheap period boundary. Restart always computes a fresh plan.
     """
     def __init__(self):
+        self.planning_water = PlanningWater()
+        self.rechecked = False
         self.key=None
         self.started=False
         self.start_time=None
         self.basis=None
         self.overnight_finish=None
 
-    def update(self,now,*,cooling,**kwargs):
+    def update(self,now,*,cooling,ambient=None,model=None,quiet=False,**kwargs):
         session=kwargs["session"]
         valid=aware(now) and valid_booking(session) and now.timestamp()<session.end.timestamp() and not kwargs["paused"]
         key=(session.id,session.start.timestamp(),session.target) if valid else None
@@ -238,14 +282,28 @@ class NativeSchedule:
             elif cheap is None and not kwargs.get("fixed_window", False):
                 expired = True
         if key!=self.key or key is None or expired:
+            self.rechecked = False
             self.key=key
             self.started=False
             self.start_time=self.basis=self.overnight_finish=None
-        water,basis=timing_water(kwargs["physical"],cooling)
+        water,basis=self.planning_water.update(
+            now, kwargs["physical"], cooling, ambient, model or {}, quiet and not kwargs["paused"])
         due,finish=(schedule_due(session,kwargs["net_rate"],water,kwargs.get("events",()),
                      kwargs["zone"],kwargs.get("cheap_rate"),kwargs.get("rates",()),
                      now=now, fixed_window=kwargs.get("fixed_window",False))
                     if valid else (None,None))
+        # A fallback start is provisional until circulation verifies the
+        # shortfall. Keep genuine deadlines and overnight commitments latched.
+        # Extra Intelligent slots are evaluated independently below.
+        if (valid and self.started and not self.rechecked and self.overnight_finish is None
+                and self.basis == "standby_assumption"
+                and basis == "qualified_water_with_allowance"
+                and now.timestamp() < session.start.timestamp()
+                and due is not None and due.timestamp() - now.timestamp() >= 1800):
+            # Limit to one release per booking if telemetry repeatedly drops.
+            self.rechecked = True
+            self.started = False
+            self.start_time = self.basis = None
         proposal=native_proposal(now,timing=water,committed=self.started,
                                 commit_until=self.overnight_finish,**kwargs)
         if valid and proposal.reason in ("planned_preheat","authorized_session"):

@@ -107,7 +107,8 @@ class NativeScheduleTests(unittest.TestCase):
         planner=NativeSchedule()
         def update(now,**kw):
             return planner.update(now,cooling={},**(self.args|kw))
-        first,detail=update(self.now)
+        first,detail=update(self.now,physical=self.physical|{"spa_physical_water":32,
+            "spa_water_sampling":"flow_sample","spa_water_report_may_be_held":False})
         self.assertEqual(first.target,38.5)
         self.assertTrue(detail["native_schedule_committed"])
         warmer=self.physical|{"spa_physical_water":39,"spa_water_sampling":"flow_sample","spa_water_report_may_be_held":False}
@@ -417,3 +418,51 @@ class NativeScheduleTests(unittest.TestCase):
         self.assertEqual(run(at, session=self.morning_case()[0]), 28)
         self.assertEqual(run(row.end), 28)
         self.assertEqual(run(self.now), 38.5)
+
+    def test_peak_fallback_rechecked_then_coasts_on_last_flow(self):
+        planner = NativeSchedule()
+        at = self.now.replace(hour=13, minute=39)
+        warm = self.physical | dict(spa_physical_water=36.5, spa_water_sampling="flow_sample",
+                                    spa_water_report_may_be_held=False, spa_physical_target=38.5)
+        def run(minutes, physical, **changes):
+            args = self.args | dict(net_rate=2, quiet=True, ambient=10,
+                                    model={"loss": .0105, "cooling_count": 11},
+                                    physical=physical) | changes
+            return planner.update(at+timedelta(minutes=minutes), cooling={}, **args)
+        self.assertEqual(run(0, self.physical)[0].target, 38.5)
+        p, detail = run(1, warm)
+        self.assertEqual(p.target, 28)
+        self.assertFalse(detail["native_schedule_committed"])
+        self.assertEqual(detail["native_schedule_start"], at.replace(hour=17, minute=30))
+        held = self.physical | dict(spa_physical_target=28, spa_physical_water=40)
+        for minute in range(2, 162):
+            p, detail = run(minute, held)
+            self.assertEqual(p.target, 28)
+        self.assertEqual(detail["native_schedule_basis"], "last_circulation_cooling_lower")
+        self.assertLess(detail["native_schedule_start"], at.replace(hour=17, minute=0))
+        self.assertEqual(run(162, held, quiet=False)[0].target, 38.5)
+        self.assertEqual(run(163, warm)[0].target, 38.5)
+
+    def test_fallback_respects_discount_and_near_deadline(self):
+        warm = self.physical | dict(spa_physical_water=36.5, spa_water_sampling="flow_sample",
+                                    spa_water_report_may_be_held=False)
+        for at, rates, committed in (
+                (self.now, (Rate(self.now,self.now+timedelta(minutes=30),.066),), False),
+                (self.now.replace(hour=17,minute=10), (), True)):
+            planner = NativeSchedule()
+            planner.update(at, cooling={}, **self.args)
+            p, detail = planner.update(at+timedelta(minutes=1), cooling={}, cheap_rate=.066,
+                                      rates=rates, **(self.args | dict(physical=warm)))
+            self.assertEqual(p.target, 38.5)
+            self.assertEqual(detail["native_schedule_committed"], committed)
+
+    def test_no_cooling_memory_after_gap_or_without_learned_model(self):
+        warm = self.physical | dict(spa_physical_water=36.5, spa_water_sampling="flow_sample",
+                                    spa_water_report_may_be_held=False)
+        for seconds, count in ((121, 10), (30, 2)):
+            planner = NativeSchedule()
+            planner.update(self.now, cooling={}, quiet=True, **(self.args | dict(physical=warm)))
+            p, detail = planner.update(self.now+timedelta(seconds=seconds), cooling={}, quiet=True,
+                                       ambient=10, model={"loss": .01, "cooling_count": count}, **self.args)
+            self.assertEqual(detail["native_schedule_basis"], "standby_assumption")
+            self.assertEqual(p.target, 38.5)

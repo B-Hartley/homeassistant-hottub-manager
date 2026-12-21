@@ -1,0 +1,16 @@
+name: Verify preheat
+on:
+  push:
+    branches: [fix/recheck-standby-preheat]
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m compileall -q custom_components/hottub_manager
+      - run: python3 -m unittest discover -s tests
+      - run: node --test tests/test_card.js
