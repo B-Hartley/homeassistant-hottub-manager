@@ -1,0 +1,72 @@
+name: Marketplace release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - custom_components/hottub_manager/manifest.json
+      - .github/workflows/marketplace-release.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: marketplace-release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: version
+        name: Check the integration version
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, re
+          manifest = json.loads(pathlib.Path("custom_components/hottub_manager/manifest.json").read_text())
+          version = manifest["version"]
+          if manifest["domain"] != "hottub_manager" or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+              raise SystemExit("Expected a stable Hot Tub Manager version")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print(f"tag=v{version}", file=out)
+          PY
+      - name: Check integration and run regression tests
+        run: |
+          python3 -m compileall -q custom_components/hottub_manager
+          python3 -m unittest discover -s tests
+          node --test tests/test_card.js
+
+  release:
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Publish the tested revision once
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "$TAG already exists"
+            exit 0
+          fi
+          test "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          latest=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)
+          if [[ "$TAG" == "$latest" || "$(printf '%s\n' "$TAG" "$latest" | sort -V | tail -1)" != "$TAG" ]]; then
+            echo "Refusing to supersede $latest with $TAG"
+            exit 1
+          fi
+          if gh api "repos/$GH_REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            test "$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)" = "$GITHUB_SHA"
+          fi
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "Hot Tub Manager ${TAG#v}" --generate-notes --notes-start-tag "$latest"
