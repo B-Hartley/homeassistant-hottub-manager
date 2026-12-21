@@ -765,6 +765,11 @@ class Observer(DataUpdateCoordinator):
         # optimizer is blocked. Neither this preview nor the benchmark writes.
         native, native_timing = self.native_schedule.update(
             now,
+            ambient=ambient,
+            model=model,
+            quiet=(signals.lid == "closed" and signals.people is False and signals.jets is False
+                   and physical.get("spa_physical_pump1") == "Off"
+                   and physical.get("spa_physical_pump2") == "Off"),
             session=session,
             physical=physical,
             cooling=cooling,
