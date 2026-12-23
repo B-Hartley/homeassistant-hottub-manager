@@ -19,7 +19,7 @@ The proposed dashboard provides:
 - Two editable slots for each day, with start, finish, use checkbox and an independent target temperature.
 - A repeating usual week, dated exceptions and a **Use now** action.
 - Actual water temperature, predicted readiness, next heating time and an explanation of the current decision.
-- Cheap-period planning ending at **05:30**, with the start obtained from local tariff configuration.
+- Heating times calculated from the next booking and estimated warm-up time.
 - Octopus Power Up/Power Down support and a bounded **40°C, 120-second** session-start thermostat pulse.
 - Persistent manual session cancellation and pause, with the notification, lighting-feedback and maintenance behavior needed to replace existing local automations.
 
@@ -31,15 +31,13 @@ Before draining, use **Begin water change** in the maintenance panel. This pause
 
 Cold-water heating is learned separately from normal operation using settled circulation and actual heater activity. Optionally configure a measured whole-spa power sensor in the integration options. Readiness predictions use a conservative heating-rate allowance rather than treating the median observed rate as guaranteed. See [calibration](docs/calibration-method.md).
 
-## Overnight heating on the native schedule
+## When the native schedule starts heating
 
-The first enabled, uncancelled booking on a date can use the preceding **23:30–05:30 local** cheap period, even for an evening-only booking. When heat is needed, preheating starts at the first available cheap interval from 23:30. Before a booking on the current local day, an extra confirmed import interval at or below the cheap rate also authorizes preheating. Projected daytime prices do not qualify. When the slot expires or is withdrawn, the normal readiness schedule takes over. If a very early session requires a start before the cheap period, the earlier deadline still applies.
+The scheduler works backwards from the booked time using the estimated water temperature, net heating rate, 15 minutes of preparation and confirmed Power Down intervals. It recalculates while waiting. Neither the overnight tariff nor an extra Intelligent slot starts heating by itself. Heating may continue at the standard rate if needed for readiness.
 
-For timing only, the scheduler can carry a qualified mixed-water reading forward for up to 12 hours under continuous, quiet, closed-cover observation using learned heat loss and a cooling allowance. The displayed prediction still expires after 150 minutes. A preheat started on the 28°C fallback can return to standby once per booking when a qualified sample leaves at least 30 minutes before the revised start. Overnight commitments and current Intelligent discounts remain eligible.
+For example, a planning temperature of 35°C and a net gain of 2°C per hour give a 04:00 start for 38.5°C at 06:00. The planning temperature includes an allowance for uncertainty. A colder estimate moves the start earlier.
 
-At the end of a cheap period the manager recalculates ordinary heating. It returns to standby when there is time to wait and tops up later as needed. The card shows the native scheduled start and overnight finish aim. These are plans. Use the physical setpoint and power readings to confirm actual operation.
-
-With the repeating Octopus option selected, the native scheduler uses the ordinary local window if the rate table is temporarily unavailable. This prioritises the booking, and the actual price may differ during a feed failure. Accepted rate tables exclude expensive or uncovered intervals from optional preheat. Confirmed fixed two-rate installations can use the same window. Power Down, grid checks, pause, manual holds and fresh spa readback still apply. A changed Spa Client connection must pass the existing identity and command-history checks before persistent control can resume.
+If the water reading is unreliable, the scheduler can use a conservative 28°C assumption. Once circulation confirms a warmer temperature, the scheduler can return to standby once per booking if at least 30 minutes remain before the revised start. Grid checks, pause, manual holds and spa readback checks still apply.
 
 ## Requested usual week
 
