@@ -5,7 +5,7 @@ as a single objective; native Ready-mode thermostat regulates the heater.
 The legacy benchmark is never a control input.
 """
 from math import exp, isfinite
-from datetime import datetime,time,timedelta,timezone
+from datetime import timedelta,timezone
 from zoneinfo import ZoneInfo
 from .tariff_windows import aware,tariff_at
 from .shadow_control import Shadow,shadow
@@ -85,75 +85,14 @@ def heat_due(session,net_rate,water,events=(),*,finish=None):
     return max(earliest,cursor-remaining)
 
 
-def cheap_windows(begin, finish, cheap_rate, rates, fixed_window):
-    """Return contiguous low-price periods, clipped to the booked night.
-
-    Only an explicitly repeating or confirmed two-rate tariff can use the
-    local clock when prices are missing. Published high prices take priority.
-    """
-    if not rates:
-        return [(begin, finish)] if fixed_window else []
-    if not number(cheap_rate, 0, 10):
-        return []
-    windows = []
-    last_end = begin
-    for row in sorted(rates, key=lambda row: row.start):
-        start = max(begin, row.start)
-        end = min(finish, row.end)
-        if start >= end:
-            continue
-        if last_end > start:
-            return []  # Ambiguous price coverage.
-        last_end = end
-        if not number(row.price, 0, cheap_rate):
-            continue
-        if windows and windows[-1][1] == start:
-            windows[-1] = windows[-1][0], end
-        else:
-            windows.append((start, end))
-    return windows
-
-
 def schedule_due(session, net_rate, water, events, zone, cheap_rate=None, rates=(),
                  *, now=None, fixed_window=False):
-    """Store heat for the first booking on the local date the night ends.
+    """Plan from the booking alone. Keep the existing caller and card contract.
 
-    Use as much of the cheap window as needed, even if it cannot cover
-    the whole shortfall. Outside it, return the ordinary booking deadline.
+    A low import price does not imply a heat deficit. Only confirmed
+    downtime can bring the thermal deadline forward.
     """
-    ordinary = heat_due(session, net_rate, water, events)
-    if ordinary is None or water >= session.target:
-        return ordinary, None
-    tz = ZoneInfo(zone)
-    day = session.start.astimezone(tz).date()
-    finish = datetime.combine(day, time(5, 30), tz).astimezone(timezone.utc)
-    begin = datetime.combine(day - timedelta(days=1), time(23, 30), tz).astimezone(timezone.utc)
-    if session.start.timestamp() <= finish.timestamp() or ordinary < begin:
-        return ordinary, None
-    if now is not None:
-        begin = max(begin, now.astimezone(timezone.utc))
-    if begin >= finish:
-        return ordinary, None
-
-    windows = cheap_windows(begin, finish, cheap_rate, rates, fixed_window)
-    # Start at the first available cheap instant. Recheck prices and
-    # Power Down on every observation, including after any interruption.
-    if windows and windows[0][0] < ordinary:
-        return windows[0]
-    return ordinary, None
-
-
-def daytime_discount(now, session, zone, cheap_rate, rates):
-    """Use only a published current import interval for today's booking."""
-    local = now.astimezone(ZoneInfo(zone))
-    if (not time(5, 30) <= local.time() < time(23, 30)
-            or local.date() != session.start.astimezone(local.tzinfo).date()
-            or not number(cheap_rate, 0, 10)):
-        return False
-    instant = now.astimezone(timezone.utc)
-    active = [row for row in rates if row.start <= instant < row.end]
-    return (len(active) == 1 and not active[0].projected
-            and number(active[0].price, 0, cheap_rate))
+    return heat_due(session, net_rate, water, events), None
 
 
 def native_proposal(now,*,session,physical,grid,feed,event_down,paused,net_rate,
@@ -178,19 +117,15 @@ def native_proposal(now,*,session,physical,grid,feed,event_down,paused,net_rate,
         if start_ts<=now_ts<session.end.timestamp():
             active_target=session.target
         elif now_ts<start_ts:
-            due,finish=schedule_due(session,net_rate,timing,events,zone,cheap_rate,rates,
+            due,_=schedule_due(session,net_rate,timing,events,zone,cheap_rate,rates,
                                     now=now,fixed_window=fixed_window)
             if due is None and committed is not True:
                 return withheld("native_preheat_unavailable")
             remaining=(start_ts-now_ts)/3600
-            overnight = finish is not None or (committed and commit_until is not None
-                                                and now_ts < commit_until.timestamp())
-            discount = (timing < session.target and
-                        daytime_discount(now, session, zone, cheap_rate, rates))
-            if remaining<=MAX_PREHEAT_HOURS or overnight or discount:
+            if remaining<=MAX_PREHEAT_HOURS:
                 local=now.astimezone(ZoneInfo(zone))
                 tariff=tariff_at(local,0,0,{session.start.astimezone(local.tzinfo).date()},events)
-                if tariff.allowed and tariff.preheat_eligible and (committed is True or discount or now_ts>=due.timestamp()):
+                if tariff.allowed and tariff.preheat_eligible and (committed is True or now_ts>=due.timestamp()):
                     planned=session.target
     proposal=shadow(now,physical=physical,grid=grid,feed=feed,event_down=event_down,
         paused=paused,active_target=active_target,advice={"status":"advisory"},
@@ -252,8 +187,7 @@ class NativeSchedule:
 
     This is a planning commitment, not an acknowledgment or authority. It
     survives an interrupted observation or known grid constraint, but a
-    changed booking, pause or end clears it. Overnight demand expires at
-    the cheap period boundary. Restart always computes a fresh plan.
+    changed booking, pause or end clears it. Restart always computes a fresh plan.
     """
     def __init__(self):
         self.planning_water = PlanningWater()
@@ -262,40 +196,22 @@ class NativeSchedule:
         self.started=False
         self.start_time=None
         self.basis=None
-        self.overnight_finish=None
 
     def update(self,now,*,cooling,ambient=None,model=None,quiet=False,**kwargs):
         session=kwargs["session"]
         valid=aware(now) and valid_booking(session) and now.timestamp()<session.end.timestamp() and not kwargs["paused"]
         key=(session.id,session.start.timestamp(),session.target) if valid else None
-        expired = False
-        if valid and self.overnight_finish is not None:
-            # Re-evaluate on the first fresh observation after an outage.
-            # A newly published price increase also ends the cheap phase.
-            rates = kwargs.get("rates", ())
-            cheap = kwargs.get("cheap_rate")
-            expired = now.timestamp() >= self.overnight_finish.timestamp()
-            if rates and not expired:
-                instant = now.astimezone(timezone.utc)
-                windows = cheap_windows(instant, self.overnight_finish, cheap, rates, False)
-                expired = not windows or windows[0][0] != instant
-            elif cheap is None and not kwargs.get("fixed_window", False):
-                expired = True
-        if key!=self.key or key is None or expired:
+        if key!=self.key or key is None:
             self.rechecked = False
             self.key=key
             self.started=False
-            self.start_time=self.basis=self.overnight_finish=None
+            self.start_time=self.basis=None
         water,basis=self.planning_water.update(
             now, kwargs["physical"], cooling, ambient, model or {}, quiet and not kwargs["paused"])
-        due,finish=(schedule_due(session,kwargs["net_rate"],water,kwargs.get("events",()),
-                     kwargs["zone"],kwargs.get("cheap_rate"),kwargs.get("rates",()),
-                     now=now, fixed_window=kwargs.get("fixed_window",False))
-                    if valid else (None,None))
+        due = heat_due(session, kwargs["net_rate"], water, kwargs.get("events", ())) if valid else None
         # A fallback start is provisional until circulation verifies the
-        # shortfall. Keep genuine deadlines and overnight commitments latched.
-        # Extra Intelligent slots are evaluated independently below.
-        if (valid and self.started and not self.rechecked and self.overnight_finish is None
+        # shortfall. Keep genuine deadlines latched.
+        if (valid and self.started and not self.rechecked
                 and self.basis == "standby_assumption"
                 and basis == "qualified_water_with_allowance"
                 and now.timestamp() < session.start.timestamp()
@@ -304,25 +220,17 @@ class NativeSchedule:
             self.rechecked = True
             self.started = False
             self.start_time = self.basis = None
-        proposal=native_proposal(now,timing=water,committed=self.started,
-                                commit_until=self.overnight_finish,**kwargs)
+        proposal=native_proposal(now,timing=water,committed=self.started,**kwargs)
         if valid and proposal.reason in ("planned_preheat","authorized_session"):
-            # An extra Intelligent slot must never latch into peak time.
-            if (not self.started and due is not None and now.timestamp() < due.timestamp()
-                    and proposal.reason == "planned_preheat"):
-                return proposal, {"native_schedule_start": now,
-                    "native_schedule_basis": "daytime_discount",
-                    "native_schedule_committed": False, "native_overnight_finish": None}
             if not self.started:
                 self.started=True
                 self.start_time=now
                 self.basis=basis if proposal.reason=="planned_preheat" else "active_session"
-                self.overnight_finish=finish if proposal.reason=="planned_preheat" else None
         return proposal,{
             "native_schedule_start":self.start_time if self.started else due,
             "native_schedule_basis":self.basis if self.started else basis if valid else "no_booking",
             "native_schedule_committed":self.started,
-            "native_overnight_finish":self.overnight_finish if self.started else finish,
+            "native_overnight_finish":None,
         }
 
 
