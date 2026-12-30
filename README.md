@@ -2,7 +2,7 @@
 
 A Home Assistant custom integration in development for booking hot-tub sessions and managing thermostat demand through **Spa Client**.
 
-**Version 0.1.9 · Recheck provisional preheating**
+**Version 0.1.11 · Adaptive preheating**
 
 New entries start in observation mode. On a reviewed native installation, [enable scheduling once](docs/actions.md#resume-a-live-native-controller). The manager remembers this setting through restarts, reloads and Power Down until you cancel. It rechecks current conditions before controlling the spa.
 
@@ -33,11 +33,11 @@ Cold-water heating is learned separately from normal operation using settled cir
 
 ## When the native schedule starts heating
 
-The scheduler works backwards from the booked time using the estimated water temperature, net heating rate, 15 minutes of preparation and confirmed Power Down intervals. It recalculates while waiting. Neither the overnight tariff nor an extra Intelligent slot starts heating by itself. Heating may continue at the standard rate if needed for readiness.
+The scheduler works backwards from the booked time using the estimated water temperature, conservative net heating rate, preparation time and confirmed Power Down intervals. It recalculates while waiting and during preheat. It uses ten minutes of preparation with a learned closed-cover model and qualified warm-water evidence or a conservative cooling estimate; otherwise it retains fifteen minutes. A substantially learned model whose independent prediction errors meet the provisional limits can use five minutes and a 5% heating-rate allowance for verified warm water (30°C and above) or its continuously retained lower cooling estimate. The configured rate ceiling and any separately learned slower recovery rate still apply. Uncertain water and the advisory forecast retain their conservative rates. Neither the overnight tariff nor an extra Intelligent slot starts heating by itself. Heating may continue at the standard rate if needed for readiness.
 
-For example, a planning temperature of 35°C and a net gain of 2°C per hour give a 04:00 start for 38.5°C at 06:00. The planning temperature includes an allowance for uncertainty. A colder estimate moves the start earlier.
+For example, with the fifteen-minute preparation allowance, a planning temperature of 35°C and a net gain of 2°C per hour give a 04:00 start for 38.5°C at 06:00. The planning temperature includes an allowance for uncertainty. A colder estimate moves the start earlier.
 
-If the water reading is unreliable, the scheduler can use a conservative 28°C assumption. Once circulation confirms a warmer temperature, the scheduler can return to standby once per booking if at least 30 minutes remain before the revised start. Grid checks, pause, manual holds and spa readback checks still apply.
+If the water reading is unreliable, the scheduler can use a conservative 28°C assumption. A settled, closed-cover circulation reading can move a provisional or ordinary preheat back to standby when the revised plan has at least 15 minutes of useful coasting time after accounting for additional cooling. Ordinary preheat must have run for at least ten minutes; at most two deferrals are permitted per booking within one runtime. Near the target, ordinary preheat is not interrupted: thermostat hysteresis may delay reheating. Before the model is learned, the original one-off fallback correction still requires 30 minutes of headroom. The scheduler retains the last qualified reading with conservative cooling during a coast, and resumes early if the estimate worsens or becomes uncertain. The card shows the continuously revised start, timing rate, preparation margin and deferral count. Grid checks, pause, manual holds and spa readback checks still apply; an active booking is never deferred. This is a readiness estimate, not a guarantee of arrival within ten minutes.
 
 ## Requested usual week
 

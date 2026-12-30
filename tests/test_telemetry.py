@@ -152,3 +152,15 @@ class TelemetryTests(unittest.TestCase):
         for key,value in data.items():
             self.assertEqual(telemetry(data,True)[key],value)
             self.assertIsNone(telemetry(data,False)[key])
+
+    def test_adaptive_native_timing_diagnostics_are_separate_and_fail_closed(self):
+        stamp=datetime(2026,12,14,18,30,tzinfo=timezone.utc)
+        data={"native_schedule_revised_start":stamp,
+              "native_schedule_current_basis":"qualified_water_with_allowance",
+              "native_schedule_rechecks":2}
+        result=telemetry(data,True)
+        self.assertEqual(result["native_schedule_revised_start"],stamp.isoformat())
+        self.assertEqual(result["native_schedule_current_basis"],data["native_schedule_current_basis"])
+        self.assertEqual(result["native_schedule_rechecks"],2)
+        for key in data:
+            self.assertIsNone(telemetry(data,False)[key])
