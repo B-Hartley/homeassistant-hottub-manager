@@ -763,6 +763,7 @@ class Observer(DataUpdateCoordinator):
         )
         # Independent time-based schedule, evaluated even while the advanced
         # optimizer is blocked. Neither this preview nor the benchmark writes.
+        validation_summary = self.validator.summary()
         native, native_timing = self.native_schedule.update(
             now,
             ambient=ambient,
@@ -778,6 +779,8 @@ class Observer(DataUpdateCoordinator):
             event_down=event_down,
             paused=session_state.paused or maintenance_active,
             net_rate=forecast.net_rate,
+            configured_rate=config["net_rate"],
+            validation_ok=validation_summary["validation_status"]=="within_provisional_limits",
             zone=self.hass.config.time_zone,
             events=planning_events,
             cheap_rate=cheap,
@@ -903,7 +906,7 @@ class Observer(DataUpdateCoordinator):
             "scheduled_pulse_shadow": "active" if scheduled_pulse else "inactive",
             "gesture_observation": gesture_status,
             **self.hysteresis.summary(),
-            **self.validator.summary(),
+            **validation_summary,
             **audit,
             **commissioning,
             "integration_version": VERSION,

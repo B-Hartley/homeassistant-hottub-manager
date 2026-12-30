@@ -1,5 +1,5 @@
 /* Hot Tub Manager advisory Lovelace card. No physical thermostat calls. */
-const HOTTUB_MANAGER_CARD_VERSION = "0.1.10";
+const HOTTUB_MANAGER_CARD_VERSION = "0.1.11";
 class HotTubManagerCard extends HTMLElement {
   constructor() {
     super();
@@ -352,6 +352,12 @@ class HotTubManagerCard extends HTMLElement {
       this.node("small","Native schedule preview: "+fmt(t.native_schedule_target," °C")+" · "+(t.native_schedule_reason||"Unknown"),diagnostics);
       this.node("small","Selected control strategy: "+(t.control_strategy||"optimized")+" · native program "+(t.native_program_status||"unavailable"),diagnostics,"muted");
       this.node("small","Native timing: "+(t.native_schedule_basis||"Unknown")+(t.native_schedule_committed===true?" · full booked target committed":""),diagnostics,"muted");
+      if(t.native_schedule_current_basis){
+        const revised=new Date(t.native_schedule_revised_start);
+        const timing=t.native_schedule_revised_start&&!Number.isNaN(revised.getTime())?revised.toLocaleTimeString():"Unknown";
+        this.node("small","Recalculated start: "+timing+" · "+t.native_schedule_current_basis+" · "+(t.native_schedule_rechecks??0)+" preheat deferrals",diagnostics,"muted");
+        this.node("small","Native timing rate: "+fmt(t.native_schedule_net_rate," °C/h")+" · "+fmt(t.native_schedule_preparation_minutes," min preparation")+" · "+(t.native_schedule_rate_basis||"Unknown"),diagnostics,"muted");
+      }
       if(t.evening_comparison_status==="advisory"){
         const unit=t.currency?" "+t.currency:"";
         this.node("small","Evening-only heating comparison (advisory; no automatic change)",diagnostics);

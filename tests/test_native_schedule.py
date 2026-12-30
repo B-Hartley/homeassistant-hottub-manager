@@ -369,7 +369,7 @@ class NativeScheduleTests(unittest.TestCase):
                 (self.now.replace(hour=17,minute=10), (), True)):
             planner = NativeSchedule()
             planner.update(at, cooling={}, **self.args)
-            p, detail = planner.update(at+timedelta(minutes=1), cooling={}, cheap_rate=.066,
+            p, detail = planner.update(at+timedelta(minutes=1), cooling={}, quiet=True, cheap_rate=.066,
                                       rates=rates, **(self.args | dict(physical=warm)))
             self.assertEqual(p.target, 38.5 if committed else 28)
             self.assertEqual(detail["native_schedule_committed"], committed)
@@ -384,3 +384,177 @@ class NativeScheduleTests(unittest.TestCase):
                                        ambient=10, model={"loss": .01, "cooling_count": count}, **self.args)
             self.assertEqual(detail["native_schedule_basis"], "standby_assumption")
             self.assertEqual(p.target, 38.5)
+
+    def adaptive_case(self):
+        return self.args | dict(net_rate=2, quiet=True, ambient=5,
+            model={"loss":.0105,"gain":2.6,"cooling_count":11,"heating_count":107})
+
+    def measured(self, water, target=38.5, **changes):
+        return self.physical | dict(spa_physical_water=water, spa_physical_target=target,
+            spa_water_sampling="flow_sample", spa_water_report_may_be_held=False,
+            spa_physical_heating=True) | changes
+
+    def test_qualified_start_replans_when_live_progress_is_ahead(self):
+        planner = NativeSchedule()
+        at = self.session.start-timedelta(hours=1,minutes=55)
+        args = self.adaptive_case()
+        p, info = planner.update(at,cooling={},**(args|dict(physical=self.measured(35.5,28))))
+        self.assertEqual((p.target,info["native_schedule_committed"]),(38.5,True))
+        self.assertEqual(info["native_schedule_revised_start"],at)
+        # Normal on-time heat isn't interrupted just because one degree rose.
+        p, info = planner.update(at+timedelta(minutes=10),cooling={},
+                                  **(args|dict(physical=self.measured(36))))
+        self.assertEqual(p.target,38.5)
+        # Ten minutes later, with significant excess headroom, pause even
+        # though the original preheat was based on a qualified sample.
+        early = at+timedelta(minutes=25)
+        p, info = planner.update(early,cooling={},**(args|dict(physical=self.measured(37.5))))
+        self.assertEqual((p.target,info["native_schedule_committed"]),(28,False))
+        self.assertEqual(info["native_schedule_rechecks"],1)
+        self.assertGreater(info["native_schedule_revised_start"],early+timedelta(minutes=15))
+        # Across the off cycle keep a conservative cooling estimate rather
+        # than crediting a held sensor. Re-evaluate every observation.
+        held=self.physical|dict(spa_physical_target=28,spa_physical_water=40)
+        for minute in range(1,16):
+            p,info=planner.update(early+timedelta(minutes=minute),cooling={},**(args|dict(physical=held)))
+            self.assertEqual(p.target,28)
+        self.assertEqual(info["native_schedule_current_basis"],"last_circulation_cooling_lower")
+        self.assertEqual(planner.update(self.session.start-timedelta(minutes=5),cooling={},
+                                  **(args|dict(physical=self.measured(38,28))))[0].target,38.5)
+        self.assertEqual(planner.update(self.session.start,cooling={},**(args|dict(physical=self.measured(39))))[0].reason,
+                         "authorized_session")
+
+    def test_fallback_rechecks_are_bounded_even_after_repeated_loss_of_evidence(self):
+        planner = NativeSchedule()
+        args = self.adaptive_case()
+        at=self.now.replace(hour=13,minute=40)
+        for i in range(3):
+            # Each deliberate observation gap invalidates the cooling anchor.
+            start=at+timedelta(minutes=15*i)
+            p,_=planner.update(start,cooling={},**(args|dict(physical=self.physical)))
+            self.assertEqual(p.target,38.5)
+            p,info=planner.update(start+timedelta(minutes=1),cooling={},
+                              **(args|dict(physical=self.measured(37))))
+            self.assertEqual(p.target,28 if i<2 else 38.5)
+            self.assertEqual(info["native_schedule_rechecks"],min(i+1,2))
+        # A new booking has its own independent budget.
+        new=Occurrence("new",self.session.start,self.session.end,38.5)
+        _,info=planner.update(at+timedelta(hours=1),cooling={},**(args|dict(session=new,physical=self.physical)))
+        self.assertEqual(info["native_schedule_rechecks"],0)
+
+    def test_replan_never_defers_on_unqualified_or_nonquiet_or_blocked_state(self):
+        args=self.adaptive_case()
+        at=self.now
+        for changed, expected in (
+            (dict(quiet=False),38.5),
+            (dict(physical=self.measured(39,spa_water_report_may_be_held=True)),38.5),
+            (dict(physical=self.measured(39,spa_status="stale_packet")),None),
+            (dict(grid=GridInputs(None,None,"unknown","clear")),None),
+            (dict(event_down=True),28),
+            (dict(model={}),38.5),
+        ):
+            planner=NativeSchedule()
+            # Commit an ordinary qualified start rather than the fallback.
+            planner.update(at,cooling={},**(args|dict(physical=self.measured(32))))
+            p,info=planner.update(at+timedelta(minutes=15),cooling={},
+                        **(args|dict(physical=self.measured(39))|changed))
+            self.assertEqual(p.target,expected)
+            self.assertEqual(info["native_schedule_rechecks"],0)
+            self.assertTrue(info["native_schedule_committed"])
+
+    def test_tight_margin_only_for_learned_warm_qualified_water(self):
+        args=self.adaptive_case()
+        physical=self.measured(36,28)
+        for changes, minutes in (
+            ({},100),
+            (dict(quiet=False),105),
+            (dict(model={"loss":.0105,"gain":2.6,"cooling_count":2,"heating_count":107}),105),
+        ):
+            planner=NativeSchedule()
+            _,info=planner.update(self.now,cooling={},**(args|dict(physical=physical)|changes))
+            self.assertEqual(info["native_schedule_revised_start"],self.session.start-timedelta(minutes=minutes))
+
+    def test_confirmed_downtime_can_remove_coast_headroom(self):
+        args=self.adaptive_case()
+        at=self.now.replace(hour=17,minute=0)
+        down=Event(self.session.start-timedelta(minutes=75),self.session.start-timedelta(minutes=10),"down",True)
+        planner=NativeSchedule()
+        planner.update(at,cooling={},**(args|dict(physical=self.measured(32),events=(down,))))
+        p,info=planner.update(at+timedelta(minutes=15),cooling={},
+                             **(args|dict(physical=self.measured(38),events=(down,))))
+        self.assertEqual(p.target,38.5)
+        self.assertEqual(info["native_schedule_rechecks"],0)
+
+    def test_active_booking_is_never_deferred_even_with_warm_water(self):
+        planner=NativeSchedule()
+        args=self.adaptive_case()
+        planner.update(self.now,cooling={},**(args|dict(physical=self.physical)))
+        p,info=planner.update(self.session.start,cooling={},**(args|dict(physical=self.measured(40))))
+        self.assertEqual((p.target,p.reason,info["native_schedule_rechecks"]),(38.5,"authorized_session",0))
+
+
+    def test_mature_calibration_uses_bounded_warm_rate_and_keeps_fallback(self):
+        args=self.adaptive_case()|dict(configured_rate=2.2,validation_ok=True)
+        planner=NativeSchedule()
+        _,info=planner.update(self.now,cooling={},**(args|dict(physical=self.measured(36,28))))
+        # (38.5 - 35.75) / 2.11825 + 5 min: roughly 83 minutes.
+        expected=(38.5-35.75)/(2.6*.95-.0105*(38.5-5))*60+5
+        self.assertAlmostEqual((self.session.start-info["native_schedule_revised_start"]).total_seconds()/60,expected,places=4)
+        self.assertEqual(info["native_schedule_rate_basis"],"validated_warm")
+        _,info=NativeSchedule().update(self.now,cooling={},**(args|dict(validation_ok=False,physical=self.measured(36,28))))
+        self.assertEqual(info["native_schedule_rate_basis"],"conservative")
+        self.assertEqual(info["native_schedule_preparation_minutes"],10)
+        fallback=NativeSchedule()
+        _,info=fallback.update(self.now,cooling={},**args)
+        self.assertEqual(info["native_schedule_revised_start"],self.session.start-timedelta(hours=5,minutes=30))
+        slow=args | dict(model=args["model"]|{"recovery_gain":1.5})
+        _,info=NativeSchedule().update(self.now,cooling={},**(slow|dict(physical=self.measured(36,28))))
+        self.assertEqual(info["native_schedule_revised_start"],self.session.start-timedelta(minutes=100))
+
+    def test_ordinary_preheat_near_target_not_interrupted_due_to_hysteresis(self):
+        args=self.adaptive_case()
+        planner=NativeSchedule()
+        planner.update(self.now,cooling={},**(args|dict(physical=self.measured(32))))
+        p,info=planner.update(self.now+timedelta(minutes=20),cooling={},
+                              **(args|dict(physical=self.measured(38))))
+        self.assertEqual(p.target,38.5)
+        self.assertEqual(info["native_schedule_rechecks"],0)
+
+    def test_calibrated_evening_warmup_simulation(self):
+        """Synthetic closed-cover response, not a device/thermostat guarantee."""
+        start=self.session.start-timedelta(hours=2)
+        for heater_gain in (2.45,2.8):
+            planner=NativeSchedule()
+            water=36.0
+            target=28
+            heating=False
+            first_ready=None
+            args=self.adaptive_case()|dict(net_rate=1.86,configured_rate=2.2,validation_ok=True)
+            for minute in range(121):
+                now=start+timedelta(minutes=minute)
+                measured=self.measured(round(water*2)/2,target,spa_physical_heating=heating)
+                p,info=planner.update(now,cooling={},**(args|dict(physical=measured)))
+                target=p.target
+                if first_ready is None and water>=38.5:
+                    first_ready=now
+                if now==self.session.start:
+                    self.assertEqual(p.reason,"authorized_session")
+                    self.assertGreaterEqual(water,38.5)
+                    self.assertIsNotNone(first_ready)
+                    self.assertGreaterEqual(first_ready,self.session.start-timedelta(minutes=20))
+                    break
+                if water>=target+.5:
+                    heating=False
+                elif water<target-.5:
+                    heating=True
+                water+=(heater_gain*heating-.0105*(water-5))/60
+
+    def test_near_target_fallback_after_restart_does_not_defer_before_booking(self):
+        args=self.adaptive_case()|dict(configured_rate=2.2,validation_ok=True)
+        at=self.session.start-timedelta(minutes=75)
+        planner=NativeSchedule()
+        planner.update(at,cooling={},**(args|dict(physical=self.physical)))
+        p,info=planner.update(at+timedelta(minutes=1),cooling={},
+                              **(args|dict(physical=self.measured(38.5))))
+        self.assertEqual(p.target,38.5)
+        self.assertEqual(info["native_schedule_rechecks"],0)

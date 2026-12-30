@@ -12,10 +12,18 @@ from .shadow_control import Shadow,shadow
 from .target_program import setpoint,number,native_baseline
 
 PREPARATION_HOURS=.25
+QUALIFIED_PREPARATION_HOURS=10/60
+CALIBRATED_PREPARATION_HOURS=5/60
 MAX_PREHEAT_HOURS=12
+MIN_COAST_MINUTES=15
+MIN_HEATING_MINUTES=10
+MAX_RECHECKS=2
+QUALIFIED="qualified_water_with_allowance"
+COAST_BASES=(QUALIFIED,"last_circulation_cooling_lower","provisional_cooling_lower")
+CALIBRATED_BASES=(QUALIFIED,"last_circulation_cooling_lower")
 
 
-def timing_water(physical,cooling):
+def timing_water(physical,cooling,*,calibrated=False):
     """Conservative planning input, explicitly not physical write evidence."""
     if (physical.get("spa_status")=="fresh_high_range"
             and physical.get("spa_target_agreement")=="match"
@@ -25,7 +33,7 @@ def timing_water(physical,cooling):
         if (physical.get("spa_water_sampling") in ("flow_sample","post_flow_report")
                 and physical.get("spa_water_report_may_be_held") is False
                 and number(measured,5,40)):
-            return max(5,measured-.5),"qualified_water_with_allowance"
+            return max(5,measured-(.25 if calibrated and measured>=30 else .5)),QUALIFIED
         lower=cooling.get("estimated_water_low")
         if (cooling.get("cooling_estimate_status")=="estimated"
                 and number(cooling.get("estimated_water_age"),0,9000)
@@ -40,7 +48,7 @@ def valid_booking(session):
             and isinstance(session.id,str) and bool(session.id))
 
 
-def heat_due(session,net_rate,water,events=(),*,finish=None):
+def heat_due(session,net_rate,water,events=(),*,finish=None,preparation_hours=PREPARATION_HOURS):
     """Latest bounded start allowing for confirmed unavailable heating time.
 
     This is a timing allowance, not a guarantee of thermal readiness. Work
@@ -48,9 +56,9 @@ def heat_due(session,net_rate,water,events=(),*,finish=None):
     once even if event feeds contain overlapping or duplicate events.
     """
     if (not valid_booking(session) or not number(net_rate,.1,10)
-            or not number(water,5,40)):
+            or not number(water,5,40) or not number(preparation_hours,0,1)):
         return None
-    hours=max(0,session.target-water)/net_rate+PREPARATION_HOURS
+    hours=max(0,session.target-water)/net_rate+preparation_hours
     if hours>MAX_PREHEAT_HOURS:
         if water>=28:
             return None
@@ -86,18 +94,19 @@ def heat_due(session,net_rate,water,events=(),*,finish=None):
 
 
 def schedule_due(session, net_rate, water, events, zone, cheap_rate=None, rates=(),
-                 *, now=None, fixed_window=False):
+                 *, now=None, fixed_window=False, preparation_hours=PREPARATION_HOURS):
     """Plan from the booking alone. Keep the existing caller and card contract.
 
     A low import price does not imply a heat deficit. Only confirmed
     downtime can bring the thermal deadline forward.
     """
-    return heat_due(session, net_rate, water, events), None
+    return heat_due(session, net_rate, water, events, preparation_hours=preparation_hours), None
 
 
 def native_proposal(now,*,session,physical,grid,feed,event_down,paused,net_rate,
                     zone,events=(),native_down_configured=False,timing=28,committed=False,
-                    cheap_rate=None,rates=(),fixed_window=False,commit_until=None):
+                    cheap_rate=None,rates=(),fixed_window=False,commit_until=None,
+                    preparation_hours=PREPARATION_HOURS):
     """Bound full-target preheat by booking, time, native mode and grid."""
     def withheld(reason):
         return Shadow(None,reason,"withheld")
@@ -118,7 +127,7 @@ def native_proposal(now,*,session,physical,grid,feed,event_down,paused,net_rate,
             active_target=session.target
         elif now_ts<start_ts:
             due,_=schedule_due(session,net_rate,timing,events,zone,cheap_rate,rates,
-                                    now=now,fixed_window=fixed_window)
+                                    now=now,fixed_window=fixed_window,preparation_hours=preparation_hours)
             if due is None and committed is not True:
                 return withheld("native_preheat_unavailable")
             remaining=(start_ts-now_ts)/3600
@@ -149,8 +158,8 @@ class PlanningWater:
     def __init__(self):
         self.anchor = None
 
-    def update(self, now, physical, cooling, ambient, model, quiet):
-        water, basis = timing_water(physical, cooling)
+    def update(self, now, physical, cooling, ambient, model, quiet, *, calibrated=False):
+        water, basis = timing_water(physical, cooling, calibrated=calibrated)
         if (not aware(now) or not quiet or physical.get("spa_status") != "fresh_high_range"
                 or physical.get("spa_target_agreement") != "match"
                 or physical.get("spa_thermal_source") != "packet"
@@ -172,8 +181,7 @@ class PlanningWater:
                 # Never credit unmeasured heat. Allow 50% extra cooling
                 # or 0.25 C/h extra, mirroring the short-term estimator.
                 hours = (stamp - previous) / 3600
-                drop = max(0, lower - ambient) * (1 - exp(-loss * hours))
-                lower -= drop + max(.5 * drop, .25 * hours)
+                lower = conservative_coast(lower, ambient, loss, hours)
                 if basis == "provisional_cooling_lower":
                     lower = min(lower, water)
                 self.anchor = start, stamp, lower
@@ -182,45 +190,112 @@ class PlanningWater:
         return water, basis
 
 
-class NativeSchedule:
-    """Latch an eligible full-target objective for this booking only.
+def learned_closed_model(model, ambient):
+    """Require independent normal heating and cooling evidence for tighter timing."""
+    return (number(ambient,-30,45) and number(model.get("loss"),.0001,.2)
+            and number(model.get("gain"),.1,10)
+            and all(type(model.get(k)) is int and model[k]>=3
+                    for k in ("cooling_count","heating_count")))
 
-    This is a planning commitment, not an acknowledgment or authority. It
-    survives an interrupted observation or known grid constraint, but a
-    changed booking, pause or end clears it. Restart always computes a fresh plan.
+
+def calibrated_rate(model,ambient,target,configured,conservative):
+    """Tighten only ordinary warm-water timing with substantial closed-cover evidence.
+
+    The native configured rate remains the ceiling. A separately measured slow
+    recovery is never ignored. The ordinary 15% allowance remains in the
+    fallback and advisory forecast; 5% is reserved for a well learned warm path.
+    """
+    if (not learned_closed_model(model,ambient) or model["heating_count"]<10
+            or model["cooling_count"]<5 or not number(configured,.1,10)
+            or not number(conservative,.1,10) or not setpoint(target)):
+        return None
+    gross=model["gain"]*.95
+    recovery=model.get("recovery_gain")
+    if number(recovery,.1,10):
+        gross=min(gross,recovery)
+    net=min(configured,gross-model["loss"]*max(0,target-ambient))
+    return net if net>=conservative else None
+
+
+def conservative_coast(water, ambient, loss, hours):
+    """The same extra heat-loss allowance used by PlanningWater."""
+    drop=max(0,water-ambient)*(1-exp(-loss*hours))
+    return water-drop-max(.5*drop,.25*hours)
+
+
+class NativeSchedule:
+    """Replan a booking as verified circulation reveals excess heating time.
+
+    A commitment is not authorization. Keep it across uncertain observations
+    and grid pauses, but permit a bounded return to standby when fresh
+    closed-cover water and learned cooling show a useful, safe coast interval.
+    Never defer an active booking. Restart still computes a fresh plan.
     """
     def __init__(self):
         self.planning_water = PlanningWater()
-        self.rechecked = False
+        self.rechecks = 0
         self.key=None
         self.started=False
         self.start_time=None
         self.basis=None
 
-    def update(self,now,*,cooling,ambient=None,model=None,quiet=False,**kwargs):
+    def update(self,now,*,cooling,ambient=None,model=None,quiet=False,configured_rate=None,validation_ok=False,**kwargs):
         session=kwargs["session"]
         valid=aware(now) and valid_booking(session) and now.timestamp()<session.end.timestamp() and not kwargs["paused"]
         key=(session.id,session.start.timestamp(),session.target) if valid else None
         if key!=self.key or key is None:
-            self.rechecked = False
+            self.rechecks = 0
             self.key=key
             self.started=False
             self.start_time=self.basis=None
+        model = model or {}
+        rate=(calibrated_rate(model,ambient,session.target,configured_rate,kwargs["net_rate"])
+              if valid and quiet and validation_ok is True else None)
         water,basis=self.planning_water.update(
-            now, kwargs["physical"], cooling, ambient, model or {}, quiet and not kwargs["paused"])
-        due = heat_due(session, kwargs["net_rate"], water, kwargs.get("events", ())) if valid else None
-        # A fallback start is provisional until circulation verifies the
-        # shortfall. Keep genuine deadlines latched.
-        if (valid and self.started and not self.rechecked
-                and self.basis == "standby_assumption"
-                and basis == "qualified_water_with_allowance"
-                and now.timestamp() < session.start.timestamp()
-                and due is not None and due.timestamp() - now.timestamp() >= 1800):
-            # Limit to one release per booking if telemetry repeatedly drops.
-            self.rechecked = True
-            self.started = False
-            self.start_time = self.basis = None
-        proposal=native_proposal(now,timing=water,committed=self.started,**kwargs)
+            now, kwargs["physical"], cooling, ambient, model, quiet and not kwargs["paused"],
+            calibrated=rate is not None)
+        learned=quiet and learned_closed_model(model,ambient) and water>=28
+        calibrated=learned and rate is not None and water>=29.75 and basis in CALIBRATED_BASES
+        # Use the shorter margin only for qualified water or conservative cooling
+        # estimates; a bare held/unknown packet retains the original margin.
+        preparation=(CALIBRATED_PREPARATION_HOURS if calibrated else
+                     QUALIFIED_PREPARATION_HOURS if learned and basis in COAST_BASES else PREPARATION_HOURS)
+        net_rate=rate if calibrated else kwargs["net_rate"]
+        events=kwargs.get("events", ())
+        due=heat_due(session,net_rate,water,events,preparation_hours=preparation) if valid else None
+        args=dict(kwargs,timing=water,net_rate=net_rate,preparation_hours=preparation)
+        proposal=native_proposal(now,committed=self.started,**args)
+        if (valid and self.started and self.rechecks<MAX_RECHECKS and quiet
+                and basis==QUALIFIED and water>=28 and proposal.reason=="planned_preheat"
+                and now.timestamp()<session.start.timestamp() and due is not None):
+            # First recheck a fallback start promptly after circulation. For
+            # other starts, wait for a useful heating interval. A new coast
+            # must remain worthwhile even allowing for heat lost during it.
+            fallback=self.basis=="standby_assumption"
+            # Once a genuine preheat is close to target, let the thermostat
+            # finish; a new call for heat may not overcome native hysteresis.
+            # A fallback can still be cancelled while far from the booked time.
+            if learned:
+                coast_water=conservative_coast(water,ambient,model["loss"],MIN_COAST_MINUTES/60)-.25
+                coast_due=heat_due(session,net_rate,coast_water,events,
+                                   preparation_hours=preparation)
+                slack=(coast_due is not None and
+                       coast_due.timestamp()-now.timestamp()>=MIN_COAST_MINUTES*60)
+            else:
+                # Retain the original one-off fallback correction before a
+                # cooling model is learned; never relax ordinary commitments.
+                slack=fallback and self.rechecks==0 and due.timestamp()-now.timestamp()>=1800
+            enough_run=fallback or (self.start_time is not None and
+                       now.timestamp()-self.start_time.timestamp()>=MIN_HEATING_MINUTES*60)
+            near_target=kwargs["physical"].get("spa_physical_water",0)>session.target-1
+            far_away=session.start.timestamp()-now.timestamp()>=90*60
+            if slack and enough_run and (not near_target or (fallback and far_away)):
+                standby=native_proposal(now,committed=False,**args)
+                if standby.reason=="standby" and standby.target==28:
+                    self.rechecks+=1
+                    self.started=False
+                    self.start_time=self.basis=None
+                    proposal=standby
         if valid and proposal.reason in ("planned_preheat","authorized_session"):
             if not self.started:
                 self.started=True
@@ -229,6 +304,12 @@ class NativeSchedule:
         return proposal,{
             "native_schedule_start":self.start_time if self.started else due,
             "native_schedule_basis":self.basis if self.started else basis if valid else "no_booking",
+            "native_schedule_revised_start":due,
+            "native_schedule_current_basis":basis if valid else "no_booking",
+            "native_schedule_rechecks":self.rechecks,
+            "native_schedule_net_rate":net_rate if valid else None,
+            "native_schedule_preparation_minutes":preparation*60 if valid else None,
+            "native_schedule_rate_basis":"validated_warm" if calibrated else "conservative" if valid else "no_booking",
             "native_schedule_committed":self.started,
             "native_overnight_finish":None,
         }
